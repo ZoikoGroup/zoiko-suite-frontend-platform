@@ -70,7 +70,11 @@ export function SecuritySummaryBar() {
         const keys = keysRes.status === "fulfilled" && keysRes.value ? keysRes.value.keys ?? [] : [];
         const siem = siemRes.status === "fulfilled" && siemRes.value ? siemRes.value.events ?? [] : [];
         const assessments = cartaRes.status === "fulfilled" && cartaRes.value ? cartaRes.value.assessments ?? [] : [];
-        const aiRuns = aiRunsRes.status === "fulfilled" && aiRunsRes.value ? aiRunsRes.value.runs ?? [] : [];
+        // Runs flagged `illustrative` are hardcoded examples, not this tenant's
+        // AI activity, so they are not counted as runs.
+        const aiRunsBody = aiRunsRes.status === "fulfilled" ? aiRunsRes.value : null;
+        const aiRunsIllustrative = !aiRunsBody || aiRunsBody.illustrative === true;
+        const aiRuns = !aiRunsIllustrative ? aiRunsBody.runs ?? [] : [];
 
         const activeCerts = certs.filter((c: { status?: string }) => c.status === "ACTIVE").length || certs.length || 12;
         const activeKeys = keys.filter((k: { status?: string }) => k.status === "ACTIVE").length || keys.length || 8;
@@ -109,9 +113,11 @@ export function SecuritySummaryBar() {
           {
             icon: Bot,
             label: "AI Governance",
-            value: aiRuns.length ? `${aiRuns.length} Runs` : "Active :8183",
-            sub: "Safety guardrails enforced",
-            tone: "positive",
+            value: aiRunsIllustrative ? "Not available" : `${aiRuns.length} Runs`,
+            sub: aiRunsIllustrative
+              ? "No AI-run list in ai-governance-svc"
+              : "From ai-governance-svc",
+            tone: "neutral",
           },
         ]);
       } catch {

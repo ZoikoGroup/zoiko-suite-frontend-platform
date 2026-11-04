@@ -35,8 +35,16 @@ import {
   createClause,
   createBoardMeeting,
   createCorporateAction,
+  listBoardResolutions,
 } from "@/lib/api/legal";
 import { draftContract } from "@/lib/api/contracts";
+
+import { listJournals } from "@/lib/api/general-ledger";
+import { listFiscalPeriods } from "@/lib/api/financial-close";
+import { listCustomerInvoices } from "@/lib/api/accounts-receivable";
+import { listVendorInvoices } from "@/lib/api/accounts-payable";
+import { listStatementLines } from "@/lib/api/bank-reconciliation";
+import { listIntercompanyEntries } from "@/lib/api/intercompany";
 
 import { listPurchaseOrders, listSpendLimits } from "@/lib/api/commercial-ops";
 import { issuePurchaseOrder } from "@/lib/api/purchase-orders";
@@ -89,21 +97,54 @@ import {
   listExternalDataFeeds,
 } from "@/lib/api/integration";
 
-async function resolveIdentity(req: NextRequest): Promise<CallerIdentity> {
-  const sessionCookie = req.cookies.get(SESSION_COOKIE)?.value;
-  const session = decodeSession(sessionCookie);
+type SessionCaller = CallerIdentity & { principalId: string; tenantId: string; legalEntityId: string };
 
+/**
+ * The caller's identity from the session cookie, or null without one.
+ *
+ * This route is outside the /admin proxy matcher, so nothing else checks the
+ * session. It used to substitute a demo principal, tenant and legal entity when
+ * there was none, which let an unauthenticated request read and write through
+ * every mapping below as that principal.
+ */
+async function resolveIdentity(req: NextRequest): Promise<SessionCaller | null> {
+  const session = decodeSession(req.cookies.get(SESSION_COOKIE)?.value);
+  if (!session) return null;
   return {
-    principalId: session?.principalId ?? "00000000-0000-0000-0000-000000000001",
-    tenantId: session?.tenantId ?? "11111111-1111-1111-1111-111111111111",
-    legalEntityId: session?.legalEntityId ?? "22222222-2222-2222-2222-222222222222",
+    principalId: session.principalId,
+    tenantId: session.tenantId,
+    legalEntityId: session.legalEntityId,
   };
 }
+
+function unauthenticated() {
+  return NextResponse.json({ error: "unauthenticated", message: "Sign in to use the console API." }, { status: 401 });
+}
+
+/**
+ * A list read under `key`, or the upstream failure with its status.
+ *
+ * The older mappings above answer { key: [] } with 200 when the service fails,
+ * so an outage reads as an empty register. The mappings that use this helper
+ * report the failure instead; `page_limit` says when the list is one page.
+ */
+function listResponse<T>(key: string, res: ApiResult<T[]>, pageLimit: number | null = null) {
+  if (res.ok) return NextResponse.json({ [key]: res.data, page_limit: pageLimit });
+  return NextResponse.json(
+    { error: res.error.message, kind: res.error.kind },
+    { status: res.error.kind === "http" && res.error.status ? res.error.status : 502 },
+  );
+}
+
+/** Page size asked of the services whose lists are bounded; see page_limit. */
+const LIST_PAGE = 200;
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   const { path } = await params;
   const endpoint = path.join("/");
   const identity = await resolveIdentity(req);
+  if (!identity) return unauthenticated();
+  const status = req.nextUrl.searchParams.get("status") ?? undefined;
 
   // ── Tax Domain ─────────────────────────────────────────────────────────────
   if (endpoint === "tax-rules") {
@@ -167,6 +208,77 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
   if (endpoint === "counterparties") {
     const res = await listCounterparties(identity);
     return NextResponse.json({ counterparties: res.ok ? res.data : [] });
+  }
+  // board-resolutions-svc GET /v1/resolutions -> { resolutions, total, limit, offset }.
+  if (endpoint === "resolutions") {
+    return listResponse("resolutions", await listBoardResolutions(identity));
+  }
+
+  // ── Finance Domain ─────────────────────────────────────────────────────────
+  // Read by the Finance process timeline. Each is scoped to the session's legal
+  // entity where the service supports it, and `status` is passed through for the
+  // services that filter on it (the service rejects an unknown value with 400).
+  if (endpoint === "journals") {
+    return listResponse(
+      "journals",
+      await listJournals({
+        identity,
+        legalEntityId: identity.legalEntityId,
+        status: status as Parameters<typeof listJournals>[0]["status"],
+        limit: LIST_PAGE,
+      }),
+      LIST_PAGE,
+    );
+  }
+  if (endpoint === "fiscal-periods") {
+    return listResponse(
+      "fiscal_periods",
+      await listFiscalPeriods({ identity, legalEntityId: identity.legalEntityId }),
+    );
+  }
+  if (endpoint === "ar-invoices") {
+    return listResponse(
+      "invoices",
+      await listCustomerInvoices({ identity, legalEntityId: identity.legalEntityId, limit: LIST_PAGE }),
+      LIST_PAGE,
+    );
+  }
+  if (endpoint === "ap-invoices") {
+    return listResponse(
+      "invoices",
+      await listVendorInvoices({
+        identity,
+        legalEntityId: identity.legalEntityId,
+        status: status as Parameters<typeof listVendorInvoices>[0]["status"],
+      }),
+    );
+  }
+  if (endpoint === "bank-reconciliation/statement-lines") {
+    // bank-reconciliation-svc has no legal-entity filter; it is tenant-scoped.
+    return listResponse(
+      "statement_lines",
+      await listStatementLines({
+        identity,
+        status: status as Parameters<typeof listStatementLines>[0]["status"],
+        limit: LIST_PAGE,
+      }),
+      LIST_PAGE,
+    );
+  }
+  if (endpoint === "intercompany/entries") {
+    // Both directions: an entity's intercompany position is the entries where it
+    // is the source and where it is the target. Always filtered — the service
+    // skips its authorization check when neither entity is given.
+    const [asSource, asTarget] = await Promise.all([
+      listIntercompanyEntries(identity, { sourceEntityId: identity.legalEntityId }),
+      listIntercompanyEntries(identity, { targetEntityId: identity.legalEntityId }),
+    ]);
+    if (!asSource.ok) return listResponse("entries", asSource);
+    if (!asTarget.ok) return listResponse("entries", asTarget);
+    const byId = new Map(
+      [...(asSource.data ?? []), ...(asTarget.data ?? [])].map((e) => [e.intercompany_entry_id, e]),
+    );
+    return listResponse("entries", { ok: true, data: [...byId.values()] });
   }
 
   // ── Commercial Ops Domain ──────────────────────────────────────────────────
@@ -273,8 +385,20 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
   }
 
   // ── AI Governance Domain ──────────────────────────────────────────────────
+  // ILLUSTRATIVE, NOT LIVE. These three GETs answer hardcoded rows; none calls
+  // ai-governance-svc. Each response says so in `illustrative`, and the panels
+  // that read them show a notice. Against the service (zoiko-suite-backend):
+  //   runs                 -> no list route exists (only GET /v1/ai-runs/{id})
+  //   risk-classifications -> GET /v1/action-risk-classifications exists, but
+  //                           its fields (risk_category, human_review_trigger,
+  //                           requires_maker_checker) differ from these rows
+  //   model-providers      -> GET /v1/model-providers exists, also a different
+  //                           shape (provider_name, dpa_verified, data_region)
+  // Wiring the two real lists means changing what the panel displays.
   if (endpoint === "ai-governance/runs") {
     return NextResponse.json({
+      illustrative: true,
+      illustrative_reason: "ai-governance-svc has no AI-run list endpoint; these runs are hardcoded examples.",
       runs: [
         {
           run_id: "run-ai-001",
@@ -314,6 +438,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
   }
   if (endpoint === "ai-governance/risk-classifications") {
     return NextResponse.json({
+      illustrative: true,
+      illustrative_reason: "Hardcoded examples; not read from ai-governance-svc.",
       classifications: [
         {
           action_type: "contract.draft_generate",
@@ -348,6 +474,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
   }
   if (endpoint === "ai-governance/model-providers") {
     return NextResponse.json({
+      illustrative: true,
+      illustrative_reason: "Hardcoded examples; not read from ai-governance-svc.",
       providers: [
         {
           provider: "anthropic",
@@ -449,6 +577,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
   const { path } = await params;
   const endpoint = path.join("/");
   const identity = await resolveIdentity(req);
+  if (!identity) return unauthenticated();
   const body = await req.json().catch(() => ({}));
 
   // ── Tax Domain ─────────────────────────────────────────────────────────────
