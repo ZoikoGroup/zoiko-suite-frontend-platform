@@ -67,11 +67,12 @@ import { listDelegations, getDelegation } from "@/lib/api/delegations";
 import { listLeases, listApplicableSecretPolicyVersions, listSecretAudit } from "@/lib/api/secret-vault";
 import {
   listMtlsCertificates,
-  listSiemEvents,
+  listSiemEventsForEntity,
   listCartaAssessments,
   evaluateCartaAccess,
   listKmsKeys,
   rotateKmsKey,
+  type AccessContext,
 } from "@/lib/api/security-trust";
 import {
   createAIRun,
@@ -83,15 +84,14 @@ import {
   listForecasts,
   listRiskScores,
   listReconciliations,
-  listReports,
+  listReportDefinitions,
   listRecommendations,
   listMigrationJobs as listIntelligenceMigrationJobs,
 } from "@/lib/api/intelligence";
 import {
-  listBridgeConnections,
+  listBridges,
   listBankConnections,
-  triggerBankSync,
-  listHrisConnections,
+  listHrisIntegrations,
   triggerHrisSync,
   listEsignatureEnvelopes,
   listExternalDataFeeds,
@@ -358,27 +358,27 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
   }
 
   // ── Security & Trust Domain ───────────────────────────────────────────────
+  // Blocks 8-10 mappings below report a failed read with its status (see
+  // listResponse) rather than as an empty register.
   if (endpoint === "security/certificates") {
-    const tenantId = identity.tenantId ?? "11111111-1111-1111-1111-111111111111";
-    const res = await listMtlsCertificates(tenantId);
-    return NextResponse.json({ certificates: res.ok ? res.data : [] });
+    return listResponse("certificates", await listMtlsCertificates(identity));
   }
   if (endpoint === "security/keys") {
-    const tenantId = identity.tenantId ?? "11111111-1111-1111-1111-111111111111";
-    const res = await listKmsKeys(tenantId);
-    return NextResponse.json({ keys: res.ok ? res.data : [] });
+    return listResponse("keys", await listKmsKeys(identity));
   }
   if (endpoint === "security/events") {
-    const tenantId = identity.tenantId ?? "11111111-1111-1111-1111-111111111111";
-    const res = await listSiemEvents(tenantId);
-    return NextResponse.json({ events: res.ok ? res.data : [] });
+    const res = await listSiemEventsForEntity(identity);
+    if (!res.ok) return listResponse("events", res);
+    return NextResponse.json({
+      events: res.data.events,
+      exporter_count: res.data.exporters.length,
+      exporters_read: res.data.exportersRead,
+    });
   }
   // carta-svc is a zero-trust access-risk engine, not an equity/cap-table
   // service — this route returns risk assessments, not "equity grants".
   if (endpoint === "security/assessments") {
-    const tenantId = identity.tenantId ?? "11111111-1111-1111-1111-111111111111";
-    const res = await listCartaAssessments(tenantId);
-    return NextResponse.json({ assessments: res.ok ? res.data : [] });
+    return listResponse("assessments", await listCartaAssessments(identity));
   }
 
   // ── AI Governance Domain ──────────────────────────────────────────────────
@@ -494,66 +494,42 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
 
   // ── Intelligence & Reporting Domain ───────────────────────────────────────
   if (endpoint === "intelligence/anomalies") {
-    const tenantId = identity.tenantId ?? "11111111-1111-1111-1111-111111111111";
-    const res = await listAnomalies(tenantId);
-    return NextResponse.json({ anomalies: res.ok ? res.data?.anomalies ?? [] : [] });
+    return listResponse("anomalies", await listAnomalies(identity));
   }
   if (endpoint === "intelligence/forecasts") {
-    const tenantId = identity.tenantId ?? "11111111-1111-1111-1111-111111111111";
-    const res = await listForecasts(tenantId);
-    return NextResponse.json({ forecasts: res.ok ? res.data?.forecasts ?? [] : [] });
+    return listResponse("forecasts", await listForecasts(identity));
   }
   if (endpoint === "intelligence/risk-scores") {
-    const tenantId = identity.tenantId ?? "11111111-1111-1111-1111-111111111111";
-    const res = await listRiskScores(tenantId);
-    return NextResponse.json({ scores: res.ok ? res.data?.scores ?? [] : [] });
+    return listResponse("scores", await listRiskScores(identity));
   }
   if (endpoint === "intelligence/reconciliations") {
-    const tenantId = identity.tenantId ?? "11111111-1111-1111-1111-111111111111";
-    const res = await listReconciliations(tenantId);
-    return NextResponse.json({ reconciliations: res.ok ? res.data?.reconciliations ?? [] : [] });
+    return listResponse("reconciliations", await listReconciliations(identity));
   }
   if (endpoint === "intelligence/reports") {
-    const tenantId = identity.tenantId ?? "11111111-1111-1111-1111-111111111111";
-    const res = await listReports(tenantId);
-    return NextResponse.json({ reports: res.ok ? res.data?.reports ?? [] : [] });
+    return listResponse("reports", await listReportDefinitions(identity));
   }
   if (endpoint === "intelligence/recommendations") {
-    const tenantId = identity.tenantId ?? "11111111-1111-1111-1111-111111111111";
-    const res = await listRecommendations(tenantId);
-    return NextResponse.json({ recommendations: res.ok ? res.data?.recommendations ?? [] : [] });
+    return listResponse("recommendations", await listRecommendations(identity));
   }
   if (endpoint === "intelligence/migrations") {
-    const tenantId = identity.tenantId ?? "11111111-1111-1111-1111-111111111111";
-    const res = await listIntelligenceMigrationJobs(tenantId);
-    return NextResponse.json({ jobs: res.ok ? res.data?.jobs ?? [] : [] });
+    return listResponse("jobs", await listIntelligenceMigrationJobs(identity));
   }
 
   // ── Integration & Extensibility Domain ────────────────────────────────────
   if (endpoint === "integration/connections") {
-    const tenantId = identity.tenantId ?? "11111111-1111-1111-1111-111111111111";
-    const res = await listBridgeConnections(tenantId);
-    return NextResponse.json({ connections: res.ok ? res.data?.connections ?? [] : [] });
+    return listResponse("connections", await listBridges(identity));
   }
   if (endpoint === "integration/banking") {
-    const tenantId = identity.tenantId ?? "11111111-1111-1111-1111-111111111111";
-    const res = await listBankConnections(tenantId);
-    return NextResponse.json({ connections: res.ok ? res.data?.connections ?? [] : [] });
+    return listResponse("connections", await listBankConnections(identity));
   }
   if (endpoint === "integration/hris") {
-    const tenantId = identity.tenantId ?? "11111111-1111-1111-1111-111111111111";
-    const res = await listHrisConnections(tenantId);
-    return NextResponse.json({ connections: res.ok ? res.data?.connections ?? [] : [] });
+    return listResponse("connections", await listHrisIntegrations(identity));
   }
   if (endpoint === "integration/envelopes") {
-    const tenantId = identity.tenantId ?? "11111111-1111-1111-1111-111111111111";
-    const res = await listEsignatureEnvelopes(tenantId);
-    return NextResponse.json({ envelopes: res.ok ? res.data?.envelopes ?? [] : [] });
+    return listResponse("envelopes", await listEsignatureEnvelopes(identity));
   }
   if (endpoint === "integration/feeds") {
-    const tenantId = identity.tenantId ?? "11111111-1111-1111-1111-111111111111";
-    const res = await listExternalDataFeeds(tenantId);
-    return NextResponse.json({ subscriptions: res.ok ? res.data?.subscriptions ?? [] : [] });
+    return listResponse("subscriptions", await listExternalDataFeeds(identity));
   }
 
   return NextResponse.json({ error: `Not found: ${endpoint}` }, { status: 404 });
@@ -618,17 +594,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
   }
 
   // ── Integration & Extensibility Domain ────────────────────────────────────
-  const bankSyncMatch = endpoint.match(/^integration\/banking\/([^/]+)\/sync$/);
-  if (bankSyncMatch) {
-    const tenantId = identity.tenantId ?? "11111111-1111-1111-1111-111111111111";
-    const res = await triggerBankSync(tenantId, bankSyncMatch[1]);
-    return toJsonResponse(res);
-  }
+  // banking-connector-svc has no sync operation (its /refresh rotates a token
+  // lease), so integration/banking/{id}/sync is no longer mapped.
   const hrisSyncMatch = endpoint.match(/^integration\/hris\/([^/]+)\/sync$/);
   if (hrisSyncMatch) {
-    const tenantId = identity.tenantId ?? "11111111-1111-1111-1111-111111111111";
-    const res = await triggerHrisSync(tenantId, hrisSyncMatch[1]);
-    return toJsonResponse(res);
+    return toJsonResponse(await triggerHrisSync(identity, hrisSyncMatch[1]));
   }
 
   // ── Legal Domain ───────────────────────────────────────────────────────────
@@ -741,14 +711,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
   // ── Security & Trust Domain ───────────────────────────────────────────────
   const rotateMatch = endpoint.match(/^security\/keys\/([^/]+)\/rotate$/);
   if (rotateMatch) {
-    const tenantId = identity.tenantId ?? "11111111-1111-1111-1111-111111111111";
-    const res = await rotateKmsKey(tenantId, rotateMatch[1]);
-    return toJsonResponse(res);
+    return toJsonResponse(await rotateKmsKey(identity, rotateMatch[1]));
   }
   if (endpoint === "security/assessments/evaluate") {
-    const tenantId = identity.tenantId ?? "11111111-1111-1111-1111-111111111111";
-    const res = await evaluateCartaAccess(tenantId, body);
-    return toJsonResponse(res);
+    // The legal entity is the session's; a body value is not the caller's to choose.
+    // carta-svc validates the context itself and answers 400 for a bad one.
+    const { context } = (body ?? {}) as { context: AccessContext };
+    return toJsonResponse(
+      await evaluateCartaAccess(identity, { legal_entity_id: identity.legalEntityId, context }),
+    );
   }
 
   // ── AI Governance Domain ──────────────────────────────────────────────────
