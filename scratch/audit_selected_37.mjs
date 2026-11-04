@@ -13,7 +13,6 @@ const SERVICES = [
   { block: 'Block 6 · Legal & Commercial', name: 'spend-controls-svc', port: 8131 },
   { block: 'Block 6 · Legal & Commercial', name: 'vendor-due-diligence-svc', port: 8132 },
   { block: 'Block 6 · Legal & Commercial', name: 'procurement-workflow-svc', port: 8134 },
-
   // Block 7 · Tax & Compliance — 9
   { block: 'Block 7 · Tax & Compliance', name: 'tax-rules-svc', port: 8125 },
   { block: 'Block 7 · Tax & Compliance', name: 'tax-determination-svc', port: 8126 },
@@ -69,9 +68,9 @@ function probe(port) {
 }
 
 async function main() {
-  console.log('=' .repeat(85));
+  console.log('='.repeat(85));
   console.log('       ZOIKO SUITE — AUDIT OF SELECTED 37 SERVICES (BLOCKS 6–10)');
-  console.log('=' .repeat(85));
+  console.log('='.repeat(85));
   console.log('#'.padEnd(4) + 'Block'.padEnd(38) + 'Service Name'.padEnd(32) + 'Port'.padEnd(8) + 'Status'.padEnd(12) + 'Latency');
   console.log('-'.repeat(85));
 
@@ -93,7 +92,7 @@ async function main() {
 
   console.log('-'.repeat(85));
   console.log(`SUMMARY: ${healthy} / ${SERVICES.length} services UP and responding HTTP 200 OK.`);
-  console.log('=' .repeat(85));
+  console.log('='.repeat(85));
 }
 
 main().catch(console.error);

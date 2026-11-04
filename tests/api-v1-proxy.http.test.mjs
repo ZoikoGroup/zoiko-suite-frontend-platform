@@ -12,6 +12,7 @@
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -26,9 +27,13 @@ const skip = !ENABLED ? "set ZOIKO_HTTP_TESTS=1 to run" : !BUILT ? "run `npm run
 const PRINCIPAL = "33333333-3333-3333-3333-333333333333";
 const TENANT = "11111111-1111-1111-1111-111111111111";
 const ENTITY = "22222222-2222-2222-2222-222222222222";
-const SESSION = Buffer.from(
-  JSON.stringify({ email: "http-test@zoikosuite.test", name: "HTTP Test", role: "Tester", principalId: PRINCIPAL, tenantId: TENANT, legalEntityId: ENTITY }),
+// Sessions are HMAC-signed (lib/auth.ts signSessionPayload); the app below is
+// started with this secret so the test can sign its own cookie.
+const SESSION_SECRET = "http-test-session-secret-at-least-32-characters";
+const PAYLOAD = Buffer.from(
+  JSON.stringify({ email: "http-test@zoikosuite.test", name: "HTTP Test", role: "Tester", principalId: PRINCIPAL, tenantId: TENANT, legalEntityId: ENTITY, iat: Date.now() }),
 ).toString("base64url");
+const SESSION =`${PAYLOAD}.${crypto.createHmac("sha256", SESSION_SECRET).update(PAYLOAD).digest("base64url")}`;
 
 /** Every request the stub upstream received. */
 const seen = [];
@@ -107,6 +112,7 @@ before(async () => {
     cwd: ROOT,
     env: {
       ...process.env,
+      ZOIKO_SESSION_SECRET: SESSION_SECRET,
       ZOIKO_USE_GATEWAY: "false",
       ZOIKO_SERVICECTL: "false",
       ZOIKO_BOARD_RESOLUTIONS_URL: s("board-resolutions-svc"),

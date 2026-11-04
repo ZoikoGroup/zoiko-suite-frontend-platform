@@ -92,10 +92,10 @@ test("the four reported 404s are resolved", () => {
 });
 
 test("the proxy refuses requests without a session instead of using a demo identity", () => {
-  const fn = ROUTE.slice(ROUTE.indexOf("async function resolveIdentity"), ROUTE.indexOf("function unauthenticated"));
-  assert.match(fn, /if \(!session\) return null;/);
+  const fn = ROUTE.slice(ROUTE.indexOf("async function resolveIdentity"), ROUTE.indexOf("const UNAUTHENTICATED"));
+  assert.match(fn, /if \(!session\?\.principalId \|\| !session\.tenantId\) return null;/);
   assert.doesNotMatch(fn, /\?\? "[0-9a-f-]{36}"/);
-  assert.equal((ROUTE.match(/if \(!identity\) return unauthenticated\(\);/g) ?? []).length, 2, "GET and POST both check");
+  assert.equal((ROUTE.match(/if \(!identity\) return UNAUTHENTICATED\(\);/g) ?? []).length, 2, "GET and POST both check");
 });
 
 test("AI governance examples are flagged as illustrative", () => {
