@@ -1,56 +1,48 @@
 // Browser console errors and failed requests on the Blocks 6-10 pages.
 //
-// Every page is loaded as a signed-in test tenant. A console error, an
-// uncaught page error, or a 4xx/5xx from a Blocks 6-10 read fails the test.
-// Failures of services outside Blocks 6-10 that the shell calls (for example
-// the notification bell) are recorded as annotations, not hidden.
+// Every page is loaded, then reloaded, as a signed-in test tenant. The
+// browserHealth fixture (./browser-health) fails the test on any console
+// error, page error, 4xx/5xx response or failed request. The first test
+// proves the fixture detects each of those, so a pass means something.
 
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./browser-health";
 import { liveOnly, signIn } from "./live";
 
 liveOnly();
 
 const PAGES = [
   "/admin/legal", "/admin/commercial-ops", "/admin/purchase-requests", "/admin/tax",
-  "/admin/compliance", "/admin/intelligence", "/admin/security", "/admin/integration", "/admin/migrations",
+  "/admin/compliance", "/admin/intelligence", "/admin/security", "/admin/integration",
+  "/admin/migrations", "/admin/service-inputs",
 ];
 
-/** Requests that belong to the Blocks 6-10 consoles. */
-const BLOCKS_6_10_API = /\/api\/v1\/(contracts|clauses|obligations|meetings|corporate-actions|counterparties|resolutions|purchase-|spend-controls|vendor-checks|tax|vat-returns|corporate-tax|withholding|filing-|compliance-status|exception-escalation|intelligence|security|integration)/;
+test("the browser-health check detects console errors, page errors and failed requests", async ({ page, context, browserHealth }) => {
+  await signIn(context);
+  await page.goto("/admin/security");
+  await page.waitForLoadState("networkidle");
+  await page.evaluate(() => console.error("browser-health probe"));
+  await page.evaluate(() => { setTimeout(() => { throw new Error("browser-health probe throw"); }, 0); });
+  await page.evaluate(() => fetch("/api/v1/security/keys/browser-health-probe/rotate", { method: "POST" }));
+  await page.evaluate(() => fetch("http://127.0.0.1:1/browser-health-probe").catch(() => undefined));
+  await expect.poll(() => browserHealth.issues.length).toBeGreaterThanOrEqual(4);
+
+  const all = browserHealth.issues.join("\n");
+  expect(all).toMatch(/console error: browser-health probe/);
+  expect(all).toMatch(/page error: browser-health probe throw/);
+  expect(all).toMatch(/HTTP (404|400) POST .*browser-health-probe\/rotate/);
+  expect(all).toMatch(/request failed: GET http:\/\/127\.0\.0\.1:1\/browser-health-probe/);
+  // Provoked on purpose: allowed, so the fixture's own assertion passes.
+  browserHealth.allow(/browser-health-probe|browser-health probe/);
+});
 
 for (const path of PAGES) {
-  test(`${path}: no console errors and no failed Blocks 6-10 requests`, async ({ page, context }) => {
+  test(`${path}: no console errors and no failed requests`, async ({ page, context }) => {
     await signIn(context);
-    const consoleErrors: string[] = [];
-    const failed: string[] = [];
-    page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(m.text().slice(0, 300)); });
-    page.on("pageerror", (e) => consoleErrors.push(`pageerror: ${e.message.slice(0, 300)}`));
-    page.on("response", (r) => { if (r.status() >= 400) failed.push(`${r.status()} ${r.request().method()} ${r.url()}`); });
-    // ERR_ABORTED is a request the browser cancelled itself (a superseded RSC
-    // fetch on reload, a prefetch); it is recorded, not counted as a failure.
-    const aborted: string[] = [];
-    page.on("requestfailed", (r) => {
-      const line = `network ${r.method()} ${r.url()} ${r.failure()?.errorText ?? ""}`;
-      (/ERR_ABORTED/.test(line) ? aborted : failed).push(line);
-    });
-
     const res = await page.goto(path);
     expect(res?.status()).toBe(200);
     await page.waitForLoadState("networkidle");
-    // Re-render once more to catch errors on a second render (hydration, effects).
+    // Once more, to catch errors on a second render (hydration, effects).
     await page.reload();
     await page.waitForLoadState("networkidle");
-
-    const blocks = failed.filter((f) => BLOCKS_6_10_API.test(f));
-    const other = failed.filter((f) => !BLOCKS_6_10_API.test(f));
-    for (const o of [...new Set(other)]) test.info().annotations.push({ type: "non-blocks-request-failure", description: o });
-    for (const o of [...new Set(aborted)]) test.info().annotations.push({ type: "aborted-by-browser", description: o });
-    // A failed request also logs a console error ("Failed to load resource"); those for
-    // non-Blocks services are reported above, not counted twice.
-    const ownConsoleErrors = consoleErrors.filter((e) => !/Failed to load resource/.test(e));
-    for (const e of consoleErrors.filter((e) => /Failed to load resource/.test(e))) test.info().annotations.push({ type: "resource-error", description: e });
-
-    expect(blocks, `failed Blocks 6-10 requests on ${path}`).toEqual([]);
-    expect(ownConsoleErrors, `console errors on ${path}`).toEqual([]);
   });
 }

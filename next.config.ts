@@ -3,6 +3,14 @@
 const nextConfig: NextConfig = {
   output: "standalone",
 
+  // /admin/integrations was a static page of hardcoded connector cards; the
+  // live register is /admin/integration. Redirected here, before render: a
+  // page that called redirect() while rendering raised React error #310 in
+  // the admin shell on the client-side redirect.
+  async redirects() {
+    return [{ source: "/admin/integrations", destination: "/admin/integration", permanent: false }];
+  },
+
   // Allow requests from local network IPs during development.
   // Fixes "Blocked cross-origin request" warnings for HMR websocket.
   allowedDevOrigins: ["127.0.0.1", "192.168.1.3", "192.168.1.34"],

@@ -4,7 +4,8 @@
 // workflows through Server Actions and the /api/v1 proxy.
 
 import crypto from "node:crypto";
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./browser-health";
 import { ID, TAG, TODAY, consoleApi, liveOnly, seed, sessionValue, signIn } from "./live";
 
 liveOnly();
@@ -50,9 +51,10 @@ async function open(page: Page, path: string) {
 
 // ── Guards and navigation ───────────────────────────────────────────────────
 
-test("without a session every Blocks 6-10 page redirects to sign-in", async ({ browser }) => {
+test("without a session every Blocks 6-10 page redirects to sign-in", async ({ browser, browserHealth }) => {
   const context = await browser.newContext();
   const page = await context.newPage();
+  browserHealth.watch(page);
   for (const path of PAGES) {
     await page.goto(path);
     await expect(page, path).toHaveURL(/\/login\?redirect=/);
@@ -60,12 +62,13 @@ test("without a session every Blocks 6-10 page redirects to sign-in", async ({ b
   await context.close();
 });
 
-test("an expired session (older than 8 hours) is refused like no session", async ({ browser }) => {
+test("an expired session (older than 8 hours) is refused like no session", async ({ browser, browserHealth }) => {
   const context = await browser.newContext();
   const old = Buffer.from(JSON.stringify({ email: "x@zoikosuite.test", name: "x", role: "Platform Administrator", principalId: ID.principal, tenantId: ID.tenant, legalEntityId: ID.entity, iat: Date.now() - 9 * 3600_000 })).toString("base64url");
   const sig = crypto.createHmac("sha256", process.env.ZOIKO_E2E_SESSION_SECRET ?? "").update(old).digest("base64url");
   await signIn(context, `${old}.${sig}`);
   const page = await context.newPage();
+  browserHealth.watch(page);
   await page.goto("/admin/legal");
   await expect(page).toHaveURL(/\/login/);
   expect((await page.request.get("/api/v1/contracts", { headers: { Cookie: `zoiko_session=${old}.${sig}` } })).status()).toBe(401);
@@ -89,7 +92,7 @@ for (const path of PAGES) {
   });
 }
 
-test("seeded records render on their pages, and another tenant sees none of them", async ({ page, browser }) => {
+test("seeded records render on their pages, and another tenant sees none of them", async ({ page, browser, browserHealth }) => {
   const expectations: [string, string][] = [
     ["/admin/legal", NAMES.clause],
     ["/admin/tax", NAMES.rule],
@@ -104,6 +107,7 @@ test("seeded records render on their pages, and another tenant sees none of them
   const other = await browser.newContext();
   await signIn(other, sessionValue(ID.principal, ID.otherTenant, ID.otherEntity));
   const otherPage = await other.newPage();
+  browserHealth.watch(otherPage);
   for (const [path, name] of expectations) {
     await otherPage.goto(path);
     await otherPage.waitForLoadState("networkidle");
@@ -161,7 +165,7 @@ test("legal: schedule a board meeting", async ({ page }) => {
   await expect(page.getByText(`ui meeting ${TAG}`).first()).toBeVisible({ timeout: 15_000 });
 });
 
-test("purchase request: raise, submit, refused to self-approve, approved by a second person", async ({ page, browser }) => {
+test("purchase request: raise, submit, refused to self-approve, approved by a second person", async ({ page, browser, browserHealth }) => {
   await open(page, "/admin/purchase-requests");
   const raise = page.locator("form").filter({ has: page.getByRole("button", { name: "Raise request" }) });
   await raise.locator("#pr-description").fill(`ui request ${TAG}`);
@@ -184,6 +188,7 @@ test("purchase request: raise, submit, refused to self-approve, approved by a se
   const approver = await browser.newContext();
   await signIn(approver, sessionValue(ID.principal2));
   const p2 = await approver.newPage();
+  browserHealth.watch(p2);
   await p2.goto("/admin/purchase-requests");
   const decide2 = p2.locator("form").filter({ has: p2.getByRole("button", { name: "Submit for approval" }) });
   await decide2.locator("#pr-decide-request-id").fill(requestId);

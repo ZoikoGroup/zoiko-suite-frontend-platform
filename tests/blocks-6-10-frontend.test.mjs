@@ -135,7 +135,9 @@ test("no fake actions, random subjects or invented figures on the Blocks 6-10 pa
   for (const f of ["legal", "compliance", "tax", "commercial-ops", "intelligence", "integration"]) {
     assert.doesNotMatch(read(`app/admin/${f}/page.tsx`), /ports="/, `/admin/${f} shows hardcoded ports`);
   }
-  assert.match(read("app/admin/integrations/page.tsx"), /redirect\("\/admin\/integration"\)/);
+  // Redirected in next.config, before render (a render-time redirect() raised React #310).
+  assert.ok(!exists("app/admin/integrations/page.tsx"), "the /admin/integrations page is back");
+  assert.match(read("next.config.ts"), /source: "\/admin\/integrations", destination: "\/admin\/integration"/);
   assert.doesNotMatch(read("lib/constants.ts"), /Cap Table|cap table/);
 });
 
