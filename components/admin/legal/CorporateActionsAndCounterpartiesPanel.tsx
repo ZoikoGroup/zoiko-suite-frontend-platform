@@ -19,7 +19,7 @@ export async function CorporateActionsAndCounterpartiesPanel() {
     listCounterparties(identity),
   ]);
 
-  if (!actionsRes.ok && actionsRes.error.kind === "unreachable") {
+  if (!actionsRes.ok) {
     return <PanelEmptyState icon={CloudOff} tone="warning" label="corporate-actions-svc unavailable" hint={actionsRes.error.message} />;
   }
 
@@ -63,7 +63,9 @@ export async function CorporateActionsAndCounterpartiesPanel() {
         <h3 className="mb-3 text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500">
           Managed Counterparties ({counterparties.length})
         </h3>
-        {counterparties.length === 0 ? (
+        {!counterpartyRes.ok ? (
+          <PanelEmptyState icon={CloudOff} tone="warning" label="counterparty-management-svc could not be read" hint={counterpartyRes.error.message} />
+        ) : counterparties.length === 0 ? (
           <PanelEmptyState icon={Building2} label="No counterparties registered" hint="Counterparties in counterparty-management-svc will appear here." />
         ) : (
           <div className="overflow-hidden rounded-lg border border-slate-200 dark:border-slate-800">

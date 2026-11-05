@@ -133,3 +133,59 @@ ZOIKO_BACKEND_DIR=<path to backend at fix/blocks-6-10-final> npm test
 ```
 
 The live harness scripts are local only, under `node_modules/.cache/live37/`: `seed810.mjs`, `e2e810.mjs`, `actions810.mjs`, `workflow810.mjs`. The deep suites are in `E:/zoiko-e2e`, run through `E:/zaudit/e2e_zverify*.py`. None of these are part of the repo.
+
+---
+
+## Addendum, 2026-11-05: frontend pass
+
+The frontend criterion was re-audited for all 37 services, and every confirmed defect below was fixed in this branch.
+
+### Fixed
+
+**Security**
+- `/api/backend/dispatch`, `/api/backend/ping` and `/api/admin/service-inputs/dispatch` needed no session. They accepted any local port and sent the demo tenant/principal/entity, or whatever identity the browser supplied. Now they require a session, use only its identity, and allow only registered service ports (`lib/dev-dispatch.ts`).
+- Migration integrity: the server actions took tenant/principal from the browser and fell back to a demo identity, and a "QA suite" wrote as fixed tenants. Both are removed; the actions use the session only.
+- An expired or tampered session looped between `/login` and `/admin` (`ERR_TOO_MANY_REDIRECTS`). The login and root pages now verify the session, and the proxy clears an invalid cookie.
+
+**Broken writes (each confirmed live as a 400 before the fix)**
+- Legal clause, corporate-action and counterparty writes omitted the envelope headers (`envelope_incomplete`). They now go through `apiPost`/`apiPut`.
+- Vendor due diligence was missing `X-Purpose-Context`.
+- Tax determination: the TAX-03 inputs are now sent, including the buyer registration for B2B. `evaluated_by` comes from the session.
+- Filing preparation now validates before it finalizes, and sends `validated_by`/`finalized_by`.
+- Tax-authority register now sends the service's real fields. The non-existent `/test` route is replaced by `GET /health`.
+- Migration validate sends `exception_owner_id` and `control_totals`; remediate sends a reason and an evidence reference.
+- Contract create through `/api/v1/contracts` used to spread a snake_case body into a camelCase input.
+
+**Wrong reads**
+- Corporate tax and withholding read the wrong list keys, so both were always empty.
+- The tax-authority mapper invented the endpoint, health, active flag and a UK jurisdiction.
+- Obligation, purchase-order and filing-draft status enums are aligned with the services.
+- Template `name` is corrected to `title`.
+- Exceptions were read with no identity (always 401).
+
+**Fabricated or hidden data, removed**
+- Summary bars no longer show 0 for a failed read.
+- Process timelines no longer show fallback counts (142, 28…), sample records, fixed statuses or wrong ports.
+- Removed: hardcoded port strips and "All nominal"; `alert()`-only buttons; CARTA evaluations of random subjects; the fake-success tax actions (`app/admin/tax/actions.ts`, unused); prefilled demo values (entity, VAT registration, signatory, amounts); the static `/admin/integrations` page (now a redirect).
+- Every Block 6–7 proxy read and panel now reports any failed read, not only "unreachable". Proxy writes no longer default amount, currency, category, period or effective date.
+
+### Evidence (2026-11-05)
+
+| Check | Result |
+|---|---|
+| `tsc --noEmit` | 0 errors |
+| `eslint` | 0 errors, 89 warnings (95 before) |
+| vitest | 67/67 (with the uncommitted `ANSWER_WORDS = 120` change in the working tree) |
+| `node --test` with `ZOIKO_BACKEND_DIR` and `ZOIKO_HTTP_TESTS=1` | 93/93, including the new `tests/blocks-6-10-frontend.test.mjs` |
+| `next build` | OK |
+| Live Playwright, `npm run test:e2e:blocks` against the zv gateway, fresh tenant | 54/54. 31 console-API workflows and 23 browser journeys. One journey (contract draft from the header) ends on the fail-closed refusal because the zv stack has no authorization-svc behind its gateway. |
+| Existing assistant Playwright suite | 45/53. All 8 failures are on `/assistant`, which this change does not touch. |
+
+### Still open for the frontend
+- No UI yet for many backend lifecycle routes:
+  - Block 6: clause review/approve/activate, obligation transitions, corporate-action execute, counterparty maintenance, PO draft/approve/hold/cancel, PR amend/convert.
+  - Block 7: corporate-tax and withholding create/submit/assess/remit, exception resolve/escalate, filing submit/confirm.
+  - Blocks 8–10: forecast generate, report runs, recommendation accept/reject, reconciliation apply, mTLS issue/revoke, SIEM exporter create, KMS register/disable, bridge/bank/HRIS/feed create.
+- Permission gating: only the contract actions pre-check authorization-svc. Elsewhere buttons are not hidden by role; the services' 403s are shown instead.
+- List pagination is not followed; first page only.
+- Service Inputs (`/admin/service-inputs`) still posts sample payloads to `/api/v1/...` paths on service ports, which the services do not serve. Its dispatch route is secured, but the page needs rebuilding against the real contracts.

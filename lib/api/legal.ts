@@ -6,8 +6,8 @@
 // - corporate-actions-svc (8123)
 // - counterparty-management-svc (8124)
 
-import { type ApiResult, type ApiWriteResult, type Identity, apiGet, apiPost } from "./client";
-import { serviceUrl } from "./config";
+import { type ApiResult, type ApiWriteResult, type Identity, apiGet, apiPost, apiPut } from "./client";
+import { serviceUrl, type ServiceName } from "./config";
 
 // Each of these previously built its own URL from a raw env var, bypassing the
 // central registry in config.ts — so ZOIKO_USE_GATEWAY had no effect on this
@@ -75,8 +75,10 @@ export type Clause = {
   title: string;
   category: string;
   body: string;
-  is_standard: boolean;
+  version: number;
   jurisdiction_id: string;
+  effective_from: string;
+  authored_by_ai: boolean;
   status: string;
   created_by: string;
   created_at: string;
@@ -85,7 +87,7 @@ export type Clause = {
 export type ContractTemplate = {
   template_id: string;
   tenant_id: string;
-  name: string;
+  title: string;
   contract_type: string;
   description?: string;
   jurisdiction_id: string;
@@ -126,7 +128,10 @@ export async function listTemplates(identity?: Identity): Promise<ApiResult<Cont
 // ─── 3. Obligation Tracking ──────────────────────────────────────────────────
 
 export type ObligationType = "CONTRACTUAL" | "REGULATORY" | "STATUTORY" | "INTERNAL_POLICY";
-export type ObligationStatus = "PENDING" | "IN_PROGRESS" | "FULFILLED" | "BREACHED" | "WAIVED";
+/** obligation-tracking-svc's lifecycle (domain/types.go). */
+export type ObligationStatus =
+  | "CANDIDATE" | "PLANNED" | "ACTIVE" | "DUE" | "IN_PROGRESS"
+  | "SATISFIED" | "WAIVED" | "BREACHED" | "DISPUTED" | "SUPERSEDED";
 export type RiskLevel = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
 
 export type Obligation = {
@@ -1408,23 +1413,25 @@ export async function createContract(
   );
 }
 
+/** clause-template-svc CreateClauseRequest; legal entity and author come from the session. */
 export type CreateClauseInput = {
   title: string;
-  category: string;
+  category: "CONFIDENTIALITY" | "INDEMNIFICATION" | "TERMINATION" | "LIABILITY" | "GOVERNING_LAW" | "PAYMENT_TERMS" | "OTHER";
   body: string;
   jurisdiction_id: string;
-  is_standard?: boolean;
-  status?: string;
+  effective_from: string;
 };
 
 export async function createClause(
   body: CreateClauseInput,
-  identity?: Identity,
+  identity: Identity & { principalId: string },
 ): Promise<ApiResult<Clause>> {
   const base = clauseTemplateUrl();
   const url = `${base}/v1/clauses`;
   return fetchDomainServicePost<{ clause?: Clause } | Clause, Clause>(
-    url, base, "clause-template-svc", body, identity,
+    url, base, "clause-template-svc",
+    { ...body, legal_entity_id: identity.legalEntityId, created_by: identity.principalId },
+    identity,
     (d) => (d as { clause?: Clause }).clause ?? (d as Clause),
   );
 }
@@ -1451,27 +1458,68 @@ export async function createObligation(
   );
 }
 
+/** corporate-actions-svc CreateCorporateActionRequest; the service pins created_by to the principal. */
 export type CreateCorporateActionInput = {
+  title: string;
   action_type: string;
-  description: string;
-  authorized_shares?: number;
-  share_class?: string;
-  status?: string;
+  description?: string;
+  resolution_id?: string;
+  effective_date: string;
+  valuation_amount?: number;
+  currency?: string;
 };
 
 export async function createCorporateAction(
   body: CreateCorporateActionInput,
-  identity?: Identity,
+  identity: Identity & { principalId: string },
 ): Promise<ApiResult<CorporateAction>> {
   const base = corporateActionsUrl();
   const url = `${base}/v1/corporate-actions`;
   return fetchDomainServicePost<{ action?: CorporateAction } | CorporateAction, CorporateAction>(
-    url, base, "corporate-actions-svc", body, identity,
+    url, base, "corporate-actions-svc",
+    {
+      ...body,
+      legal_entity_id: identity.legalEntityId,
+      effective_from: body.effective_date,
+      created_by: identity.principalId,
+    },
+    identity,
     (d) => (d as { action?: CorporateAction }).action ?? (d as CorporateAction),
   );
 }
 
 // ─── Shared Fetch Helpers ─────────────────────────────────────────────────────
+
+/**
+ * The registry key behind each base URL these helpers are given. They used to
+ * fetch on their own and sent only tenant/principal/legal entity, so every
+ * write failed the services' envelope check (400 envelope_incomplete: no
+ * X-Request-Id, X-Source-Channel or Idempotency-Key) and every refusal reached
+ * the UI as a bare status. They now go through apiGet/apiPost/apiPut.
+ */
+const SERVICE_KEY: Record<string, ServiceName> = {
+  "contract-lifecycle-svc": "contracts",
+  "clause-template-svc": "clauseTemplate",
+  "obligation-tracking-svc": "obligationTracking",
+  "board-resolutions-svc": "boardResolutions",
+  "corporate-actions-svc": "corporateActions",
+  "counterparty-management-svc": "counterparty",
+};
+
+/** counterparty-management-svc requires X-Purpose-Context on writes. */
+const WRITE_PURPOSE: Partial<Record<ServiceName, string>> = {
+  counterparty: "legal.counterparty.maintenance",
+};
+
+function serviceKey(serviceName: string): ServiceName {
+  const key = SERVICE_KEY[serviceName];
+  if (!key) throw new Error(`unknown legal service ${serviceName}`);
+  return key;
+}
+
+function unwrapWrite<TRaw, TOut>(res: ApiWriteResult<TRaw>, transform: (raw: TRaw) => TOut): ApiResult<TOut> {
+  return res.ok ? { ok: true, data: transform(res.data) } : res;
+}
 
 async function fetchDomainServicePost<TRaw, TOut>(
   urlStr: string,
@@ -1481,56 +1529,11 @@ async function fetchDomainServicePost<TRaw, TOut>(
   identity: Identity | undefined,
   transform: (raw: TRaw) => TOut,
 ): Promise<ApiResult<TOut>> {
-  const correlationId = crypto.randomUUID();
-  const headers: Record<string, string> = {
-    Accept: "application/json",
-    "Content-Type": "application/json",
-    "X-Correlation-ID": correlationId,
-  };
-  if (identity?.tenantId) headers["X-Tenant-Id"] = identity.tenantId;
-  if (identity?.principalId) headers["X-Principal-Id"] = identity.principalId;
-  if (identity?.legalEntityId) headers["X-Legal-Entity-Id"] = identity.legalEntityId;
-
-  let res: Response;
-  try {
-    res = await fetch(urlStr, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(Number(process.env.ZOIKO_API_TIMEOUT_MS ?? 1200)),
-    });
-  } catch (cause) {
-    const isTimeout = cause instanceof DOMException && cause.name === "TimeoutError";
-    return {
-      ok: false,
-      error: {
-        kind: isTimeout ? "timeout" : "unreachable",
-        message: isTimeout
-          ? `${serviceName} timed out`
-          : `${serviceName} is unreachable at ${base}`,
-      },
-    };
-  }
-
-  if (!res.ok) {
-    return {
-      ok: false,
-      error: {
-        kind: "http",
-        status: res.status,
-        message: `${serviceName} returned ${res.status} for POST`,
-      },
-    };
-  }
-
-  try {
-    return { ok: true, data: transform((await res.json()) as TRaw) };
-  } catch {
-    return {
-      ok: false,
-      error: { kind: "malformed", message: `${serviceName} returned a non-JSON body` },
-    };
-  }
+  const key = serviceKey(serviceName);
+  return unwrapWrite(
+    await apiPost<TRaw>(key, urlStr.slice(base.length), body, { identity, purposeContext: WRITE_PURPOSE[key] }),
+    transform,
+  );
 }
 
 async function fetchDomainServicePut<TRaw, TOut>(
@@ -1541,56 +1544,11 @@ async function fetchDomainServicePut<TRaw, TOut>(
   identity: Identity | undefined,
   transform: (raw: TRaw) => TOut,
 ): Promise<ApiResult<TOut>> {
-  const correlationId = crypto.randomUUID();
-  const headers: Record<string, string> = {
-    Accept: "application/json",
-    "Content-Type": "application/json",
-    "X-Correlation-ID": correlationId,
-  };
-  if (identity?.tenantId) headers["X-Tenant-Id"] = identity.tenantId;
-  if (identity?.principalId) headers["X-Principal-Id"] = identity.principalId;
-  if (identity?.legalEntityId) headers["X-Legal-Entity-Id"] = identity.legalEntityId;
-
-  let res: Response;
-  try {
-    res = await fetch(urlStr, {
-      method: "PUT",
-      headers,
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(Number(process.env.ZOIKO_API_TIMEOUT_MS ?? 1200)),
-    });
-  } catch (cause) {
-    const isTimeout = cause instanceof DOMException && cause.name === "TimeoutError";
-    return {
-      ok: false,
-      error: {
-        kind: isTimeout ? "timeout" : "unreachable",
-        message: isTimeout
-          ? `${serviceName} timed out`
-          : `${serviceName} is unreachable at ${base}`,
-      },
-    };
-  }
-
-  if (!res.ok) {
-    return {
-      ok: false,
-      error: {
-        kind: "http",
-        status: res.status,
-        message: `${serviceName} returned ${res.status} for PUT`,
-      },
-    };
-  }
-
-  try {
-    return { ok: true, data: transform((await res.json()) as TRaw) };
-  } catch {
-    return {
-      ok: false,
-      error: { kind: "malformed", message: `${serviceName} returned a non-JSON body` },
-    };
-  }
+  const key = serviceKey(serviceName);
+  return unwrapWrite(
+    await apiPut<TRaw>(key, urlStr.slice(base.length), body, { identity, purposeContext: WRITE_PURPOSE[key] }),
+    transform,
+  );
 }
 
 // ─── Shared Fetch Helper with Fallback ────────────────────────────────────────
@@ -1619,48 +1577,6 @@ async function fetchDomainService<TRaw, TOut>(
   identity: Identity | undefined,
   transform: (raw: TRaw) => TOut,
 ): Promise<ApiResult<TOut>> {
-  const correlationId = crypto.randomUUID();
-  const headers: Record<string, string> = {
-    Accept: "application/json",
-    "X-Correlation-ID": correlationId,
-  };
-  if (identity?.tenantId) headers["X-Tenant-Id"] = identity.tenantId;
-  if (identity?.principalId) headers["X-Principal-Id"] = identity.principalId;
-  if (identity?.legalEntityId) headers["X-Legal-Entity-Id"] = identity.legalEntityId;
-
-  let res: Response;
-  try {
-    res = await fetch(urlStr, { headers, signal: AbortSignal.timeout(Number(process.env.ZOIKO_API_TIMEOUT_MS ?? 1200)) });
-  } catch (cause) {
-    const isTimeout = cause instanceof DOMException && cause.name === "TimeoutError";
-    return {
-      ok: false,
-      error: {
-        kind: isTimeout ? "timeout" : "unreachable",
-        message: isTimeout
-          ? `${serviceName} timed out`
-          : `${serviceName} is unreachable at ${base}`,
-      },
-    };
-  }
-
-  if (!res.ok) {
-    return {
-      ok: false,
-      error: {
-        kind: "http",
-        status: res.status,
-        message: `${serviceName} returned ${res.status} for ${urlStr.slice(base.length)}`,
-      },
-    };
-  }
-
-  try {
-    return { ok: true, data: transform((await res.json()) as TRaw) };
-  } catch {
-    return {
-      ok: false,
-      error: { kind: "malformed", message: `${serviceName} returned a non-JSON body` },
-    };
-  }
+  const res = await apiGet<TRaw>(serviceKey(serviceName), urlStr.slice(base.length), { identity });
+  return res.ok ? { ok: true, data: transform(res.data) } : res;
 }

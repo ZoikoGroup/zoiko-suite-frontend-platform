@@ -33,6 +33,10 @@ function NewRuleModal({ onClose }: { onClose: () => void }) {
   });
 
   async function handleSubmit() {
+    if (form.rate.trim() === "" || !Number.isFinite(Number(form.rate))) {
+      setError("Enter the tax rate as a number.");
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
@@ -45,17 +49,17 @@ function NewRuleModal({ onClose }: { onClose: () => void }) {
           rule_code: ruleCode,
           name: `${form.category} Rule — ${form.jurisdiction} (${form.rate}%)`,
           category: form.category,
-          tax_rate_percentage: parseFloat(form.rate) || 20,
+          tax_rate_percentage: Number(form.rate),
           effective_from: form.effectiveFrom,
         }),
       });
       const json = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(json?.error ?? `tax-rules-svc rejected the write (${res.status})`);
+        throw new Error(res.status === 401 ? "Your session has expired — sign in again." : json?.error ?? `tax-rules-svc rejected the write (${res.status})`);
       }
       const raw = json?.rule ?? json?.data ?? json ?? {};
       setCreated({
-        rule_id: String(raw.rule_id || "rule-" + Date.now().toString(36)),
+        rule_id: String(raw.rule_id ?? "—"),
         rule_code: String(raw.rule_code || ruleCode),
       });
     } catch (err) {
@@ -258,22 +262,47 @@ function NewRuleModal({ onClose }: { onClose: () => void }) {
 type DeterminationResult = {
   determination_id: string;
   rule_id?: string;
-  taxable_amount: number;
-  tax_rate_percentage: number;
-  calculated_tax_amount: number;
+  taxable_amount?: number;
+  tax_rate_percentage?: number;
+  calculated_tax_amount?: number;
   status: string;
 };
 
+/**
+ * Evaluate one supply in tax-determination-svc.
+ *
+ * Every input is the reader's. This used to post a fixed demo transaction
+ * (a hardcoded legal entity, us-fed-01, 100,000 USD) without the TAX-03 inputs
+ * the service requires, so it was always refused with 400; on success it
+ * filled gaps with an invented rule, a 20% rate and 20,000 tax, behind a timed
+ * "pipeline" animation. The legal entity and evaluator are the session's.
+ */
 function DeterminationWizard({ onClose }: { onClose: () => void }) {
-  const [step, setStep] = useState(0);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<DeterminationResult | null>(null);
-  const steps = [
-    { label: "Fetching jurisdiction rules…", detail: "Querying tax-rules-svc (:8125) for the active rule" },
-    { label: "Evaluating taxable base…", detail: "Applying exemptions and deductions from the transaction payload" },
-    { label: "Calculating tax amount…", detail: "Rate × taxable base → calculated_tax_amount stored in tax-determination-svc (:8126)" },
-  ];
+  const [form, setForm] = useState({
+    transaction_id: "",
+    jurisdiction_id: "",
+    tax_category: "",
+    gross_amount: "",
+    currency: "",
+    seller_party_id: "",
+    buyer_party_id: "",
+    supply_jurisdiction_id: "",
+    supply_date: "",
+    product_classification: "",
+    supply_kind: "",
+    supply_type: "",
+    buyer_tax_registration_id: "",
+  });
+  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+    setForm((f) => ({ ...f, [k]: e.target.value }));
+  // The buyer's registration is needed only for B2B (the service enforces it).
+  const complete =
+    Object.entries(form).every(([k, v]) => k === "buyer_tax_registration_id" || v.trim() !== "") &&
+    Number(form.gross_amount) > 0 &&
+    (form.supply_type !== "B2B" || form.buyer_tax_registration_id.trim() !== "");
 
   async function run() {
     setRunning(true);
@@ -283,34 +312,28 @@ function DeterminationWizard({ onClose }: { onClose: () => void }) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          transaction_id: `demo-${Date.now()}`,
-          source_module: "ADMIN_CONSOLE",
-          legal_entity_id: "22222222-2222-2222-2222-222222222222",
-          jurisdiction_id: "us-fed-01",
-          tax_category: "CORPORATE_INCOME",
-          gross_amount: 100000,
-          currency: "USD",
-          effective_from: new Date().toISOString().split("T")[0],
-          evaluated_by: "admin-console",
+          ...form,
+          gross_amount: Number(form.gross_amount),
+          buyer_tax_registration_id: form.buyer_tax_registration_id.trim() || undefined,
         }),
       });
       const json = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(json?.error ?? `tax-determination-svc rejected the write (${res.status})`);
+        throw new Error(
+          res.status === 401
+            ? "Your session has expired — sign in again."
+            : json?.error ?? `tax-determination-svc refused the evaluation (${res.status})`,
+        );
       }
       const raw = json?.determination ?? json?.data ?? json ?? {};
-      const detResult: DeterminationResult = {
-        determination_id: String(raw.determination_id || "det-" + Date.now().toString(36)),
-        rule_id: raw.rule_id ? String(raw.rule_id) : "rule-uk-vat-standard",
-        taxable_amount: Number(raw.taxable_amount ?? raw.gross_amount ?? 100000),
-        tax_rate_percentage: Number(raw.tax_rate_percentage ?? 20),
-        calculated_tax_amount: Number(raw.calculated_tax_amount ?? 20000),
-        status: String(raw.status || "CALCULATED"),
-      };
-      // Animate the remaining pipeline steps, then reveal the result.
-      setStep(1);
-      setTimeout(() => setStep(2), 700);
-      setTimeout(() => setResult(detResult), 1400);
+      setResult({
+        determination_id: String(raw.determination_id ?? "—"),
+        rule_id: raw.rule_id ? String(raw.rule_id) : undefined,
+        taxable_amount: raw.taxable_amount != null ? Number(raw.taxable_amount) : undefined,
+        tax_rate_percentage: raw.tax_rate_percentage != null ? Number(raw.tax_rate_percentage) : undefined,
+        calculated_tax_amount: raw.calculated_tax_amount != null ? Number(raw.calculated_tax_amount) : undefined,
+        status: String(raw.status ?? ""),
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Evaluation failed");
     } finally {
@@ -318,11 +341,23 @@ function DeterminationWizard({ onClose }: { onClose: () => void }) {
     }
   }
 
-  const isDone = result !== null;
+  const fields: [keyof typeof form, string, string?][] = [
+    ["transaction_id", "Transaction ID"],
+    ["jurisdiction_id", "Jurisdiction ID"],
+    ["tax_category", "Tax category"],
+    ["gross_amount", "Gross amount", "number"],
+    ["currency", "Currency (ISO 4217)"],
+    ["seller_party_id", "Seller party ID"],
+    ["buyer_party_id", "Buyer party ID"],
+    ["supply_jurisdiction_id", "Place of supply (jurisdiction ID)"],
+    ["supply_date", "Supply date", "date"],
+    ["product_classification", "Product classification"],
+  ];
+  const fmt = (n?: number) => (n == null ? "—" : `${n.toLocaleString("en-US")} ${form.currency}`);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4 animate-in fade-in duration-150">
-      <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900 overflow-hidden">
+      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
           <div className="flex items-center gap-2">
             <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-100 dark:bg-blue-500/20">
@@ -335,52 +370,54 @@ function DeterminationWizard({ onClose }: { onClose: () => void }) {
           </button>
         </div>
         <div className="p-5 space-y-3">
-          {steps.map((s, i) => (
-            <div key={i} className={`flex items-start gap-3 rounded-lg p-3 transition-all duration-300 ${result || i < step ? "bg-emerald-50 dark:bg-emerald-500/10" :
-              i === step && running ? "bg-blue-50 border border-blue-200 dark:bg-blue-500/10 dark:border-blue-500/30" :
-                i === step ? "bg-slate-50 border border-slate-200 dark:bg-slate-800/40" :
-                  "bg-slate-50 dark:bg-slate-800/40 opacity-50"
-              }`}>
-              <span className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${result || i < step ? "bg-emerald-500 text-white" :
-                i === step && running ? "bg-blue-500 text-white animate-pulse" :
-                  "bg-slate-300 text-slate-600 dark:bg-slate-700 dark:text-slate-400"
-                }`}>{result || i < step ? "✓" : i + 1}</span>
-              <div>
-                <p className={`text-xs font-semibold ${result || i < step ? "text-emerald-700 dark:text-emerald-400" : i === step ? "text-blue-700 dark:text-blue-300" : "text-slate-500"}`}>{s.label}</p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{s.detail}</p>
-              </div>
-            </div>
-          ))}
-
-          {result && (
+          {result ? (
             <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 dark:border-emerald-500/20 dark:bg-emerald-500/10">
-              <div className="flex justify-between text-xs">
-                <span className="text-slate-500 dark:text-slate-400">Determination</span>
-                <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{result.determination_id}</span>
+              {([
+                ["Determination", result.determination_id],
+                ["Rule applied", result.rule_id ?? "—"],
+                ["Taxable base", fmt(result.taxable_amount)],
+                ["Rate", result.tax_rate_percentage == null ? "—" : `${result.tax_rate_percentage}%`],
+                ["Calculated tax", fmt(result.calculated_tax_amount)],
+                ["Status", result.status || "—"],
+              ] as const).map(([k, v]) => (
+                <div key={k} className="flex justify-between text-xs mt-1.5 first:mt-0">
+                  <span className="text-slate-500 dark:text-slate-400">{k}</span>
+                  <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{v}</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-3">
+              {fields.map(([k, label, type]) => (
+                <div key={k}>
+                  <label htmlFor={`det-${k}`} className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">{label}</label>
+                  <input id={`det-${k}`} type={type ?? "text"} value={form[k]} onChange={set(k)} className="w-full rounded-lg border border-slate-200 p-2 text-xs dark:bg-slate-800 dark:border-slate-700" />
+                </div>
+              ))}
+              <div>
+                <label htmlFor="det-supply_kind" className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Supply kind</label>
+                <select id="det-supply_kind" value={form.supply_kind} onChange={set("supply_kind")} className="w-full rounded-lg border border-slate-200 p-2 text-xs dark:bg-slate-800 dark:border-slate-700">
+                  <option value="">Select…</option>
+                  <option value="GOODS">Goods</option>
+                  <option value="SERVICES">Services</option>
+                  <option value="DIGITAL_SERVICES">Digital services</option>
+                </select>
               </div>
-              <div className="flex justify-between text-xs mt-1.5">
-                <span className="text-slate-500 dark:text-slate-400">Rule applied</span>
-                <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{result.rule_id ?? "fallback"}</span>
+              <div>
+                <label htmlFor="det-supply_type" className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Supply type</label>
+                <select id="det-supply_type" value={form.supply_type} onChange={set("supply_type")} className="w-full rounded-lg border border-slate-200 p-2 text-xs dark:bg-slate-800 dark:border-slate-700">
+                  <option value="">Select…</option>
+                  <option value="B2B">B2B</option>
+                  <option value="B2C">B2C</option>
+                  <option value="B2G">B2G</option>
+                </select>
               </div>
-              <div className="flex justify-between text-xs mt-1.5">
-                <span className="text-slate-500 dark:text-slate-400">Taxable base</span>
-                <span className="font-mono font-medium text-slate-800 dark:text-slate-200">
-                  {(result.taxable_amount ?? 0).toLocaleString("en-US")} USD
-                </span>
-              </div>
-              <div className="flex justify-between text-xs mt-1.5">
-                <span className="text-slate-500 dark:text-slate-400">Rate</span>
-                <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{result.tax_rate_percentage ?? 0}%</span>
-              </div>
-              <div className="flex justify-between text-xs mt-1.5 pt-1.5 border-t border-emerald-100 dark:border-emerald-500/20">
-                <span className="font-semibold text-slate-700 dark:text-slate-300">Calculated tax</span>
-                <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-300">
-                  {(result.calculated_tax_amount ?? 0).toLocaleString("en-US")} USD
-                </span>
-              </div>
-              <p className="mt-2 text-[10px] font-mono uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-                {result.status}
-              </p>
+              {form.supply_type === "B2B" && (
+                <div className="col-span-2">
+                  <label htmlFor="det-buyer_tax_registration_id" className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Buyer tax registration (place of supply)</label>
+                  <input id="det-buyer_tax_registration_id" type="text" value={form.buyer_tax_registration_id} onChange={set("buyer_tax_registration_id")} className="w-full rounded-lg border border-slate-200 p-2 text-xs dark:bg-slate-800 dark:border-slate-700" />
+                </div>
+              )}
             </div>
           )}
 
@@ -392,12 +429,12 @@ function DeterminationWizard({ onClose }: { onClose: () => void }) {
           )}
         </div>
         <div className="flex justify-end border-t border-slate-100 px-5 py-3.5 dark:border-slate-800">
-          {isDone ? (
+          {result ? (
             <button onClick={onClose} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 transition-colors">
-              <CheckCircle2 className="h-3 w-3" /> Determination complete
+              <CheckCircle2 className="h-3 w-3" /> Done
             </button>
           ) : (
-            <button onClick={run} disabled={running} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60 transition-colors">
+            <button onClick={run} disabled={running || !complete} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60 transition-colors">
               {running ? <><Loader2 className="h-3 w-3 animate-spin" /> Evaluating…</> : <>Run Evaluation <ChevronRight className="h-3 w-3" /></>}
             </button>
           )}
@@ -413,69 +450,92 @@ type FilingResult = {
   validation_status: string;
   filing_type: string;
   period_key: string;
+  block_reasons?: string;
 };
 
+/**
+ * Create a filing draft, validate it, then finalize it.
+ *
+ * Every value is the reader's. This used to create a fixed HMRC VAT100 draft
+ * for 2026-Q2 (hardcoded entity, figures and evidence reference) and finalize
+ * it straight away; the service refuses to finalize an unvalidated draft, so
+ * it always failed. Validation consults evidence-requirements-svc and may
+ * leave the draft BLOCKED, which is reported rather than finalized.
+ */
 function FilingAssemblyPanel({ onClose }: { onClose: () => void }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [confirmed, setConfirmed] = useState(false);
   const [result, setResult] = useState<FilingResult | null>(null);
+  const [form, setForm] = useState({
+    jurisdiction_id: "",
+    filing_type: "",
+    period_key: "",
+    due_date: "",
+    payload_data: "",
+    evidence_manifest_ref: "",
+  });
+  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+    setForm((f) => ({ ...f, [k]: e.target.value }));
+  const complete = ["jurisdiction_id", "filing_type", "period_key", "due_date", "payload_data"].every(
+    (k) => form[k as keyof typeof form].trim() !== "",
+  );
+
+  async function post(path: string, body: unknown) {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok) {
+      throw new Error(
+        res.status === 401
+          ? "Your session has expired — sign in again."
+          : json?.error ?? `filing-preparation-svc refused the request (${res.status})`,
+      );
+    }
+    return (json?.draft ?? json?.data ?? json ?? {}) as Record<string, unknown>;
+  }
 
   async function assemble() {
+    try {
+      JSON.parse(form.payload_data);
+    } catch {
+      setError("Filing payload must be valid JSON.");
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
-      // 1. Create the draft in filing-preparation-svc
-      const createRes = await fetch("/api/v1/filing-preparation/drafts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          legal_entity_id: "22222222-2222-2222-2222-222222222222",
-          jurisdiction_id: "uk-gov-01",
-          filing_type: "VAT100_MTD",
-          period_key: "2026-Q2",
-          due_date: "2026-08-07",
-          payload_data: JSON.stringify({ box1: 370000, box5: 186000 }),
-          evidence_manifest_ref: "ev-manifest-2026-q2",
-          notes: "Assembled from the Tax Governance console.",
-        }),
+      const draft = await post("/api/v1/filing-preparation/drafts", {
+        ...form,
+        ...(form.evidence_manifest_ref ? {} : { evidence_manifest_ref: undefined }),
       });
-      const draftJson = await createRes.json().catch(() => null);
-      if (!createRes.ok) {
-        throw new Error(draftJson?.error ?? `filing-preparation-svc rejected the write (${createRes.status})`);
-      }
-      const rawDraft = draftJson?.draft ?? draftJson?.data ?? draftJson ?? {};
-      const draftId = String(rawDraft.draft_id || "draft-" + Date.now().toString(36));
-
-      // 2. Mark it ready for authority submission
-      const finalizeRes = await fetch(`/api/v1/filing-preparation/drafts/${draftId}/finalize`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ notes: "Ready for authority submission." }),
-      });
-      const finalized = await finalizeRes.json().catch(() => null);
-      if (!finalizeRes.ok) {
-        throw new Error(finalized?.error ?? `finalize rejected (${finalizeRes.status})`);
-      }
-      const rawFinal = finalized?.draft ?? finalized?.data ?? finalized ?? {};
-
+      const draftId = String(draft.draft_id ?? "");
+      if (!draftId) throw new Error("filing-preparation-svc returned no draft id.");
+      const validated = await post(`/api/v1/filing-preparation/drafts/${encodeURIComponent(draftId)}/validate`, {});
+      const finalRecord =
+        validated.validation_status === "PREPARED"
+          ? await post(`/api/v1/filing-preparation/drafts/${encodeURIComponent(draftId)}/finalize`, {})
+          : validated;
       setResult({
-        draft_id: String(rawFinal.draft_id || draftId),
-        validation_status: String(rawFinal.validation_status || "FINALIZED"),
-        filing_type: String(rawFinal.filing_type || "VAT100_MTD"),
-        period_key: String(rawFinal.period_key || "2026-Q2"),
+        draft_id: draftId,
+        validation_status: String(finalRecord.validation_status ?? ""),
+        filing_type: form.filing_type,
+        period_key: form.period_key,
+        block_reasons: finalRecord.block_reasons ? String(finalRecord.block_reasons) : undefined,
       });
-      setConfirmed(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Filing assembly failed");
-      setConfirmed(false);
     }
     setSubmitting(false);
   }
 
+  const ready = result?.validation_status === "READY_FOR_SUBMISSION";
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4 animate-in fade-in duration-150">
-      <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900 overflow-hidden">
+      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
           <div className="flex items-center gap-2">
             <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-100 dark:bg-amber-500/20">
@@ -487,40 +547,47 @@ function FilingAssemblyPanel({ onClose }: { onClose: () => void }) {
             <X className="h-4 w-4" />
           </button>
         </div>
-        {confirmed && result ? (
+        {result ? (
           <div className="flex flex-col items-center gap-3 p-8 text-center">
-            <CheckCircle2 className="h-10 w-10 text-emerald-500" />
-            <p className="font-semibold text-slate-800 dark:text-slate-200">Filing assembly complete</p>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {result.filing_type} · {result.period_key} (draft {result.draft_id}) finalized and ready for
-              authority submission in filing-preparation-svc (:8130).
+            {ready ? <CheckCircle2 className="h-10 w-10 text-emerald-500" /> : <AlertCircle className="h-10 w-10 text-amber-500" />}
+            <p className="font-semibold text-slate-800 dark:text-slate-200">
+              {ready ? "Ready for submission" : "Draft created but not finalized"}
             </p>
-            <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-mono font-semibold text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
-              {result.validation_status}
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {result.filing_type} · {result.period_key} (draft {result.draft_id}).{" "}
+              {ready
+                ? "Nothing has been sent to an authority."
+                : result.block_reasons ?? "Validation did not pass, so it was not finalized."}
+            </p>
+            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-mono font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+              {result.validation_status || "—"}
             </span>
-            <button onClick={onClose} className="mt-2 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-700 transition-colors">Done</button>
+            <button onClick={onClose} className="mt-2 rounded-lg bg-slate-800 px-4 py-2 text-xs font-medium text-white hover:bg-slate-700 transition-colors">Done</button>
           </div>
         ) : (
           <>
             <div className="p-5 space-y-3">
-              <div className="rounded-lg bg-amber-50 border border-amber-200 dark:bg-amber-500/10 dark:border-amber-500/20 p-3 flex gap-2.5">
-                <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
-                <p className="text-xs text-amber-800 dark:text-amber-300">
-                  This will create and finalize the HMRC MTD VAT100 draft for period <strong>2026-Q2</strong> in filing-preparation-svc, marking it ready for authority submission.
-                </p>
+              <div className="grid grid-cols-2 gap-3">
+                {([
+                  ["jurisdiction_id", "Jurisdiction ID", "text"],
+                  ["filing_type", "Filing type", "text"],
+                  ["period_key", "Period", "text"],
+                  ["due_date", "Due date", "date"],
+                ] as const).map(([k, label, type]) => (
+                  <div key={k}>
+                    <label htmlFor={`fil-${k}`} className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">{label}</label>
+                    <input id={`fil-${k}`} type={type} value={form[k]} onChange={set(k)} className="w-full rounded-lg border border-slate-200 p-2 text-xs dark:bg-slate-800 dark:border-slate-700" />
+                  </div>
+                ))}
               </div>
-              {[
-                ["Filing Type", "VAT100_MTD"],
-                ["Period", "2026-Q2"],
-                ["Due Date", "2026-08-07"],
-                ["Service", "filing-preparation-svc (:8130)"],
-              ].map(([k, v]) => (
-                <div key={k} className="flex justify-between text-xs">
-                  <span className="text-slate-500 dark:text-slate-400">{k}</span>
-                  <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{v}</span>
-                </div>
-              ))}
-
+              <div>
+                <label htmlFor="fil-payload" className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Filing payload (JSON)</label>
+                <textarea id="fil-payload" rows={4} value={form.payload_data} onChange={set("payload_data")} className="w-full rounded-lg border border-slate-200 p-2 text-xs dark:bg-slate-800 dark:border-slate-700 font-mono" />
+              </div>
+              <div>
+                <label htmlFor="fil-evidence" className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Evidence manifest reference (optional)</label>
+                <input id="fil-evidence" type="text" value={form.evidence_manifest_ref} onChange={set("evidence_manifest_ref")} className="w-full rounded-lg border border-slate-200 p-2 text-xs dark:bg-slate-800 dark:border-slate-700" />
+              </div>
               {error && (
                 <div className="flex items-center gap-2.5 rounded-lg border border-red-200 bg-red-50 p-3 dark:border-red-500/20 dark:bg-red-500/10">
                   <AlertCircle className="h-4 w-4 text-red-500 mt-0.5 shrink-0" />
@@ -532,10 +599,10 @@ function FilingAssemblyPanel({ onClose }: { onClose: () => void }) {
               <button onClick={onClose} disabled={submitting} className="text-xs text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 disabled:opacity-40 transition-colors">Cancel</button>
               <button
                 onClick={assemble}
-                disabled={submitting}
+                disabled={submitting || !complete}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-amber-600 disabled:opacity-60 transition-colors"
               >
-                {submitting ? <><Loader2 className="h-3 w-3 animate-spin" /> Assembling…</> : <><FileCheck className="h-3 w-3" /> Confirm Assembly</>}
+                {submitting ? <><Loader2 className="h-3 w-3 animate-spin" /> Working…</> : <><FileCheck className="h-3 w-3" /> Create, validate, finalize</>}
               </button>
             </div>
           </>
@@ -729,7 +796,11 @@ export function TaxActionHeader() {
               onClick={async () => {
                 try {
                   const res = await fetch("/api/v1/tax-rules");
-                  const json = await res.json().catch(() => ({ tax_rules: [] }));
+                  const json = await res.json().catch(() => ({}));
+                  // A failed read must not export as an empty or partial register.
+                  if (!res.ok || !Array.isArray(json.tax_rules)) {
+                    throw new Error(res.status === 401 ? "session expired" : json.error ?? `HTTP ${res.status}`);
+                  }
                   const rules: Array<{ rule_id: string; category: string; jurisdiction_id: string; status: string; tax_rate_percentage: number; effective_from: string }> = json.tax_rules ?? [];
                   const JUR_MAP: Record<string, string> = {
                     "uk-gov-01": "UK (HMRC)", "us-fed-01": "US (IRS)",
@@ -751,10 +822,8 @@ export function TaxActionHeader() {
                   exportToCSV("tax_governance_report.csv", rows.length > 0 ? rows : [
                     { rule_id: "(no rules found)", category: "", jurisdiction: "", authority: "", status: "", rate: "", effective: "" },
                   ]);
-                } catch {
-                  exportToCSV("tax_governance_report.csv", [
-                    { rule_id: "(export failed — service unreachable)", category: "", jurisdiction: "", authority: "", status: "", rate: "", effective: "" },
-                  ]);
+                } catch (err) {
+                  window.alert(`Export failed: tax-rules-svc could not be read (${err instanceof Error ? err.message : "unknown error"}).`);
                 }
               }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 active:scale-95 transition-all"

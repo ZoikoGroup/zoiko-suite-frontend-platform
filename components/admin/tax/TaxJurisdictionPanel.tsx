@@ -97,9 +97,9 @@ export async function TaxJurisdictionPanel() {
     const latestDraft = jDraft.sort((a, b) => (b.due_date ?? "").localeCompare(a.due_date ?? ""))[0];
 
     // Authority connection
-    const jAuth = authorities.find((a) => matches(a.jurisdiction_id, jur.aliases));
+    const jAuth = authorities.find((a) => matches(a.jurisdiction, jur.aliases));
 
-    const authorityIsActive = jAuth ? (jAuth.status === "ACTIVE" || jAuth.is_active === true) : false;
+    const authorityIsActive = jAuth?.status === "ACTIVE";
 
     return {
       id: jur.id,

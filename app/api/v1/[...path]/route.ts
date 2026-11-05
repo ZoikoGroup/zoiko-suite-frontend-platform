@@ -21,8 +21,9 @@ import {
   createWithholdingObligation,
   createFilingDraft,
   registerTaxAuthorityInterface,
-  testTaxAuthorityConnection,
+  getTaxAuthorityHealth,
   finalizeFilingDraft,
+  validateFilingDraft,
 } from "@/lib/api/tax";
 
 import {
@@ -133,6 +134,16 @@ function listResponse<T>(key: string, res: ApiResult<T[]>, pageLimit: number | n
   );
 }
 
+/** A 400 naming the required body fields that are absent or empty, or null. */
+function missingFields(fields: Record<string, unknown>) {
+  const missing = Object.entries(fields)
+    .filter(([, v]) => v === undefined || v === null || v === "")
+    .map(([k]) => k);
+  return missing.length
+    ? NextResponse.json({ error: "missing_fields", fields: missing }, { status: 400 })
+    : null;
+}
+
 /** Page size asked of the services whose lists are bounded; see page_limit. */
 const LIST_PAGE = 200;
 
@@ -145,66 +156,58 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
 
   // ── Tax Domain ─────────────────────────────────────────────────────────────
   if (endpoint === "tax-rules") {
-    const res = await listTaxRules(identity);
-    return NextResponse.json({ tax_rules: res.ok ? res.data : [] });
+    return listResponse("tax_rules", await listTaxRules(identity));
   }
   if (endpoint === "tax-determinations") {
-    const res = await listTaxDeterminations(identity);
-    return NextResponse.json({ determinations: res.ok ? res.data : [] });
+    return listResponse("determinations", await listTaxDeterminations(identity));
   }
   if (endpoint === "vat-returns") {
-    const res = await listVATReturns(identity);
-    return NextResponse.json({ vat_returns: res.ok ? res.data : [] });
+    return listResponse("vat_returns", await listVATReturns(identity));
   }
   if (endpoint === "corporate-tax-returns") {
-    const res = await listCorporateTaxReturns(identity);
-    return NextResponse.json({ corporate_tax_returns: res.ok ? res.data : [] });
+    return listResponse("corporate_tax_returns", await listCorporateTaxReturns(identity));
   }
   if (endpoint === "withholding-tax") {
-    const res = await listWithholdingObligations(identity);
-    return NextResponse.json({ withholding_obligations: res.ok ? res.data : [] });
+    return listResponse("withholding_obligations", await listWithholdingObligations(identity));
   }
   if (endpoint === "filing-preparation/drafts") {
-    const res = await listFilingDrafts(identity);
-    return NextResponse.json({ filing_drafts: res.ok ? res.data : [] });
+    return listResponse("filing_drafts", await listFilingDrafts(identity));
   }
   if (endpoint === "tax-authority/interfaces") {
-    const res = await listTaxAuthorityInterfaces(identity);
-    return NextResponse.json({ tax_authority_interfaces: res.ok ? res.data : [] });
+    return listResponse("tax_authority_interfaces", await listTaxAuthorityInterfaces(identity));
+  }
+  // tax-authority-interface-svc has no connection test; this is its record of
+  // recent submission calls for one provider adapter (503 while adapters are off).
+  if (endpoint === "tax-authority/health") {
+    const providerKey = req.nextUrl.searchParams.get("provider_key");
+    if (!providerKey) return NextResponse.json({ error: "provider_key is required" }, { status: 400 });
+    return toJsonResponse(await getTaxAuthorityHealth(providerKey, identity));
   }
   if (endpoint === "tax/summary") {
-    const res = await getTaxSummaryStats(identity);
-    return NextResponse.json({ summary: res.ok ? res.data : {} });
+    return toJsonResponse(await getTaxSummaryStats(identity));
   }
   if (endpoint === "tax/deadlines") {
-    const res = await listUpcomingTaxDeadlines(identity);
-    return NextResponse.json({ deadlines: res.ok ? res.data : [] });
+    return listResponse("deadlines", await listUpcomingTaxDeadlines(identity));
   }
 
   // ── Legal Domain ───────────────────────────────────────────────────────────
   if (endpoint === "contracts") {
-    const res = await listContracts(identity);
-    return NextResponse.json({ contracts: res.ok ? res.data : [] });
+    return listResponse("contracts", await listContracts(identity));
   }
   if (endpoint === "clauses") {
-    const res = await listClauses(identity);
-    return NextResponse.json({ clauses: res.ok ? res.data : [] });
+    return listResponse("clauses", await listClauses(identity));
   }
   if (endpoint === "obligations") {
-    const res = await listObligations(identity);
-    return NextResponse.json({ obligations: res.ok ? res.data : [] });
+    return listResponse("obligations", await listObligations(identity));
   }
   if (endpoint === "meetings") {
-    const res = await listBoardMeetings(identity);
-    return NextResponse.json({ meetings: res.ok ? res.data : [] });
+    return listResponse("meetings", await listBoardMeetings(identity));
   }
   if (endpoint === "corporate-actions") {
-    const res = await listCorporateActions(identity);
-    return NextResponse.json({ corporate_actions: res.ok ? res.data : [] });
+    return listResponse("corporate_actions", await listCorporateActions(identity));
   }
   if (endpoint === "counterparties") {
-    const res = await listCounterparties(identity);
-    return NextResponse.json({ counterparties: res.ok ? res.data : [] });
+    return listResponse("counterparties", await listCounterparties(identity));
   }
   // board-resolutions-svc GET /v1/resolutions -> { resolutions, total, limit, offset }.
   if (endpoint === "resolutions") {
@@ -280,36 +283,27 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
 
   // ── Commercial Ops Domain ──────────────────────────────────────────────────
   if (endpoint === "purchase-orders") {
-    const res = await listPurchaseOrders(identity);
-    return NextResponse.json({ purchase_orders: res.ok ? res.data : [] });
+    return listResponse("purchase_orders", await listPurchaseOrders(identity));
   }
   if (endpoint === "purchase-requests") {
-    const tenantId = identity.tenantId ?? "11111111-1111-1111-1111-111111111111";
-    const res = await listPurchaseRequests({ identity: { ...identity, tenantId } });
-    return NextResponse.json({ purchase_requests: res.ok ? res.data : [] });
+    return listResponse("purchase_requests", await listPurchaseRequests({ identity }));
   }
   if (endpoint === "spend-controls/limits") {
-    const res = await listSpendLimits(identity);
-    return NextResponse.json({ spend_limits: res.ok ? res.data : [] });
+    return listResponse("spend_limits", await listSpendLimits(identity));
   }
   if (endpoint === "vendor-checks") {
-    const tenantId = identity.tenantId ?? "11111111-1111-1111-1111-111111111111";
-    const res = await listVendorChecks({ identity: { ...identity, tenantId } });
-    return NextResponse.json({ vendor_checks: res.ok ? res.data : [] });
+    return listResponse("vendor_checks", await listVendorChecks({ identity }));
   }
 
   // ── Compliance Domain ──────────────────────────────────────────────────────
   if (endpoint === "filing-tracker/requirements") {
-    const res = await listFilingRequirements(identity);
-    return NextResponse.json({ requirements: res.ok ? res.data : [] });
+    return listResponse("requirements", await listFilingRequirements(identity));
   }
   if (endpoint === "compliance-status") {
-    const res = await listComplianceEvaluations(identity);
-    return NextResponse.json({ evaluations: res.ok ? res.data : [] });
+    return listResponse("evaluations", await listComplianceEvaluations(identity));
   }
   if (endpoint === "exception-escalation/exceptions") {
-    const res = await listEscalatedExceptions(identity);
-    return NextResponse.json({ exceptions: res.ok ? res.data : [] });
+    return listResponse("exceptions", await listEscalatedExceptions(identity));
   }
 
   // ── Evidence Domain ────────────────────────────────────────────────────────
@@ -541,8 +535,9 @@ function toJsonResponse<T>(res: ApiResult<T> | ApiWriteResult<T>) {
     return NextResponse.json(res.data, { status });
   }
   return NextResponse.json(
-    { error: res.error.message, detail: res.error.body },
-    { status: res.error.status ?? 500 },
+    { error: res.error.message, detail: res.error.body, kind: res.error.kind },
+    // No upstream status means the service was never reached (or timed out).
+    { status: res.error.status ?? 502 },
   );
 }
 
@@ -582,10 +577,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
     const res = await registerTaxAuthorityInterface(body, identity);
     return toJsonResponse(res);
   }
-  const taxAuthorityTestMatch = endpoint.match(/^tax-authority\/interfaces\/([^/]+)\/test$/);
-  if (taxAuthorityTestMatch) {
-    const res = await testTaxAuthorityConnection(taxAuthorityTestMatch[1], identity);
-    return toJsonResponse(res);
+  const filingValidateMatch = endpoint.match(/^filing-preparation\/drafts\/([^/]+)\/validate$/);
+  if (filingValidateMatch) {
+    return toJsonResponse(await validateFilingDraft(filingValidateMatch[1], identity));
   }
   const filingFinalizeMatch = endpoint.match(/^filing-preparation\/drafts\/([^/]+)\/finalize$/);
   if (filingFinalizeMatch) {
@@ -602,63 +596,107 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
   }
 
   // ── Legal Domain ───────────────────────────────────────────────────────────
+  // The body is snake_case (the service's own names); it used to be spread
+  // into this camelCase input, so every field arrived undefined and the
+  // service answered 400.
   if (endpoint === "contracts") {
+    const missing = missingFields({
+      title: body.title, contract_type: body.contract_type, counterparty_id: body.counterparty_id,
+      effective_from: body.effective_from, currency: body.currency, total_value: body.total_value,
+    });
+    if (missing) return missing;
     const res = await draftContract({
-      ...body,
-      identity: {
-        principalId: identity.principalId ?? "00000000-0000-0000-0000-000000000001",
-        tenantId: identity.tenantId ?? "11111111-1111-1111-1111-111111111111",
-        legalEntityId: identity.legalEntityId ?? "22222222-2222-2222-2222-222222222222",
-      },
+      identity,
+      title: String(body.title),
+      contractType: body.contract_type,
+      counterpartyId: String(body.counterparty_id),
+      ...(body.counterparty_name ? { counterpartyName: String(body.counterparty_name) } : {}),
+      ...(body.description ? { description: String(body.description) } : {}),
+      effectiveFrom: String(body.effective_from),
+      ...(body.effective_to ? { effectiveTo: String(body.effective_to) } : {}),
+      currency: String(body.currency),
+      totalValue: Number(body.total_value),
     });
     return toJsonResponse(res);
   }
+  // Only the fields the caller states; legal entity and author are the session's.
   if (endpoint === "clauses") {
-    const res = await createClause(body, identity);
-    return toJsonResponse(res);
+    const missing = missingFields({
+      title: body.title, category: body.category, body: body.body,
+      jurisdiction_id: body.jurisdiction_id, effective_from: body.effective_from,
+    });
+    if (missing) return missing;
+    return toJsonResponse(
+      await createClause(
+        {
+          title: String(body.title),
+          category: body.category,
+          body: String(body.body),
+          jurisdiction_id: String(body.jurisdiction_id),
+          effective_from: String(body.effective_from),
+        },
+        identity,
+      ),
+    );
   }
   if (endpoint === "meetings") {
     const res = await createBoardMeeting({
       ...body,
-      identity: {
-        principalId: identity.principalId ?? "00000000-0000-0000-0000-000000000001",
-        tenantId: identity.tenantId ?? "11111111-1111-1111-1111-111111111111",
-        legalEntityId: identity.legalEntityId ?? "22222222-2222-2222-2222-222222222222",
-      },
+      identity,
     });
     return toJsonResponse(res);
   }
   if (endpoint === "corporate-actions") {
-    const res = await createCorporateAction(body, identity);
-    return toJsonResponse(res);
+    const missing = missingFields({ title: body.title, action_type: body.action_type, effective_date: body.effective_date });
+    if (missing) return missing;
+    return toJsonResponse(
+      await createCorporateAction(
+        {
+          title: String(body.title),
+          action_type: String(body.action_type),
+          effective_date: String(body.effective_date),
+          ...(body.description ? { description: String(body.description) } : {}),
+          ...(body.resolution_id ? { resolution_id: String(body.resolution_id) } : {}),
+        },
+        identity,
+      ),
+    );
   }
 
   // ── Commercial Ops Domain ──────────────────────────────────────────────────
+  // Amount, currency, category and period are the caller's to state. They used
+  // to default to 0 / "GBP" / "PROCUREMENT" / "MONTHLY", which recorded a
+  // commitment nobody had entered.
   if (endpoint === "purchase-orders") {
+    const totalAmount = body.totalAmount ?? body.total_amount;
+    const currencyCode = body.currencyCode ?? body.currency_code;
+    const missing = missingFields({ total_amount: totalAmount, currency_code: currencyCode });
+    if (missing) return missing;
     const res = await issuePurchaseOrder({
       ...body,
-      identity: {
-        principalId: identity.principalId ?? "00000000-0000-0000-0000-000000000001",
-        tenantId: identity.tenantId ?? "11111111-1111-1111-1111-111111111111",
-        legalEntityId: identity.legalEntityId ?? "22222222-2222-2222-2222-222222222222",
-      },
-      totalAmount: Number(body.totalAmount ?? body.total_amount ?? 0),
-      currencyCode: String(body.currencyCode ?? body.currency_code ?? "GBP"),
+      identity,
+      totalAmount: Number(totalAmount),
+      currencyCode: String(currencyCode),
     });
     return toJsonResponse(res);
   }
   if (endpoint === "spend-controls/policies") {
+    const thresholdAmount = body.thresholdAmount ?? body.threshold_amount;
+    const currencyCode = body.currencyCode ?? body.currency_code;
+    const missing = missingFields({
+      category: body.category,
+      period: body.period,
+      threshold_amount: thresholdAmount,
+      currency_code: currencyCode,
+    });
+    if (missing) return missing;
     const res = await createSpendPolicy({
       ...body,
-      identity: {
-        principalId: identity.principalId ?? "00000000-0000-0000-0000-000000000001",
-        tenantId: identity.tenantId ?? "11111111-1111-1111-1111-111111111111",
-        legalEntityId: identity.legalEntityId ?? "22222222-2222-2222-2222-222222222222",
-      },
-      category: String(body.category ?? "PROCUREMENT"),
-      period: body.period ?? "MONTHLY",
-      thresholdAmount: Number(body.thresholdAmount ?? body.threshold_amount ?? 0),
-      currencyCode: String(body.currencyCode ?? body.currency_code ?? "GBP"),
+      identity,
+      category: String(body.category),
+      period: body.period,
+      thresholdAmount: Number(thresholdAmount),
+      currencyCode: String(currencyCode),
     });
     return toJsonResponse(res);
   }
@@ -667,6 +705,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
   // Bodies use the backend's own snake_case field names; identity fields
   // (tenant, legal entity, created_by) always come from the session.
   if (endpoint === "filing-tracker/requirements") {
+    const missing = missingFields({
+      jurisdiction_id: body.jurisdiction_id, filing_authority: body.filing_authority, filing_type: body.filing_type,
+      period_key: body.period_key, due_date: body.due_date,
+    });
+    if (missing) return missing;
     const res = await createFilingRequirement({
       identity,
       jurisdictionId: String(body.jurisdiction_id ?? ""),
@@ -679,6 +722,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
     return toJsonResponse(res);
   }
   if (endpoint === "exception-escalation/exceptions") {
+    const missing = missingFields({
+      jurisdiction_id: body.jurisdiction_id, exception_type: body.exception_type, severity_level: body.severity_level,
+      linked_object_type: body.linked_object_type, linked_object_id: body.linked_object_id, description: body.description,
+    });
+    if (missing) return missing;
     const res = await createEscalatedException({
       identity,
       jurisdictionId: String(body.jurisdiction_id ?? ""),
@@ -692,7 +740,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
     return toJsonResponse(res);
   }
   if (endpoint === "compliance-status/evaluate") {
-    const n = (v: unknown) => Number(v ?? 0);
+    // Counts and the effective date are the caller's; they used to default to
+    // 0 and to today, which recorded an evaluation nobody had made.
+    const missing = missingFields({
+      jurisdiction_id: body.jurisdiction_id, domain_name: body.domain_name,
+      total_obligations: body.total_obligations, fulfilled_obligations: body.fulfilled_obligations,
+      pending_obligations: body.pending_obligations, overdue_obligations: body.overdue_obligations,
+      open_exceptions: body.open_exceptions, effective_from: body.effective_from,
+    });
+    if (missing) return missing;
+    const n = (v: unknown) => Number(v);
     const res = await evaluateCompliance({
       identity,
       jurisdictionId: String(body.jurisdiction_id ?? ""),
@@ -702,7 +759,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
       pendingObligations: n(body.pending_obligations),
       overdueObligations: n(body.overdue_obligations),
       openExceptions: n(body.open_exceptions),
-      effectiveFrom: String(body.effective_from ?? new Date().toISOString().slice(0, 10)),
+      effectiveFrom: String(body.effective_from),
       ...(body.notes ? { notes: String(body.notes) } : {}),
     });
     return toJsonResponse(res);

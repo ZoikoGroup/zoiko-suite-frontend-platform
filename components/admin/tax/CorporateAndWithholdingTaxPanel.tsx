@@ -123,7 +123,7 @@ export async function CorporateAndWithholdingTaxPanel() {
     listWithholdingObligations(identity),
   ]);
 
-  if (!corpRes.ok && corpRes.error.kind === "unreachable") {
+  if (!corpRes.ok) {
     return (
       <PanelEmptyState
         icon={CloudOff}
@@ -204,7 +204,9 @@ export async function CorporateAndWithholdingTaxPanel() {
         <h3 className="mb-3 text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500">
           Withholding Tax Obligations ({whtObligations.length})
         </h3>
-        {whtObligations.length === 0 ? (
+        {!whtRes.ok ? (
+          <PanelEmptyState icon={CloudOff} tone="warning" label="withholding-tax-svc could not be read" hint={whtRes.error.message} />
+        ) : whtObligations.length === 0 ? (
           <PanelEmptyState
             icon={Landmark}
             label="No withholding tax obligations"

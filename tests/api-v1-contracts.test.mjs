@@ -33,7 +33,6 @@ const KNOWN_UNMAPPED = [
   "benefits/plans",
   "compensation/structures",
   "employees",
-  "evidence-manifests",
   "leave/requests",
   "org/departments",
   "payroll-exceptions",

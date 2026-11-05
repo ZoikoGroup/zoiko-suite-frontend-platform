@@ -104,7 +104,7 @@ export async function TaxRulesAndDeterminationPanel() {
     listTaxDeterminations(identity),
   ]);
 
-  if (!rulesRes.ok && rulesRes.error.kind === "unreachable") {
+  if (!rulesRes.ok) {
     return (
       <PanelEmptyState
         icon={CloudOff}
@@ -195,7 +195,9 @@ export async function TaxRulesAndDeterminationPanel() {
         <h3 className="mb-3 text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500">
           Tax Determinations ({determinations.length})
         </h3>
-        {determinations.length === 0 ? (
+        {!determinationsRes.ok ? (
+          <PanelEmptyState icon={CloudOff} tone="warning" label="tax-determination-svc could not be read" hint={determinationsRes.error.message} />
+        ) : determinations.length === 0 ? (
           <PanelEmptyState
             icon={Percent}
             label="No determinations evaluated"

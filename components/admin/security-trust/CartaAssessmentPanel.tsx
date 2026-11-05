@@ -81,6 +81,20 @@ export function CartaAssessmentPanel() {
   const [filterDecision, setFilterDecision] = useState<string>("ALL");
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [ctx, setCtx] = useState({
+    subject_id: "",
+    subject_type: "",
+    device_trust_level: "",
+    ip_address: "",
+    is_known_location: false,
+    resource_sensitivity: "",
+    action_requested: "",
+    time_of_day_hour: "",
+  });
+  const ctxComplete =
+    ctx.subject_id.trim() && ctx.subject_type && ctx.device_trust_level !== "" && ctx.ip_address.trim() &&
+    ctx.resource_sensitivity && ctx.action_requested.trim() && ctx.time_of_day_hour !== "";
 
   // Only carta-svc's own assessments are shown. There is no sample data: an
   // empty list or a failed read is shown as it is.
@@ -101,22 +115,23 @@ export function CartaAssessmentPanel() {
     fetchAssessments();
   }, []);
 
-  // Sends a real evaluation to carta-svc and records what it decided. The
-  // legal entity is the session's (the proxy sets it); nothing is simulated if
-  // the service refuses.
-  const handleTestEvaluation = async () => {
+  // Sends an evaluation of the access context the reader entered to carta-svc
+  // and records what it decided. The legal entity is the session's (the proxy
+  // sets it). This used to evaluate a random subject with a random trust level
+  // and a fixed IP, and carta-svc stored each of those invented assessments.
+  const handleEvaluation = async () => {
     setEvaluating(true);
     setActionError(null);
     try {
       const newContext: AccessContext = {
-        subject_id: crypto.randomUUID(),
-        subject_type: "BOT",
-        device_trust_level: Math.floor(Math.random() * 50 + 50),
-        ip_address: "10.244.0.88",
-        is_known_location: true,
-        resource_sensitivity: "MEDIUM",
-        action_requested: "ai_governance:evaluate_policy",
-        time_of_day_hour: new Date().getHours(),
+        subject_id: ctx.subject_id.trim(),
+        subject_type: ctx.subject_type as AccessContext["subject_type"],
+        device_trust_level: Number(ctx.device_trust_level),
+        ip_address: ctx.ip_address.trim(),
+        is_known_location: ctx.is_known_location,
+        resource_sensitivity: ctx.resource_sensitivity as AccessContext["resource_sensitivity"],
+        action_requested: ctx.action_requested.trim(),
+        time_of_day_hour: Number(ctx.time_of_day_hour),
       };
 
       const res = await fetch("/api/v1/security/assessments/evaluate", {
@@ -128,6 +143,9 @@ export function CartaAssessmentPanel() {
       const body = await res.json().catch(() => null);
       if (res.ok && body?.id) {
         setAssessments((prev) => [body as CartaAssessment, ...prev]);
+        setFormOpen(false);
+      } else if (res.status === 401) {
+        setActionError("Your session has expired — sign in again.");
       } else {
         setActionError(`carta-svc refused the evaluation: ${body?.error ?? `HTTP ${res.status}`}`);
       }
@@ -187,14 +205,49 @@ export function CartaAssessmentPanel() {
 
         <button
           type="button"
-          onClick={handleTestEvaluation}
-          disabled={evaluating}
-          className="inline-flex items-center gap-1.5 rounded bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
+          onClick={() => setFormOpen((o) => !o)}
+          aria-expanded={formOpen}
+          className="inline-flex items-center gap-1.5 rounded bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white shadow-sm hover:bg-emerald-700"
         >
-          <Play className={`h-3 w-3 ${evaluating ? "animate-spin" : ""}`} />
-          {evaluating ? "Evaluating..." : "Evaluate Test Subject"}
+          <Play className="h-3 w-3" />
+          Evaluate Access
         </button>
       </div>
+
+      {formOpen && (
+        <div className="grid grid-cols-2 gap-2 rounded-lg border border-slate-200 p-3 sm:grid-cols-4 dark:border-slate-800">
+          <input aria-label="Subject ID" placeholder="Subject ID" value={ctx.subject_id} onChange={(e) => setCtx({ ...ctx, subject_id: e.target.value })} className="rounded border border-slate-200 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800" />
+          <select aria-label="Subject type" value={ctx.subject_type} onChange={(e) => setCtx({ ...ctx, subject_type: e.target.value })} className="rounded border border-slate-200 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800">
+            <option value="">Subject type…</option>
+            <option value="USER">User</option>
+            <option value="SERVICE_ACCOUNT">Service account</option>
+            <option value="BOT">Bot</option>
+          </select>
+          <input aria-label="Device trust level (0-100)" placeholder="Device trust 0-100" type="number" min={0} max={100} value={ctx.device_trust_level} onChange={(e) => setCtx({ ...ctx, device_trust_level: e.target.value })} className="rounded border border-slate-200 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800" />
+          <input aria-label="IP address" placeholder="IP address" value={ctx.ip_address} onChange={(e) => setCtx({ ...ctx, ip_address: e.target.value })} className="rounded border border-slate-200 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800" />
+          <select aria-label="Resource sensitivity" value={ctx.resource_sensitivity} onChange={(e) => setCtx({ ...ctx, resource_sensitivity: e.target.value })} className="rounded border border-slate-200 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800">
+            <option value="">Sensitivity…</option>
+            <option value="LOW">Low</option>
+            <option value="MEDIUM">Medium</option>
+            <option value="HIGH">High</option>
+            <option value="RESTRICTED">Restricted</option>
+          </select>
+          <input aria-label="Action requested" placeholder="Action requested" value={ctx.action_requested} onChange={(e) => setCtx({ ...ctx, action_requested: e.target.value })} className="rounded border border-slate-200 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800" />
+          <input aria-label="Hour of day (0-23)" placeholder="Hour 0-23" type="number" min={0} max={23} value={ctx.time_of_day_hour} onChange={(e) => setCtx({ ...ctx, time_of_day_hour: e.target.value })} className="rounded border border-slate-200 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800" />
+          <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
+            <input type="checkbox" checked={ctx.is_known_location} onChange={(e) => setCtx({ ...ctx, is_known_location: e.target.checked })} />
+            Known location
+          </label>
+          <button
+            type="button"
+            onClick={handleEvaluation}
+            disabled={evaluating || !ctxComplete}
+            className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50 sm:col-span-4"
+          >
+            {evaluating ? "Evaluating..." : "Send to carta-svc"}
+          </button>
+        </div>
+      )}
 
       {actionError && (
         <p className="text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-500/10 rounded-lg px-3 py-2">{actionError}</p>

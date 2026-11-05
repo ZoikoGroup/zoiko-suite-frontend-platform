@@ -29,7 +29,7 @@ const PANELS = [
   {
     name: "siem-integration-svc",
     port: 8141,
-    purpose: "Security telemetry, audit logging & real-time SIEM event streaming",
+    purpose: "SIEM exporters and the events recorded per exporter; no external sink is delivered to",
     icon: Shield,
     Panel: SiemIntegrationPanel,
   },
