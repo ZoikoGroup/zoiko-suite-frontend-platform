@@ -4,6 +4,44 @@ import { PanelEmptyState } from "@/components/admin/shared";
 import { SESSION_COOKIE, decodeSession } from "@/lib/auth";
 import { listFilingDrafts, listTaxAuthorityInterfaces, type FilingDraft, type TaxAuthorityInterface } from "@/lib/api/tax";
 import { SubmissionHealthButton } from "./TestConnectionButton";
+import { refresh } from "next/cache";
+import { CreateRecordForm } from "@/components/admin/intelligence/CreateRecordForm";
+import type { CreateState, FieldSpec } from "@/components/admin/intelligence/create-state";
+import { sessionIdentity, expired, missing, text, toState, show } from "@/app/admin/intelligence/create-support";
+import { registerAuthorityInterface } from "@/lib/api/tax-authority";
+
+// ── Authority interface registration ──
+// Records the interface in tax-authority-interface-svc for the session's legal
+// entity. It does not connect to the authority: submissions stay PENDING while
+// the authority adapter is off.
+
+const AUTHORITY_FIELDS: FieldSpec[] = [
+  { name: "jurisdiction", label: "Jurisdiction", kind: "text", required: true, hint: "e.g. GB" },
+  { name: "authority_name", label: "Authority name", kind: "text", required: true },
+  { name: "protocol", label: "Protocol", kind: "text" },
+  { name: "provider_key", label: "Provider key", kind: "text", hint: "Only an approved connector's key; the service refuses any other. Blank: no adapter is bound." },
+];
+
+async function registerAuthorityInterfaceAction(previous: CreateState, fd: FormData): Promise<CreateState> {
+  "use server";
+  const identity = await sessionIdentity();
+  if (!identity) return expired(previous, fd);
+  const refusal = missing(previous, fd, [["jurisdiction", "Jurisdiction"], ["authority_name", "Authority name"]]);
+  if (refusal) return refusal;
+  const res = await registerAuthorityInterface(identity, {
+    jurisdiction: text(fd, "jurisdiction"),
+    authority_name: text(fd, "authority_name"),
+    protocol: text(fd, "protocol") || undefined,
+    provider_key: text(fd, "provider_key") || undefined,
+  });
+  if (res.ok) refresh();
+  return toState(previous, fd, res, "tax-authority-interface-svc", (i) => [
+    ["Interface ID", show(i.interface_id)],
+    ["Status", show(i.status)],
+    ["Authority", `${show(i.authority_name)} (${show(i.jurisdiction)})`],
+    ["Adapter", show(i.provider_key) || "none bound"],
+  ]);
+}
 
 // filing-preparation-svc's states: DRAFT → VALIDATING → PREPARED (or BLOCKED),
 // then finalize → READY_FOR_SUBMISSION. "FINALIZED" and "UNVALIDATED" were
@@ -214,6 +252,15 @@ export async function FilingPrepAndAuthorityPanel() {
         <h3 className="mb-3 text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500">
           Tax Authority Connections ({interfaces.length})
         </h3>
+        <div className="mb-3">
+          <CreateRecordForm
+            title="Register authority interface"
+            description="tax-authority-interface-svc records the interface. Nothing is sent to the authority: submissions stay PENDING while its adapter is off."
+            fields={AUTHORITY_FIELDS}
+            action={registerAuthorityInterfaceAction}
+            submitLabel="Register interface"
+          />
+        </div>
         {!authorityRes.ok ? (
           <PanelEmptyState
             icon={CloudOff}

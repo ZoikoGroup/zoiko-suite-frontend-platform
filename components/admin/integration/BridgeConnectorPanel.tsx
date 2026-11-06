@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { Network, RefreshCw, CheckCircle2 } from "lucide-react";
 import { fetchPanelList } from "@/lib/panel-fetch";
+import { BridgeCreateForm } from "./IntegrationCreateForms";
 import type { BridgeEndpoint } from "@/lib/api/integration";
 
 export function BridgeConnectorPanel() {
@@ -45,6 +46,8 @@ export function BridgeConnectorPanel() {
           Reload
         </button>
       </div>
+
+      <BridgeCreateForm onCreated={fetchConnections} />
 
       {loading && connections.length === 0 ? (
         <div className="space-y-2 animate-pulse">

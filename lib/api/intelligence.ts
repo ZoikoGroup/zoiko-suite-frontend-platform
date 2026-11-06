@@ -9,7 +9,7 @@
 // from the X-Tenant-Id header the identity sets: a tenant_id query parameter is
 // ignored by every one of these services.
 
-import { apiGet, type ApiResult, type Identity } from "./client";
+import { apiGet, apiPost, type ApiResult, type Identity } from "./client";
 
 /** Unwrap a list envelope's array, or fail if the service answered another shape. */
 function listOf<T>(res: ApiResult<Record<string, unknown>>, key: string, label: string): ApiResult<T[]> {
@@ -225,4 +225,147 @@ export async function listMigrationJobs(identity: Identity) {
     query: entityQuery(identity),
   });
   return listOf<MigrationJob>(res, "data", "migration-integrity-svc");
+}
+
+// ── Writes ─────────────────────────────────────────────────────────────────────
+//
+// Bodies carry only what the reader entered plus the session's legal entity;
+// optional fields the reader left blank are omitted, so the service applies
+// (and records) its own documented default rather than one invented here.
+// Routes and bodies checked live against the zv stack on 2026-11-06.
+
+/** Drop undefined and empty-string members, so a blank optional field is not sent. */
+function compact<T extends Record<string, unknown>>(body: T): T {
+  return Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined && v !== "")) as T;
+}
+
+export type AnomalyRule = {
+  rule_id: string;
+  tenant_id: string;
+  rule_name: string;
+  domain_name: string;
+  metric_type: string;
+  threshold_value: number;
+  z_score_cutoff: number;
+  is_active: boolean;
+  version: number;
+  created_by: string;
+  created_at: string;
+};
+
+export async function listAnomalyRules(identity: Identity) {
+  const res = await apiGet<Record<string, unknown>>("anomalyDetection", "/v1/anomalies/rules", {
+    identity,
+    query: entityQuery(identity),
+  });
+  return listOf<AnomalyRule>(res, "rules", "anomaly-detection-svc");
+}
+
+export async function createAnomalyRule(
+  identity: Identity,
+  body: { rule_name: string; domain_name: string; metric_type: string; threshold_value: number; z_score_cutoff: number },
+) {
+  return apiPost<AnomalyRule>("anomalyDetection", "/v1/anomalies/rules", body, { identity });
+}
+
+/** Records an OPEN anomaly from an observation; the service scores it and sets its severity. */
+export async function detectAnomaly(
+  identity: Identity,
+  body: {
+    domain_name: string;
+    source_entity_id: string;
+    metric_type: string;
+    observed_value: number;
+    expected_value: number;
+    std_deviation?: number;
+    description?: string;
+    rule_id?: string;
+  },
+) {
+  return apiPost<Anomaly>("anomalyDetection", "/v1/anomalies/detect", compact({ ...body, legal_entity_id: identity.legalEntityId }), {
+    identity,
+  });
+}
+
+export async function generateForecast(
+  identity: Identity,
+  body: {
+    model_name: string;
+    domain: string;
+    historical_data: number[];
+    historical_start_date: string;
+    horizon_periods?: number;
+    scenario_type?: string;
+    algorithm_type?: string;
+    granularity?: string;
+  },
+) {
+  return apiPost<Forecast>("forecasting", "/v1/forecasts/generate", compact({ ...body, legal_entity_id: identity.legalEntityId }), {
+    identity,
+  });
+}
+
+export async function calculateRiskScore(
+  identity: Identity,
+  body: {
+    assessment_name: string;
+    subject_type?: string;
+    subject_id?: string;
+    open_obligations_count: number;
+    policy_violations_count: number;
+    audit_exceptions_count: number;
+    privacy_incidents_count: number;
+    tax_penalties_count: number;
+    source_references?: string[];
+  },
+) {
+  return apiPost<RiskScore>(
+    "complianceRiskScoring",
+    "/v1/risk-scores/calculate",
+    compact({ ...body, legal_entity_id: identity.legalEntityId }),
+    { identity },
+  );
+}
+
+export async function analyzeReconciliation(identity: Identity, body: { job_name: string; bank_reconciliation_run_id: string }) {
+  return apiPost<ReconciliationJob>(
+    "reconciliationIntelligence",
+    "/v1/reconciliations/analyze",
+    { ...body, legal_entity_id: identity.legalEntityId },
+    { identity },
+  );
+}
+
+/** A definition lands DRAFT; runs are recorded NOT_IMPLEMENTED by the service for now. */
+export async function createReportDefinition(
+  identity: Identity,
+  body: { report_name: string; report_type: string; output_format: string; data_sources: string[] },
+) {
+  return apiPost<ReportDefinition>(
+    "reportingOrchestration",
+    "/v1/reports/definitions",
+    { ...body, legal_entity_id: identity.legalEntityId },
+    { identity },
+  );
+}
+
+/**
+ * Ask decision-support-svc for a precedent-engine recommendation on a subject.
+ *
+ * No `proposal` is sent. A proposal is an upstream AI producer's own output
+ * (model id, version, confidence); a person typing those into the console
+ * would be recording a model output that no model produced. Without one the
+ * service derives the recommendation from governance-decision-log-svc, or
+ * records NO_HISTORY with zero confidence when it has no basis.
+ */
+export async function requestRecommendation(
+  identity: Identity,
+  body: { subject_type: string; subject_reference: string; action_type: string; oversight_class: string; evidence_refs?: string[] },
+) {
+  return apiPost<Recommendation & { history_status?: string }>(
+    "decisionSupport",
+    "/v1/recommendations",
+    compact({ ...body, legal_entity_id: identity.legalEntityId }),
+    { identity },
+  );
 }

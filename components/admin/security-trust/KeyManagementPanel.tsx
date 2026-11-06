@@ -4,6 +4,21 @@ import { useState, useEffect } from "react";
 import { Key, RefreshCw, RotateCw, CheckCircle2 } from "lucide-react";
 import { fetchPanelList } from "@/lib/panel-fetch";
 import type { CustomerKey } from "@/lib/api/security-trust";
+import { CreateRecordForm } from "@/components/admin/intelligence/CreateRecordForm";
+import { opts, type FieldSpec } from "@/components/admin/intelligence/create-state";
+import { registerKeyAction, disableKeyAction } from "@/app/admin/security/actions";
+
+const KEY_FIELDS: FieldSpec[] = [
+  { name: "key_alias", label: "Key alias", kind: "text", required: true },
+  { name: "key_model", label: "Key model", kind: "select", required: true, options: opts("SYSTEM_MANAGED", "BYOK", "HYOK") },
+  { name: "key_provider", label: "Key provider", kind: "select", required: true, options: opts("AWS_KMS", "AZURE_KEY_VAULT", "GCP_KMS", "HASHICORP_VAULT", "EXTERNAL_HSM") },
+  {
+    name: "external_key_arn",
+    label: "External key reference (ARN / key URI)",
+    kind: "text",
+    hint: "Required by the service for BYOK and HYOK. The key itself stays in your KMS or HSM.",
+  },
+];
 
 export function KeyManagementPanel() {
   const [keys, setKeys] = useState<CustomerKey[]>([]);
@@ -11,6 +26,9 @@ export function KeyManagementPanel() {
   const [rotating, setRotating] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [disabling, setDisabling] = useState<string | null>(null);
+  const [confirmDisable, setConfirmDisable] = useState<string | null>(null);
+  const [actionNote, setActionNote] = useState<string | null>(null);
 
   const fetchKeys = async () => {
     setLoading(true);
@@ -46,6 +64,29 @@ export function KeyManagementPanel() {
     }
   };
 
+  // Disabling records the key as DISABLED in the registry; it does not touch
+  // the key in the customer's KMS. Two clicks, so a stray one does nothing.
+  const handleDisable = async (keyId: string) => {
+    if (confirmDisable !== keyId) {
+      setConfirmDisable(keyId);
+      return;
+    }
+    setConfirmDisable(null);
+    setDisabling(keyId);
+    setActionError(null);
+    setActionNote(null);
+    try {
+      const res = await disableKeyAction(keyId);
+      if (res.ok) setActionNote(res.message);
+      else setActionError(`Disable was refused${res.httpStatus ? ` (HTTP ${res.httpStatus})` : ""}: ${res.message}`);
+      await fetchKeys();
+    } catch {
+      setActionError("Disable could not be sent to key-management-svc.");
+    } finally {
+      setDisabling(null);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
@@ -62,6 +103,16 @@ export function KeyManagementPanel() {
           Refresh
         </button>
       </div>
+
+      <CreateRecordForm
+        title="Register key metadata"
+        description="key-management-svc records the key's alias, model, provider and external reference only. It is a registry, not a KMS: no key is generated, imported or used for any cryptographic operation."
+        fields={KEY_FIELDS}
+        action={registerKeyAction}
+        submitLabel="Register metadata"
+        onCreated={fetchKeys}
+      />
+      {actionNote && <p role="status" className="text-xs text-slate-600 dark:text-slate-300">{actionNote}</p>}
 
       {loading && keys.length === 0 ? (
         <div className="space-y-2 animate-pulse">
@@ -127,6 +178,14 @@ export function KeyManagementPanel() {
                   >
                     <RotateCw className={`h-3 w-3 ${rotating === k.id ? "animate-spin text-amber-500" : ""}`} />
                     Rotate
+                  </button>
+                  <button
+                    type="button"
+                    disabled={disabling === k.id || k.state === "DISABLED"}
+                    onClick={() => handleDisable(k.id)}
+                    className="inline-flex items-center gap-1 rounded border border-rose-200 bg-white px-2 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-rose-900 dark:bg-slate-800 dark:text-rose-300"
+                  >
+                    {disabling === k.id ? "Disabling…" : confirmDisable === k.id ? "Confirm disable" : "Disable"}
                   </button>
                 </div>
               </div>

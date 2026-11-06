@@ -14,7 +14,7 @@ export function SecurityActionHeader() {
             Security & Zero-Trust Posture
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Cryptographic identity, mutual TLS enforcement, SIEM streaming, and KMS key operations
+            mTLS certificates, recorded SIEM events, CARTA access evaluations and customer key metadata
           </p>
         </div>
       </div>

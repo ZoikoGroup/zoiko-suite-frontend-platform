@@ -113,7 +113,7 @@ export default async function IntegrationPage() {
         <SectionCard
           icon={Network}
           title="Connectivity API Bridge"
-          subtitle="connectivity-api-bridge-svc — protocol transformations (REST, GraphQL, gRPC, Webhooks)"
+          subtitle="connectivity-api-bridge-svc — registered bridge endpoints (no outbound call is made from here)"
         >
           <Suspense fallback={<PanelSkeleton rows={4} />}>
             <BridgeConnectorPanel />
@@ -123,7 +123,7 @@ export default async function IntegrationPage() {
         <SectionCard
           icon={Building2}
           title="Open Banking & SWIFT Feeds"
-          subtitle="banking-connector-svc — bank account verification, transactions, and automated statement sync"
+          subtitle="banking-connector-svc — registered bank connections (no bank adapter is configured)"
         >
           <Suspense fallback={<PanelSkeleton rows={4} />}>
             <BankingConnectorPanel />
@@ -135,7 +135,7 @@ export default async function IntegrationPage() {
         <SectionCard
           icon={Users2}
           title="HRIS Directory Sync"
-          subtitle="hris-connector-svc — Workday, BambooHR, and Rippling worker sync"
+          subtitle="hris-connector-svc — registered HRIS integrations (sync needs an HRIS adapter)"
         >
           <Suspense fallback={<PanelSkeleton rows={4} />}>
             <HrisConnectorPanel />
@@ -145,7 +145,7 @@ export default async function IntegrationPage() {
         <SectionCard
           icon={FileSignature}
           title="eSignature Orchestration"
-          subtitle="esignature-integration-svc — signature envelopes (sending needs a provider adapter)"
+          subtitle="esignature-integration-svc — signature profiles and envelopes (sending needs a provider adapter)"
         >
           <Suspense fallback={<PanelSkeleton rows={4} />}>
             <EsignaturePanel />
@@ -155,7 +155,7 @@ export default async function IntegrationPage() {
         <SectionCard
           icon={Radio}
           title="External Market Feeds"
-          subtitle="external-data-feed-svc — live FX rates and sanctions lists"
+          subtitle="external-data-feed-svc — feed subscriptions (no market-data provider is connected)"
         >
           <Suspense fallback={<PanelSkeleton rows={4} />}>
             <ExternalDataFeedPanel />

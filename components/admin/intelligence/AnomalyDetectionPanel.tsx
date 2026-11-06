@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { fetchPanelList } from "@/lib/panel-fetch";
+import { AnomalyRuleSection } from "./IntelligenceCreateForms";
 import type { Anomaly } from "@/lib/api/intelligence";
 
 /** Statuses that still need someone's attention. */
@@ -55,6 +56,10 @@ export function AnomalyDetectionPanel() {
       </div>
 
       <div className="p-5">
+        <div className="mb-4">
+          <AnomalyRuleSection onCreated={load} />
+        </div>
+
         {error && (
           <p className="text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-500/10 rounded-lg px-3 py-2">{error}</p>
         )}

@@ -26,7 +26,7 @@ const STAGES: Stage[] = [
     title: "SIEM Events",
     svc: "siem-integration-svc",
     icon: Eye,
-    description: "Records security events against configured exporters. No external SIEM delivery exists yet: DELIVERED means recorded, not sent.",
+    description: "Records security events against configured exporters. No external SIEM delivery exists yet: an event the service stores is recorded, not sent.",
   },
   {
     id: "carta",

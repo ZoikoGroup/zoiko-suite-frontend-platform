@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { Building2, RefreshCw, ArrowRightLeft, CheckCircle2 } from "lucide-react";
 import { fetchPanelList } from "@/lib/panel-fetch";
+import { BankConnectionCreateForm } from "./IntegrationCreateForms";
 import type { BankConnection } from "@/lib/api/integration";
 
 // banking-connector-svc has no sync operation and no real bank adapter yet:
@@ -49,6 +50,8 @@ export function BankingConnectorPanel() {
           Refresh
         </button>
       </div>
+
+      <BankConnectionCreateForm onCreated={fetchBanks} />
 
       {loading && banks.length === 0 ? (
         <div className="space-y-2 animate-pulse">

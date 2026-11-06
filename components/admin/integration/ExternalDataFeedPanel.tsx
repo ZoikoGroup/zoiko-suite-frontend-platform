@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { Radio, RefreshCw, CheckCircle2 } from "lucide-react";
 import { fetchPanelList } from "@/lib/panel-fetch";
+import { DataFeedCreateForm } from "./IntegrationCreateForms";
 import type { ExternalDataFeedSubscription } from "@/lib/api/integration";
 
 export function ExternalDataFeedPanel() {
@@ -49,6 +50,8 @@ export function ExternalDataFeedPanel() {
           Refresh
         </button>
       </div>
+
+      <DataFeedCreateForm onCreated={fetchFeeds} />
 
       {loading && feeds.length === 0 ? (
         <div className="space-y-2 animate-pulse">

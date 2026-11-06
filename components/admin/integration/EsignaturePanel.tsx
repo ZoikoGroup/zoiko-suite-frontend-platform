@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { FileSignature, RefreshCw } from "lucide-react";
 import { fetchPanelList } from "@/lib/panel-fetch";
+import { EnvelopeCreateForm, SignatureProfilesSection } from "./IntegrationCreateForms";
 import type { EsignatureEnvelope } from "@/lib/api/integration";
 
 const STATUS_COLORS: Record<string, string> = {
@@ -53,6 +54,9 @@ export function EsignaturePanel() {
           Refresh
         </button>
       </div>
+
+      <SignatureProfilesSection />
+      <EnvelopeCreateForm onCreated={fetchEnvelopes} />
 
       {loading && envelopes.length === 0 ? (
         <div className="space-y-2 animate-pulse">

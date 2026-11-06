@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { Lightbulb, RefreshCw } from "lucide-react";
 import { fetchPanelList } from "@/lib/panel-fetch";
+import { RecommendationRequestForm } from "./IntelligenceCreateForms";
 import type { Recommendation } from "@/lib/api/intelligence";
 
 const STATUS_STYLES: Record<string, string> = {
@@ -59,6 +60,10 @@ export function DecisionSupportPanel() {
       </div>
 
       <div className="p-5">
+        <div className="mb-4">
+          <RecommendationRequestForm onCreated={load} />
+        </div>
+
         {error && (
           <p className="text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-500/10 rounded-lg px-3 py-2">{error}</p>
         )}

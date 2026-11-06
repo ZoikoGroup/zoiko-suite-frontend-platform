@@ -33,7 +33,7 @@ async function listData<T>(
 ): Promise<ApiResult<T[]>> {
   const res = await apiGet<ListEnvelope<T>>(service, path, {
     identity,
-    query: { legal_entity_id: identity.legalEntityId, ...query },
+    query: { ...query, legal_entity_id: identity.legalEntityId },
   });
   if (!res.ok) return res;
   if (!Array.isArray(res.data?.data)) {
@@ -96,9 +96,9 @@ export async function listMtlsCertificates(identity: Identity) {
  */
 export async function provisionMtlsCertificate(
   identity: Identity,
-  body: { legal_entity_id: string; service_name: string; common_name: string; rotation_days?: number; auto_rotate?: boolean }
+  body: { service_name: string; common_name: string; rotation_days: number; auto_rotate: boolean }
 ) {
-  return apiPost<ProvisionCertResult>("mtlsManagement", "/v1/mtls/certificates", body, {
+  return apiPost<ProvisionCertResult>("mtlsManagement", "/v1/mtls/certificates", { ...body, legal_entity_id: identity.legalEntityId }, {
     identity,
     purposeContext: "security.mtls.certificate.issue",
   });
@@ -183,13 +183,58 @@ export async function listSiemExporters(identity: Identity) {
   return listData<SiemExporter>("siemIntegration", "/v1/siem/exporters", identity);
 }
 
+/**
+ * Register an exporter. auth_token is write-only: the service seals it and
+ * never returns it, and answers 503 credential_sealing_unavailable when no
+ * sealing key is configured rather than storing it in the clear.
+ */
 export async function createSiemExporter(
   identity: Identity,
-  body: { legal_entity_id: string; name: string; platform: SiemPlatform; endpoint_url: string; auth_token?: string }
+  body: { name: string; platform: SiemPlatform; endpoint_url: string; auth_token?: string }
 ) {
-  return apiPost<SiemExporter>("siemIntegration", "/v1/siem/exporters", body, {
+  const payload: Record<string, string> = {
+    legal_entity_id: identity.legalEntityId ?? "",
+    name: body.name,
+    platform: body.platform,
+    endpoint_url: body.endpoint_url,
+  };
+  if (body.auth_token) payload.auth_token = body.auth_token;
+  return apiPost<SiemExporter>("siemIntegration", "/v1/siem/exporters", payload, {
     identity,
     purposeContext: "security.siem.exporter.register",
+  });
+}
+
+export async function getSiemExporter(identity: Identity, exporterId: string) {
+  return apiGet<SiemExporter>("siemIntegration", `/v1/siem/exporters/${encodeURIComponent(exporterId)}`, {
+    identity,
+    query: { legal_entity_id: identity.legalEntityId },
+  });
+}
+
+/**
+ * Record an event against an exporter (POST /v1/siem/stream).
+ *
+ * The service stores the event with status "DELIVERED" and increments the
+ * exporter's events_sent, but it has no delivery code: nothing is sent to the
+ * exporter's endpoint. Present the stored event as recorded, never delivered
+ * (components/admin/security-trust/siem-caveat.ts).
+ */
+export async function streamSiemEvent(
+  identity: Identity,
+  body: { exporter_id: string; source_service: string; event_type: string; severity: EventSeverity; message: string; payload?: string }
+) {
+  const payload: Record<string, string> = {
+    exporter_id: body.exporter_id,
+    source_service: body.source_service,
+    event_type: body.event_type,
+    severity: body.severity,
+    message: body.message,
+  };
+  if (body.payload) payload.payload = body.payload;
+  return apiPost<SiemEvent>("siemIntegration", "/v1/siem/stream", payload, {
+    identity,
+    purposeContext: "security.siem.event.record",
   });
 }
 
@@ -223,11 +268,24 @@ export async function listKmsKeys(identity: Identity) {
   return listData<CustomerKey>("keyManagement", "/v1/keys", identity);
 }
 
+/**
+ * Register a customer key's METADATA (alias, model, provider, external ARN).
+ * Nothing is generated, imported or wrapped: the key itself stays in the
+ * customer's own KMS/HSM. The service requires external_key_arn for BYOK and
+ * HYOK and answers 400 without it; the ARN's format is not checked by it.
+ */
 export async function registerKmsKey(
   identity: Identity,
-  body: { legal_entity_id: string; key_alias: string; key_provider: KeyProvider; key_model?: KeyModel; external_key_arn?: string }
+  body: { key_alias: string; key_model: KeyModel; key_provider: KeyProvider; external_key_arn?: string }
 ) {
-  return apiPost<CustomerKey>("keyManagement", "/v1/keys", body, { identity, purposeContext: "security.key.register" });
+  const payload: Record<string, string> = {
+    legal_entity_id: identity.legalEntityId ?? "",
+    key_alias: body.key_alias,
+    key_model: body.key_model,
+    key_provider: body.key_provider,
+  };
+  if (body.external_key_arn) payload.external_key_arn = body.external_key_arn;
+  return apiPost<CustomerKey>("keyManagement", "/v1/keys", payload, { identity, purposeContext: "security.kms.key.register" });
 }
 
 export async function rotateKmsKey(identity: Identity, keyId: string) {

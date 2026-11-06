@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { Shield, RefreshCw, CheckCircle, AlertTriangle } from "lucide-react";
 import { fetchPanelList } from "@/lib/panel-fetch";
 import type { MtlsCertificate } from "@/lib/api/security-trust";
+import { MtlsIssueDialog } from "./MtlsIssueDialog";
 
 export function MtlsManagementPanel() {
   const [certs, setCerts] = useState<MtlsCertificate[]>([]);
@@ -49,6 +50,8 @@ export function MtlsManagementPanel() {
           Reload
         </button>
       </div>
+
+      <MtlsIssueDialog onIssued={fetchCerts} />
 
       {loading && certs.length === 0 ? (
         <div className="space-y-2 animate-pulse">

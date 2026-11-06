@@ -159,3 +159,119 @@ export async function listExternalDataFeeds(identity: Identity) {
   );
   return listOf<ExternalDataFeedSubscription>(res, "subscriptions", "external-data-feed-svc");
 }
+
+// ── Writes ─────────────────────────────────────────────────────────────────────
+//
+// Each body is what the reader entered plus the session's legal entity. A
+// blank optional field is not sent. Registering a connection records it in the
+// service; it does not connect to a bank, HRIS, signature or data provider
+// (none has an adapter in this build). Checked live on the zv stack, 2026-11-06.
+
+function compact(body: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined && v !== ""));
+}
+
+export async function createBridge(
+  identity: Identity,
+  body: { bridge_name: string; provider_name: string; protocol: string; endpoint_url: string; auth_type: string },
+) {
+  return apiPost<BridgeEndpoint>("connectivityApiBridge", "/v1/bridges", { ...body, legal_entity_id: identity.legalEntityId }, { identity, purposeContext: "integration.bridge.register" });
+}
+
+/** The service answers with the account number and IBAN; the console does not display them. */
+export async function createBankConnection(
+  identity: Identity,
+  body: { bank_name: string; bic: string; account_number: string; iban?: string; currency: string; account_type?: string },
+) {
+  return apiPost<BankConnection & { account_type?: string }>(
+    "bankingConnector",
+    "/v1/banking/connections",
+    compact({ ...body, legal_entity_id: identity.legalEntityId }),
+    { identity, purposeContext: "integration.banking.connection" },
+  );
+}
+
+export async function createHrisIntegration(
+  identity: Identity,
+  body: { provider_name: string; sync_type: string; direction: string; api_endpoint: string },
+) {
+  return apiPost<HrisIntegration & { sync_type?: string; direction?: string }>(
+    "hrisConnector",
+    "/v1/hris/integrations",
+    { ...body, legal_entity_id: identity.legalEntityId },
+    { identity, purposeContext: "integration.hris.sync" },
+  );
+}
+
+export async function createDataFeedSubscription(identity: Identity, body: { provider: string; feed_type: string; symbol: string }) {
+  return apiPost<ExternalDataFeedSubscription>(
+    "externalDataFeed",
+    "/v1/external-data-feeds/subscriptions",
+    { ...body, legal_entity_id: identity.legalEntityId },
+    { identity, purposeContext: "integration.datafeed.subscribe" },
+  );
+}
+
+// ── eSignature: envelopes and signature profiles ──────────────────────────────
+
+/**
+ * POST /v1/esignature/envelopes. No provider adapter exists in this build, so
+ * the service answers 503 esignature_provider_not_configured and records
+ * nothing; the caller shows that refusal as it is.
+ */
+export async function createEsignatureEnvelope(
+  identity: Identity,
+  body: { document_title: string; signer_email: string; signer_name: string; provider: string },
+) {
+  return apiPost<EsignatureEnvelope>(
+    "esignatureIntegration",
+    "/v1/esignature/envelopes",
+    { ...body, legal_entity_id: identity.legalEntityId },
+    { identity, purposeContext: "integration.esignature.envelope" },
+  );
+}
+
+export type SignatureAssuranceLevel = "SES" | "AES" | "QES";
+export type SignatureIdentityRequirement = "EMAIL_ONLY" | "KBA" | "GOV_ID" | "VIDEO_ID";
+
+/** The governed terms an envelope is signed under. DRAFT → ACTIVE (terms fixed) → RETIRED. */
+export type SignatureProfile = {
+  profile_id: string;
+  tenant_id: string;
+  legal_entity_id: string;
+  assurance_level: SignatureAssuranceLevel;
+  jurisdiction: string;
+  identity_requirement: SignatureIdentityRequirement;
+  witness_required: boolean;
+  status: "DRAFT" | "ACTIVE" | "RETIRED";
+  created_by_principal_id: string;
+  created_at: string;
+  activated_at?: string;
+  retired_at?: string;
+};
+
+export async function createSignatureProfile(
+  identity: Identity,
+  body: { assurance_level: string; jurisdiction: string; identity_requirement: string; witness_required: boolean },
+) {
+  return apiPost<SignatureProfile>(
+    "esignatureIntegration",
+    "/v1/esignature/profiles",
+    { ...body, legal_entity_id: identity.legalEntityId },
+    { identity, purposeContext: "integration.esignature.profile" },
+  );
+}
+
+/** The service has no profile list route; a profile is read by its id. Another tenant's id answers 404. */
+export async function getSignatureProfile(identity: Identity, profileId: string) {
+  return apiGet<SignatureProfile>("esignatureIntegration", `/v1/esignature/profiles/${encodeURIComponent(profileId)}`, { identity });
+}
+
+export async function transitionSignatureProfile(identity: Identity, profileId: string, to: "activate" | "retire") {
+  return apiPost<SignatureProfile>(
+    "esignatureIntegration",
+    `/v1/esignature/profiles/${encodeURIComponent(profileId)}/${to}`,
+    {},
+    { identity, purposeContext: "integration.esignature.profile" },
+  );
+}

@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { Users2, RefreshCw, CheckCircle2, ArrowRightLeft } from "lucide-react";
 import { fetchPanelList } from "@/lib/panel-fetch";
+import { HrisIntegrationCreateForm } from "./IntegrationCreateForms";
 import type { HrisIntegration } from "@/lib/api/integration";
 
 export function HrisConnectorPanel() {
@@ -66,6 +67,8 @@ export function HrisConnectorPanel() {
           Refresh
         </button>
       </div>
+
+      <HrisIntegrationCreateForm onCreated={fetchHris} />
 
       {loading && connections.length === 0 ? (
         <div className="space-y-2 animate-pulse">
