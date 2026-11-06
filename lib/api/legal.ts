@@ -1302,13 +1302,19 @@ export async function getCounterparty(
   );
 }
 
+/**
+ * counterparty-management-svc CreateCounterpartyRequest, minus the fields the
+ * session supplies. legal_entity_id and created_by used to be part of this
+ * input, so a caller could file a counterparty under any entity or author; the
+ * service refuses a created_by that is not the calling principal, and the
+ * entity is the session's. Both are now set from the identity here.
+ */
 export type CreateCounterpartyInput = {
-  legal_entity_id: string;
   name: string;
   counterparty_type: CounterpartyType;
+  /** A jurisdiction-rules-svc jurisdiction_id (UUID), not a code. */
   jurisdiction_id: string;
   effective_from: string;
-  created_by: string;
   registration_number?: string;
   tax_id?: string;
   risk_category?: RiskCategory;
@@ -1317,9 +1323,14 @@ export type CreateCounterpartyInput = {
   address?: string;
 };
 
+export const COUNTERPARTY_TYPES: readonly CounterpartyType[] = [
+  "VENDOR", "CUSTOMER", "PARTNER", "REGULATOR", "FINANCIAL_INSTITUTION", "OTHER",
+];
+export const RISK_CATEGORIES: readonly RiskCategory[] = ["LOW", "MEDIUM", "HIGH", "RESTRICTED"];
+
 export async function createCounterparty(
   body: CreateCounterpartyInput,
-  identity?: Identity,
+  identity: Identity & { principalId: string; legalEntityId: string },
 ): Promise<ApiResult<Counterparty>> {
   const base = counterpartyManagementUrl();
   const url = `${base}/v1/counterparties`;
@@ -1327,7 +1338,7 @@ export async function createCounterparty(
     url,
     base,
     "counterparty-management-svc",
-    body,
+    { ...body, legal_entity_id: identity.legalEntityId, created_by: identity.principalId },
     identity,
     (d) => d,
   );
@@ -1436,27 +1447,53 @@ export async function createClause(
   );
 }
 
+/**
+ * obligation-tracking-svc CreateObligationRequest, minus the session's fields.
+ *
+ * The service tracks contract-derived obligations only: obligation_type must be
+ * CONTRACTUAL (anything else is a 400 that points at obligations-svc) and the
+ * source is a CONTRACT or a CLAUSE. The old input offered REGULATORY/STATUTORY
+ * types, a `contract_id` the service has no field for, a caller-set status, and
+ * no effective_from; it also sent no legal entity or author.
+ */
+export type ObligationSourceType = "CONTRACT" | "CLAUSE";
+export const OBLIGATION_SOURCE_TYPES: readonly ObligationSourceType[] = ["CONTRACT", "CLAUSE"];
+export const RISK_LEVELS: readonly RiskLevel[] = ["LOW", "MEDIUM", "HIGH", "CRITICAL"];
+
 export type CreateObligationInput = {
+  source_type: ObligationSourceType;
+  source_id: string;
   title: string;
   description?: string;
-  due_date: string;
+  obligation_type: "CONTRACTUAL";
   risk_level: RiskLevel;
-  status?: ObligationStatus;
-  contract_id?: string;
-  source_type?: ObligationType;
+  /** YYYY-MM-DD. */
+  due_date: string;
+  assigned_to?: string;
+  /** YYYY-MM-DD. */
+  effective_from: string;
+  effective_to?: string;
 };
 
 export async function createObligation(
   body: CreateObligationInput,
-  identity?: Identity,
+  identity: Identity & { principalId: string; legalEntityId: string },
 ): Promise<ApiResult<Obligation>> {
   const base = obligationTrackingUrl();
   const url = `${base}/v1/obligations`;
   return fetchDomainServicePost<{ obligation?: Obligation } | Obligation, Obligation>(
-    url, base, "obligation-tracking-svc", body, identity,
+    url, base, "obligation-tracking-svc",
+    { ...body, legal_entity_id: identity.legalEntityId, created_by: identity.principalId },
+    identity,
     (d) => (d as { obligation?: Obligation }).obligation ?? (d as Obligation),
   );
 }
+
+/** corporate-actions-svc's ActionType constants (domain/types.go). The service
+ *  stores any string it is sent, so the form offers only the declared ones. */
+export const CORPORATE_ACTION_TYPES = [
+  "MERGER", "ACQUISITION", "SHARE_ISSUANCE", "SHARE_BUYBACK", "RESTRUCTURE", "DIVIDEND_DECLARATION", "NAME_CHANGE",
+] as const;
 
 /** corporate-actions-svc CreateCorporateActionRequest; the service pins created_by to the principal. */
 export type CreateCorporateActionInput = {

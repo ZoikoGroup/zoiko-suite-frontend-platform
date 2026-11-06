@@ -5,6 +5,8 @@ import { PanelEmptyState } from "@/components/admin/shared";
 import { SESSION_COOKIE, decodeSession, toIdentity } from "@/lib/auth";
 import { listEscalatedExceptions } from "@/lib/api/compliance";
 import { listAnomalies, listRecommendations } from "@/lib/api/intelligence";
+import { loadJurisdictionOptions } from "@/components/admin/tax/jurisdiction-options";
+import { CreateExceptionForm } from "./CreateExceptionForm";
 import { AlertOctagon, Activity, Sparkles, ShieldCheck, ShieldAlert, CloudOff } from "lucide-react";
 
 // Exceptions, anomalies and decision-support recommendations for the session's
@@ -26,10 +28,11 @@ export async function ExceptionAndAnomalyPanels() {
   }
   const identity = toIdentity(session);
 
-  const [excRes, anomRes, decRes] = await Promise.all([
+  const [excRes, anomRes, decRes, jurisdictions] = await Promise.all([
     listEscalatedExceptions(identity),
     listAnomalies(identity),
     listRecommendations(identity),
+    loadJurisdictionOptions(),
   ]);
 
   const open = excRes.ok
@@ -38,6 +41,8 @@ export async function ExceptionAndAnomalyPanels() {
 
   return (
     <div className="space-y-6">
+      <CreateExceptionForm jurisdictions={jurisdictions} />
+
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Exception Escalation Queue */}
         <Card className="border-slate-200 shadow-sm dark:border-slate-800 dark:bg-slate-900/60">
@@ -72,6 +77,10 @@ export async function ExceptionAndAnomalyPanels() {
                       <div className="text-slate-500 text-[11px]">
                         {e.linked_object_type} {e.linked_object_id} • {e.case_status}
                       </div>
+                      {e.description && (
+                        <div className="text-slate-600 dark:text-slate-400 text-[11px]">{e.description}</div>
+                      )}
+                      <div className="font-mono text-[10px] text-slate-400">{e.exception_case_id}</div>
                     </div>
                     <span
                       className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${

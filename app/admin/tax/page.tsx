@@ -12,6 +12,7 @@ import {
   TaxProcessTimeline,
   TaxJurisdictionPanel,
 } from "@/components/admin/tax";
+import { loadJurisdictionOptions } from "@/components/admin/tax/jurisdiction-options";
 
 export const metadata: Metadata = { title: "Tax Governance & Engine | Zoiko Suite" };
 
@@ -91,6 +92,9 @@ function SectionCard({
 
 export default async function TaxPage() {
   const domain = DOMAINS.find((d) => d.key === "tax")!;
+  // The jurisdiction register, read once here for the header's rule and
+  // determination forms. A failed read is passed through, not replaced.
+  const jurisdictions = await loadJurisdictionOptions();
 
   return (
     <div className="mx-auto max-w-7xl space-y-8 p-6">
@@ -108,7 +112,7 @@ export default async function TaxPage() {
       </Suspense>
 
       {/* ── Interactive Action Header ────────────────────────────────────── */}
-      <TaxActionHeader />
+      <TaxActionHeader jurisdictions={jurisdictions} />
 
       {/* ── Process Timeline ─────────────────────────────────────────────── */}
       <TaxProcessTimeline />

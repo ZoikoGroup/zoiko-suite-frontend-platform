@@ -3,6 +3,7 @@ import { AlertTriangle, CloudOff, ShieldAlert } from "lucide-react";
 import { PanelEmptyState } from "@/components/admin/shared";
 import { SESSION_COOKIE, decodeSession } from "@/lib/auth";
 import { listObligations, type Obligation } from "@/lib/api/legal";
+import { CreateObligationForm } from "./LegalCreateForms";
 
 const STATUS_COLORS: Record<string, string> = {
   PLANNED: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
@@ -61,12 +62,15 @@ export async function ObligationTrackingPanel() {
 
   if (!result.ok) {
     return (
-      <PanelEmptyState
-        icon={CloudOff}
-        tone="warning"
-        label="obligation-tracking-svc unavailable"
-        hint={result.error.message}
-      />
+      <div className="space-y-5">
+        <CreateObligationForm />
+        <PanelEmptyState
+          icon={CloudOff}
+          tone="warning"
+          label="obligation-tracking-svc could not be read"
+          hint={result.error.message}
+        />
+      </div>
     );
   }
 
@@ -79,6 +83,8 @@ export async function ObligationTrackingPanel() {
 
   return (
     <div className="space-y-5">
+      <CreateObligationForm />
+
       {/* Summary chips */}
       {obligations.length > 0 && (
         <div className="flex flex-wrap gap-2">
@@ -112,6 +118,7 @@ export async function ObligationTrackingPanel() {
                   <tr key={o.obligation_id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition-colors">
                     <td className="px-4 py-3 font-medium text-slate-800 dark:text-slate-200 max-w-[220px]">
                       <span className="block truncate">{o.title}</span>
+                      <span className="block font-mono text-[10px] text-slate-400 dark:text-slate-500">{o.obligation_id}</span>
                       {o.assigned_to && (
                         <span className="text-[11px] text-slate-400 dark:text-slate-500">{o.assigned_to}</span>
                       )}

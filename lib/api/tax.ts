@@ -711,6 +711,42 @@ export async function createTaxRule(
 }
 
 /**
+ * tax-rules-svc UpdateTaxRuleRequest. Only a DRAFT rule can be changed: the
+ * service answers 409 for any PUT to an ACTIVE or DEPRECATED rule (TAX-02 — an
+ * active rate is superseded by a new version, never edited). Activation is a
+ * PUT of `status: "ACTIVE"` on a DRAFT rule. updated_by is the session's.
+ */
+export type UpdateTaxRuleInput = {
+  name?: string;
+  tax_rate_percentage?: number;
+  effective_to?: string;
+  status?: RuleStatus;
+};
+
+export async function updateTaxRule(
+  ruleId: string,
+  input: UpdateTaxRuleInput,
+  identity?: Identity
+): Promise<ApiResult<TaxRule>> {
+  const base = taxRulesUrl();
+  return fetchDomainServicePost<TaxRule, TaxRule>(
+    `${base}/v1/tax-rules/${encodeURIComponent(ruleId)}`,
+    base,
+    "tax-rules-svc",
+    identity,
+    {
+      ...(input.name ? { name: input.name } : {}),
+      ...(input.tax_rate_percentage !== undefined ? { tax_rate_percentage: input.tax_rate_percentage } : {}),
+      ...(input.effective_to ? { effective_to: input.effective_to } : {}),
+      ...(input.status ? { status: input.status } : {}),
+      updated_by: identity?.principalId,
+    },
+    (d) => d,
+    { method: "PUT" },
+  );
+}
+
+/**
  * tax-determination-svc DetermineTaxRequest, including the TAX-03 inputs it
  * refuses a determination without (who supplies whom, where, when, what).
  * The legal entity and evaluator are the session's: evaluated_by used to
@@ -829,8 +865,16 @@ export async function getVATReturn(
   );
 }
 
+/**
+ * corporate-tax-svc CreateTaxReturnRequest, minus the session's fields.
+ *
+ * The service computes taxable_income, gross_tax_liability, net_tax_payable and
+ * balance_due itself (TaxReturn.Compute); the old input sent a taxable_income
+ * the service has no field for, took legal_entity_id from the caller, and
+ * omitted tax_credits and tax_already_paid. The body is now mapped field by
+ * field, so nothing a caller adds reaches the service.
+ */
 export type CreateCorporateTaxInput = {
-  legal_entity_id: string;
   jurisdiction_id: string;
   tax_registration_number: string;
   fiscal_year: number;
@@ -838,10 +882,12 @@ export type CreateCorporateTaxInput = {
   accounting_period_end: string;
   gross_revenue: number;
   allowable_deductions: number;
-  taxable_income: number;
   tax_rate_percent: number;
+  tax_credits: number;
+  tax_already_paid: number;
   currency: string;
   effective_from: string;
+  notes?: string;
 };
 
 export async function createCorporateTaxReturn(
@@ -855,26 +901,46 @@ export async function createCorporateTaxReturn(
     "corporate-tax-svc",
     identity,
     {
-      ...input,
-      tenant_id: identity?.tenantId,
+      legal_entity_id: identity?.legalEntityId,
+      jurisdiction_id: input.jurisdiction_id,
+      tax_registration_number: input.tax_registration_number,
+      fiscal_year: input.fiscal_year,
+      accounting_period_start: input.accounting_period_start,
+      accounting_period_end: input.accounting_period_end,
+      gross_revenue: input.gross_revenue,
+      allowable_deductions: input.allowable_deductions,
+      tax_rate_percent: input.tax_rate_percent,
+      tax_credits: input.tax_credits,
+      tax_already_paid: input.tax_already_paid,
+      currency: input.currency,
+      effective_from: input.effective_from,
+      ...(input.notes ? { notes: input.notes } : {}),
       created_by: identity?.principalId,
     },
     (d) => d
   );
 }
 
+/**
+ * withholding-tax-svc CreateObligationRequest, minus the session's fields.
+ *
+ * withheld_amount is computed by the service (gross or taxable base × rate), so
+ * it is not an input; the old input required the caller to state it, and took
+ * legal_entity_id from the caller. taxable_base_amount is optional: the service
+ * uses the gross amount when it is absent.
+ */
 export type CreateWithholdingInput = {
-  legal_entity_id: string;
   jurisdiction_id: string;
   counterparty_id: string;
   payment_reference: string;
   payment_type: string;
   gross_payment_amount: number;
-  taxable_base_amount: number;
+  taxable_base_amount?: number;
   withholding_rate_percent: number;
-  withheld_amount: number;
   currency: string;
   tax_treaty_exemption?: boolean;
+  exemption_certificate_ref?: string;
+  notes?: string;
   effective_from: string;
 };
 
@@ -889,8 +955,19 @@ export async function createWithholdingObligation(
     "withholding-tax-svc",
     identity,
     {
-      ...input,
-      tenant_id: identity?.tenantId,
+      legal_entity_id: identity?.legalEntityId,
+      jurisdiction_id: input.jurisdiction_id,
+      counterparty_id: input.counterparty_id,
+      payment_reference: input.payment_reference,
+      payment_type: input.payment_type,
+      gross_payment_amount: input.gross_payment_amount,
+      ...(input.taxable_base_amount !== undefined ? { taxable_base_amount: input.taxable_base_amount } : {}),
+      withholding_rate_percent: input.withholding_rate_percent,
+      currency: input.currency,
+      tax_treaty_exemption: input.tax_treaty_exemption === true,
+      ...(input.exemption_certificate_ref ? { exemption_certificate_ref: input.exemption_certificate_ref } : {}),
+      ...(input.notes ? { notes: input.notes } : {}),
+      effective_from: input.effective_from,
       created_by: identity?.principalId,
     },
     (d) => d
@@ -1041,7 +1118,7 @@ async function fetchDomainServicePost<TRaw, TOut>(
   identity: Identity | undefined,
   body: Record<string, unknown>,
   transform: (raw: TRaw) => TOut,
-  options: { evidenceRefs?: string[] } = {},
+  options: { evidenceRefs?: string[]; method?: "POST" | "PUT" } = {},
 ): Promise<ApiResult<TOut>> {
   const headers: Record<string, string> = {
     Accept: "application/json",
@@ -1051,7 +1128,7 @@ async function fetchDomainServicePost<TRaw, TOut>(
 
   let res: Response;
   try {
-    res = await fetch(urlStr, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) });
+    res = await fetch(urlStr, { method: options.method ?? "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) });
   } catch (cause) {
     const isTimeout = cause instanceof DOMException && cause.name === "TimeoutError";
     return {
