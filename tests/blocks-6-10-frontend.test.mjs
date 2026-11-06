@@ -189,3 +189,10 @@ test("an expired or tampered session cannot loop between /login and /admin", () 
   }
   assert.match(read("proxy.ts"), /res\.cookies\.delete\(SESSION_COOKIE\)/);
 });
+
+test("compliance.ts has no dead reads against routes or shapes the services do not have", () => {
+  const src = read("lib/api/compliance.ts");
+  // /v1/scores does not exist (compliance-risk-scoring-svc serves /v1/risk-scores); anomalies and
+  // recommendations are read through lib/api/intelligence.ts with the services' real shapes.
+  assert.doesNotMatch(src, /"\/v1\/scores"|getRiskScoringSummary|getDecisionSupportChecklist|export async function listAnomalies/);
+});
