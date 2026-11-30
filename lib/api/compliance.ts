@@ -332,13 +332,43 @@ export async function resolveException(
 
 // ─── 6. Evidence Manifest ────────────────────────────────────────────────────
 
+export type ManifestScenario = "AUDIT" | "REGULATOR" | "LEGAL_DISCOVERY" | "COMPLIANCE_REVIEW";
+
+/** Wire shape of evidence-manifest-svc's domain.EvidenceManifest. */
+export type EvidenceManifest = {
+  manifest_id: string;
+  tenant_id: string;
+  legal_entity_id: string;
+  scenario_type: ManifestScenario;
+  requested_by: string;
+  status: "PENDING" | "GENERATED" | "FAILED";
+  checksum_sha256?: string;
+  failure_reason?: string;
+  requested_at: string;
+  generated_at?: string;
+};
+
+/**
+ * POST /v1/evidence-manifests on evidence-manifest-svc (8095). This used to
+ * target the evidence-requirements service at /v1/manifests, which does not
+ * exist. tenant_id must equal the caller's tenant header. The service cannot
+ * scope a manifest to one obligation: governance decisions are discovered by
+ * entity and date range, other sources by explicit id.
+ */
 export async function generateEvidenceManifest(
-  body: { obligation_id?: string; legal_entity_id?: string },
+  body: {
+    tenant_id: string;
+    legal_entity_id: string;
+    scenario_type: ManifestScenario;
+    requested_by?: string;
+    governance_decisions_from?: string;
+    governance_decisions_to?: string;
+  },
   identity?: Identity
-): Promise<ApiResult<{ manifest_id: string; checksum: string }>> {
-  const res = await apiPost<{ manifest_id: string; checksum: string }>(
-    "evidence",
-    "/v1/manifests",
+): Promise<ApiResult<EvidenceManifest>> {
+  const res = await apiPost<EvidenceManifest>(
+    "evidenceManifest",
+    "/v1/evidence-manifests",
     body,
     { identity }
   );
