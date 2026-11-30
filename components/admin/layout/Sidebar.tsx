@@ -243,10 +243,7 @@ function NavList({
   const activeHref = findNavLocation(pathname)?.item.href;
 
   function isOpen(section: NavSection) {
-    // /admin is the Overview dashboard but no menu entry, so open its group there.
-    const holdsPage =
-      section.items.some((item) => item.href === activeHref) ||
-      (pathname === "/admin" && section === NAV_SECTIONS[0]);
+    const holdsPage = section.items.some((item) => item.href === activeHref);
     return toggled[section.title] ?? holdsPage;
   }
 

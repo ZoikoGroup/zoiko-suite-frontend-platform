@@ -17,6 +17,17 @@ export interface AuditEvent {
   previous_hash: string;
   ip_address: string;
   metadata: Record<string, string | number | boolean>;
+  /**
+   * What the service actually stores for a platform domain event (consumer.go
+   * handleGenericDomainEvent): the event's type ("obligation.created"), the
+   * service that emitted it, and its entity. Events of that kind carry no
+   * domain, resource, principal_name or status, so readers must not rely on
+   * those fields being present.
+   */
+  event_type?: string;
+  source_service?: string;
+  legal_entity_id?: string;
+  sequence_number?: number;
 }
 
 export type AuditEventSummary = AuditEventCounts;
@@ -36,10 +47,12 @@ export type AuditEventSummary = AuditEventCounts;
  */
 export async function getAuditEvents(
   identity: Identity,
+  /** Page size, newest first; the service defaults to 50 and caps at 200. */
+  options: { limit?: number } = {},
 ): Promise<
   { ok: true; data: AuditEvent[]; summary: AuditEventSummary } | { ok: false; error: string }
 > {
-  const res = await apiGet<unknown>("auditEventStore", "/v1/events", { identity });
+  const res = await apiGet<unknown>("auditEventStore", "/v1/events", { identity, query: { limit: options.limit } });
   if (!res.ok) return { ok: false, error: res.error.message };
 
   const parsed = parseEventListResponse<AuditEvent>(res.data);
