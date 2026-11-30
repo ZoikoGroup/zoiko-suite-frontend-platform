@@ -167,14 +167,19 @@ export type Bar = {
   title?: string;
 };
 
-export function BarList({ bars }: { bars: Bar[] }) {
+export function BarList({ bars, labelWidth }: { bars: Bar[]; /** Wider than the default 7.5rem when labels are long identifiers that must stay tellable apart. */ labelWidth?: string }) {
   return (
     <ul className="space-y-3.5">
       {bars.map((b) => {
         const pct = Math.max(0, Math.min(100, b.percent));
         const warn = b.warnBelow !== undefined && pct < b.warnBelow;
         return (
-          <li key={b.label} className="grid grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)_2.75rem] items-center gap-3" title={b.title}>
+          <li
+            key={b.label}
+            className="grid grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)_2.75rem] items-center gap-3"
+            style={labelWidth ? { gridTemplateColumns: `minmax(0,${labelWidth}) minmax(0,1fr) 2.75rem` } : undefined}
+            title={b.title}
+          >
             <span className="truncate text-[12.5px] font-medium text-navy-950 dark:text-slate-200">{b.label}</span>
             <span className="h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
               <span

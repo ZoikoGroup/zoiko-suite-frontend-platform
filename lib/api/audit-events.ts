@@ -1,5 +1,15 @@
-import { apiGet, apiPost, type Identity } from "./client";
-import { parseEventListResponse, parseVerifyResponse, type AuditEventCounts } from "./audit-event-summary";
+import { apiGet, apiPost, type ApiError, type Identity } from "./client";
+import {
+  parseEventDetail,
+  parseEventListResponse,
+  parseEventPage,
+  parseEventsSummary,
+  parseVerifyResponse,
+  type AuditEventCounts,
+  type AuditEventRow,
+  type EventDetail,
+  type EventsSummary,
+} from "./audit-event-summary";
 
 export interface AuditEvent {
   id: string;
@@ -99,4 +109,88 @@ export async function ingestAuditEvent(
   }
 
   return { ok: true, eventId: res.data.event_id ?? res.data.id };
+}
+
+// ─── The audit console: filtered reads, one event, and the summary ────────────
+
+/** The filters GET /v1/events accepts. Every one is applied by the service, never by the console. */
+export type AuditEventQuery = {
+  /** Legal entity id. */
+  entity?: string;
+  /** Principal id of the actor. */
+  actor?: string;
+  /** Exact event type, e.g. "authorization.denied". */
+  eventType?: string;
+  /** Exact correlation id. */
+  correlationId?: string;
+  /** RFC 3339. */
+  from?: string;
+  /** RFC 3339. */
+  to?: string;
+  limit?: number;
+  offset?: number;
+};
+
+/** An unreadable response in words a reader can act on: a denial is not an outage. */
+export function explainAuditError(error: Pick<ApiError, "kind" | "status" | "message">): string {
+  if (error.kind === "http" && error.status === 403) {
+    return "You are not permitted to read the audit log. It needs the AUDIT_EVENT_READ permission, granted at platform scope.";
+  }
+  if (error.kind === "http" && error.status === 404) return "That event was not found for your tenant.";
+  if (error.kind === "http" && error.status === 401) return "Your session is missing its tenant or principal — sign in again.";
+  if (error.kind === "timeout" || error.kind === "unreachable") {
+    return `${error.message} The audit event store may be down or its port unpublished.`;
+  }
+  return error.message;
+}
+
+/** One filtered, paged read of the audit log. */
+export async function listAuditEvents(
+  q: AuditEventQuery,
+  identity: Identity,
+): Promise<{ ok: true; events: AuditEventRow[]; total: number; hashChainValid: boolean } | { ok: false; error: ApiError }> {
+  const res = await apiGet<unknown>("auditEventStore", "/v1/events", {
+    identity,
+    query: {
+      entity: q.entity,
+      actor: q.actor,
+      event_type: q.eventType,
+      correlation_id: q.correlationId,
+      from: q.from,
+      to: q.to,
+      limit: q.limit,
+      offset: q.offset,
+    },
+  });
+  if (!res.ok) return { ok: false, error: res.error };
+  const parsed = parseEventPage(res.data);
+  if (!parsed.ok) return { ok: false, error: { kind: "malformed", message: parsed.error } };
+  return parsed;
+}
+
+/** One event with the result of each integrity check behind it. */
+export async function getAuditEvent(
+  eventId: string,
+  identity: Identity,
+): Promise<{ ok: true; detail: EventDetail } | { ok: false; error: ApiError }> {
+  const res = await apiGet<unknown>("auditEventStore", `/v1/events/${encodeURIComponent(eventId)}`, { identity });
+  if (!res.ok) return { ok: false, error: res.error };
+  const parsed = parseEventDetail(res.data);
+  if (!parsed.ok) return { ok: false, error: { kind: "malformed", message: parsed.error } };
+  return parsed;
+}
+
+/** Tenant-scoped aggregates over a stored_at window (the service defaults to the last 14 days). */
+export async function getAuditSummary(
+  q: { from?: string; to?: string; entity?: string },
+  identity: Identity,
+): Promise<{ ok: true; summary: EventsSummary } | { ok: false; error: ApiError }> {
+  const res = await apiGet<unknown>("auditEventStore", "/v1/events/summary", {
+    identity,
+    query: { from: q.from, to: q.to, entity: q.entity },
+  });
+  if (!res.ok) return { ok: false, error: res.error };
+  const parsed = parseEventsSummary(res.data);
+  if (!parsed.ok) return { ok: false, error: { kind: "malformed", message: parsed.error } };
+  return parsed;
 }
