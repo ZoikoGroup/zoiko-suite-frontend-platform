@@ -21,10 +21,21 @@ export type RegisterColumn<T> = {
  * the truth is that the console could not look.
  */
 export function describeReadError(service: string, error: ApiError): { label: string; hint: string; refused: boolean } {
-  if (error.status === 401 || error.status === 403) {
+  // 401 and 403 are different refusals: 401 is "who are you?" (the sign-in
+  // was not accepted, e.g. a session with no verified identity), 403 is "not
+  // you" (the role lacks the grant). Telling a 401 reader to ask for a role
+  // sends them to the wrong fix.
+  if (error.status === 401) {
+    return {
+      label: `${service} did not accept your sign-in`,
+      hint: `It needs a verified identity (HTTP 401). Sign out and sign in again. ${error.message}`,
+      refused: true,
+    };
+  }
+  if (error.status === 403) {
     return {
       label: `${service} refused the read`,
-      hint: `Your role is not granted this register (HTTP ${error.status}). ${error.message}`,
+      hint: `Your role is not granted this register (HTTP 403). ${error.message}`,
       refused: true,
     };
   }

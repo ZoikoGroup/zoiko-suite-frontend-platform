@@ -15,6 +15,8 @@ type LoginPageProps = {
 /** What the reader is told when they land here from a failed or ended sign-in. */
 const NOTICES: Record<string, string> = {
   expired: "Your session has ended. Sign in again to carry on where you left off.",
+  unverified:
+    "You were signed in from the local account list while the identity service was unreachable. It is back now: sign in again for a verified session, so every page can read its services.",
   identity_unavailable:
     "The ZoikoSuite identity service could not be reached. Try again shortly; a local demo account still signs in, but pages that need a verified identity will not work until it is back.",
   state_mismatch: "That sign-in took too long or was started in another tab. Start again.",
