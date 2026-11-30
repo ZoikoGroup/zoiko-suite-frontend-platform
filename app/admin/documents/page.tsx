@@ -1,133 +1,134 @@
 import type { Metadata } from "next";
-import { Suspense } from "react";
-import { cookies } from "next/headers";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent, Skeleton } from "@/components/ui";
+import { Upload } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/admin/shared";
-import { DocumentRegisterPanel, FileDocumentForm } from "@/components/admin/documents";
-import { SESSION_COOKIE, decodeSession } from "@/lib/auth";
+import { ButtonLink, ConsolePanel, ControlsFooter, RegisterCard } from "@/components/admin/console";
+import { SignInAgain } from "@/components/admin/authorization/kit";
+import { FileDocumentForm } from "@/components/admin/documents";
+import { currentSession } from "@/lib/authz-inbox";
+import { explainDocumentError } from "@/lib/api/documents";
+import {
+  BASE,
+  LIST_LIMIT,
+  filterDocuments,
+  href,
+  loadDocuments,
+  loadPane,
+  pageOf,
+  type Query,
+} from "@/components/admin/documents/console/data";
+import { DocumentKpis, DocumentPanels } from "@/components/admin/documents/console/overview";
+import { DocumentPager, DocumentTable, DocumentToolbar } from "@/components/admin/documents/console/register";
+import { DocumentDrawer } from "@/components/admin/documents/console/drawer";
 
 export const metadata: Metadata = { title: "Document Vault | Zoiko Suite" };
 
-function PanelSkeleton({ rows = 4 }: { rows?: number }) {
+function Unavailable({ what, message }: { what: string; message: string }) {
   return (
-    <div className="space-y-2">
-      {Array.from({ length: rows }).map((_, i) => (
-        <Skeleton key={i} className="h-12 w-full rounded-lg" />
-      ))}
+    <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-[12.5px] text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+      <span className="font-semibold">{what} could not be read.</span> {message}
     </div>
   );
 }
 
-async function FileForm() {
-  const store = await cookies();
-  const session = decodeSession(store.get(SESSION_COOKIE)?.value);
-  if (!session?.principalId) return null;
-  return <FileDocumentForm legalEntityId={session.legalEntityId ?? ""} />;
-}
+export default async function DocumentsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const params = await searchParams;
+  const query: Query = Object.fromEntries(Object.entries(params).map(([k, v]) => [k, Array.isArray(v) ? v[0] : v]));
 
-export default function DocumentsPage() {
+  const current = await currentSession();
+  if (!current) {
+    return (
+      <div className="mx-auto max-w-3xl rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <SignInAgain returnTo={BASE} />
+      </div>
+    );
+  }
+
+  const identity = current.identity;
+  const legalEntityId = identity.legalEntityId ?? "";
+  if (!legalEntityId) {
+    return (
+      <div className="space-y-5">
+        <PageHeader title="Document Vault" description="Documents are authorized per legal entity." />
+        <Unavailable what="The register" message="Your session names no legal entity, and the vault has no view that spans them. Sign in again to choose one." />
+      </div>
+    );
+  }
+
+  const data = await loadDocuments(identity, legalEntityId);
+  const docs = data.documents.data;
+  const summary = data.summary.data;
+  const { page, size } = pageOf(query);
+
+  const rows = docs ? filterDocuments(docs, query) : [];
+  const slice = rows.slice((page - 1) * size, page * size);
+
+  // The first row opens in the inspector, unless the reader closed it.
+  const selectedId = query.id ?? (query.drawer !== "closed" ? slice[0]?.document_id : undefined);
+  const openDoc = selectedId ? docs?.find((d) => d.document_id === selectedId) : undefined;
+  const pane = openDoc ? await loadPane(identity, openDoc, query) : {};
+  const drawer = openDoc ? <DocumentDrawer doc={openDoc} pane={pane} query={query} /> : null;
+
+  const showUpload = query.panel === "upload";
+  const statuses = docs ? [...new Set(docs.map((d) => d.status))].sort() : [];
+  const truncated = (docs?.length ?? 0) >= LIST_LIMIT;
+
   return (
-    <div>
+    <div className="space-y-5">
       <PageHeader
         title="Document Vault"
-        description="The store of record for governed documents. Versions are append-only, content is checksum-verified on every read, and every read is logged — the vault does not merely store documents, it preserves them as evidence."
+        description="The store of record for governed documents. Versions are append-only, content is checksum-verified on every read, and every access is logged. The vault preserves documents as evidence."
+        actions={
+          <ButtonLink href={href(query, { panel: "upload" })} icon={Upload}>
+            Upload document
+          </ButtonLink>
+        }
       />
 
-      <Card className="mb-6">
-        <CardHeader>
-          <div>
-            <CardTitle>Document register</CardTitle>
-            <CardDescription>
-              Documents filed against your legal entity. Being listed here needs DOCUMENT_READ;
-              opening the bytes needs DOCUMENT_DOWNLOAD, which is a separate grant — so a document
-              can legitimately appear in this table and refuse to open.
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <Suspense fallback={<PanelSkeleton />}>
-            <DocumentRegisterPanel />
-          </Suspense>
-        </CardContent>
-      </Card>
+      {data.summary.error ? (
+        <Unavailable what="The vault summary" message={explainDocumentError(data.summary.error.message)} />
+      ) : summary ? (
+        <>
+          <DocumentKpis s={summary} />
+          <DocumentPanels s={summary} />
+        </>
+      ) : null}
 
-      <Card className="mb-6">
-        <CardHeader>
-          <div>
-            <CardTitle>File a document</CardTitle>
-            <CardDescription>
-              The file is read in your browser and submitted inline. The vault computes its SHA-256
-              on write and re-verifies it on every read, so content that has changed underneath is
-              refused rather than served.
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <Suspense fallback={<PanelSkeleton rows={3} />}>
-            <FileForm />
-          </Suspense>
-        </CardContent>
-      </Card>
+      {truncated && (
+        <Unavailable what="The register may be incomplete: it" message={`holds ${LIST_LIMIT} rows, the most this service returns at once, so older documents may not be listed.`} />
+      )}
 
-      <Card className="border-amber-200 dark:border-amber-500/30">
-        <CardHeader>
-          <div>
-            <CardTitle>What this vault guarantees, and what it does not</CardTitle>
-            <CardDescription>
-              Recorded here because the panels above cannot show it, and a reader who assumes
-              otherwise would trust this service further than it can carry
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <ul className="space-y-3 text-sm text-slate-600 dark:text-slate-300">
-            <li className="flex gap-2.5">
-              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden="true" />
-              <span>
-                <strong className="font-medium text-slate-800 dark:text-slate-100">
-                  There is no quiet read.
-                </strong>{" "}
-                Opening a document&rsquo;s metadata appends a METADATA row to its access log;
-                fetching the content appends a DOWNLOAD row. You cannot look without leaving a
-                trace, and reading that log is a third, separate grant — it is the record an
-                investigator consults.
-              </span>
-            </li>
-            <li className="flex gap-2.5">
-              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden="true" />
-              <span>
-                <strong className="font-medium text-slate-800 dark:text-slate-100">
-                  Nothing is rewritten, and nothing is deleted.
-                </strong>{" "}
-                A new version is a new row and a bump of the current pointer. The superseded version
-                stays exactly as filed, with its own checksum and its own author.
-              </span>
-            </li>
-            <li className="flex gap-2.5">
-              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden="true" />
-              <span>
-                <strong className="font-medium text-slate-800 dark:text-slate-100">
-                  Integrity is checked, not assumed.
-                </strong>{" "}
-                The checksum recorded at write is recomputed on every read. A mismatch is a 409 and
-                the content is withheld — that is the alarm this service exists to raise, and it
-                should be investigated rather than retried.
-              </span>
-            </li>
-            <li className="flex gap-2.5">
-              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden="true" />
-              <span>
-                <strong className="font-medium text-slate-800 dark:text-slate-100">
-                  Retention here is a label, not an engine.
-                </strong>{" "}
-                The retention policy is a named string this service records. Nothing in it schedules
-                a purge or blocks one — a document marked for a seven-year hold is not held by
-                anything in this vault today.
-              </span>
-            </li>
-          </ul>
-        </CardContent>
-      </Card>
+      {showUpload && (
+        <ConsolePanel
+          title="Upload a document"
+          description="The vault scans the file for malware before storing it, and records its SHA-256 on write."
+          link={{ label: "Close", href: href(query, { panel: undefined }) }}
+        >
+          <FileDocumentForm legalEntityId={legalEntityId} />
+        </ConsolePanel>
+      )}
+
+      <div className={cn("grid min-w-0 grid-cols-1 items-start gap-4", drawer && "2xl:grid-cols-[minmax(0,1fr)_19rem]")}>
+        <RegisterCard active="register" tabs={[{ key: "register", label: "Document register", count: docs?.length, href: BASE }]}>
+          {docs ? (
+            <>
+              <DocumentToolbar query={query} statuses={statuses} />
+              <DocumentTable rows={slice} query={query} selectedId={selectedId} />
+              <DocumentPager query={query} page={page} size={size} total={rows.length} />
+            </>
+          ) : (
+            <div className="p-5">
+              <Unavailable what="The document register" message={data.documents.error ? explainDocumentError(data.documents.error.message) : "No data was returned."} />
+            </div>
+          )}
+        </RegisterCard>
+        {drawer}
+      </div>
+
+      <ControlsFooter right="document-vault-svc · live data">
+        Required controls: uploads are malware-scanned · versions are append-only · every read is logged · reading the register needs DOCUMENT_READ, opening content needs
+        DOCUMENT_DOWNLOAD
+      </ControlsFooter>
     </div>
   );
 }
