@@ -13,6 +13,7 @@ import {
   BrainCircuit,
   LayoutGrid,
   FileArchive,
+  Snowflake,
   Users,
   Store,
   Fingerprint,
@@ -260,8 +261,9 @@ export const BUSINESS_DOMAINS: BusinessDomain[] = [
       { label: "Source Authority", href: "/admin/source-authority" },
       { label: "Audit Events", href: "/admin/audit-events" },
       { label: "Document Vault", href: "/admin/documents" },
+      { label: "Retention & Holds", href: "/admin/retention" },
     ],
-    gap: "Schemas and retention have no page.",
+    gap: "The schema registry has no page.",
   },
   {
     section: "3.4",
@@ -424,6 +426,7 @@ export const NAV_SECTIONS: { title: string; icon: LucideIcon; items: typeof SECO
     items: [
       { label: "Audit Events", href: "/admin/audit-events", icon: History },
       { label: "Document Vault", href: "/admin/documents", icon: FileText },
+      { label: "Retention & Holds", href: "/admin/retention", icon: Snowflake },
     ],
   },
   {
