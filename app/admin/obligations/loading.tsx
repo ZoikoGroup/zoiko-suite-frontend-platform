@@ -1,63 +1,46 @@
-import { Card, CardContent, CardHeader, Skeleton } from "@/components/ui";
+import { Card, Skeleton } from "@/components/ui";
 
 /**
- * Route-level fallback for the obligation register.
- *
- * Shaped like the real page — header, the three-caveat card, the filter row and
- * the register — rather than the generic domain skeleton, so the layout does not
- * jump when the page arrives.
+ * Route-level fallback for the Obligations console, shaped like the page —
+ * header, five KPI cards, the two panels with the details card beside them, and
+ * the register — so the layout does not jump when the page arrives.
  */
 export default function Loading() {
   return (
-    <div>
-      <div className="mb-6">
-        <Skeleton className="h-8 w-48 rounded-lg" />
-        <Skeleton className="mt-2 h-4 w-full max-w-2xl rounded" />
+    <div className="space-y-3">
+      <div className="mb-1">
+        <Skeleton className="h-4 w-56 rounded" />
+        <div className="mt-3 flex items-center justify-between gap-4">
+          <Skeleton className="h-9 w-80 rounded-lg" />
+          <div className="flex gap-3">
+            <Skeleton className="h-11 w-28 rounded-lg" />
+            <Skeleton className="h-11 w-44 rounded-lg" />
+          </div>
+        </div>
+        <Skeleton className="mt-2 h-4 w-full max-w-xl rounded" />
       </div>
-
-      <Card className="mb-6">
-        <CardHeader>
-          <div className="w-full space-y-2">
-            <Skeleton className="h-4 w-56 rounded" />
-            <Skeleton className="h-3 w-full max-w-xl rounded" />
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+        {Array.from({ length: 5 }).map((_, i) => (
+          <Card key={i} className="h-[7.6rem] p-3.5">
+            <Skeleton className="h-10 w-10 rounded-xl" />
+            <Skeleton className="mt-3 h-6 w-20 rounded" />
+          </Card>
+        ))}
+      </div>
+      <div className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1fr)_21rem]">
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-[0.92fr_1fr]">
+            <Card className="h-72 p-4"><Skeleton className="h-full w-full rounded-lg" /></Card>
+            <Card className="h-72 p-4"><Skeleton className="h-full w-full rounded-lg" /></Card>
           </div>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-            {Array.from({ length: 3 }).map((_, i) => (
-              <Skeleton key={i} className="h-28 rounded-lg" />
+          <Card className="space-y-2 p-4">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <Skeleton key={i} className="h-11 w-full rounded-lg" />
             ))}
-          </div>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <div className="w-full space-y-2">
-            <Skeleton className="h-4 w-44 rounded" />
-            <Skeleton className="h-3 w-full max-w-xl rounded" />
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-5">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <Skeleton key={i} className="h-16 rounded-lg" />
-              ))}
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <Skeleton key={i} className="h-16 rounded-lg" />
-              ))}
-            </div>
-            <div className="space-y-2">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <Skeleton key={i} className="h-12 w-full rounded-lg" />
-              ))}
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+          </Card>
+        </div>
+        <Card className="hidden h-[40rem] p-4 xl:block"><Skeleton className="h-full w-full rounded-lg" /></Card>
+      </div>
     </div>
   );
 }
