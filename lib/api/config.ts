@@ -96,7 +96,7 @@ const DEFAULTS = {
   forecasting:                "http://127.0.0.1:8135",  // forecasting-svc
   complianceRiskScoring:      "http://127.0.0.1:8136",  // compliance-risk-scoring-svc
   reconciliationIntel:        "http://127.0.0.1:8137",  // reconciliation-intelligence-svc
-  reportingOrchestration:     "http://127.0.0.1:8138",  // reporting-orchestration-svc
+  reportingOrchestration:     "http://127.0.0.1:8194",  // reporting-orchestration-svc (compose host port; container 8138)
   decisionSupport:            "http://127.0.0.1:8154",  // decision-support-svc
   migrationIntegrity:         "http://127.0.0.1:8139",  // migration-integrity-svc
 

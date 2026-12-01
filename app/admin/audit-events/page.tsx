@@ -24,6 +24,9 @@ import { AuditKpis, AuditPanels } from "@/components/admin/audit-events/console/
 import { EventPager, EventTable, EventToolbar, IntegrityTab } from "@/components/admin/audit-events/console/register";
 import { EventDrawer } from "@/components/admin/audit-events/console/drawer";
 import { VerifyChain } from "@/components/admin/audit-events/console/VerifyChain";
+import { exportsRegister } from "@/components/admin/audit-events/console/exports";
+import { RequestExportDialog, SealArchiveDialog } from "@/components/admin/audit-events/console/ExportDialogs";
+import { RegisterView } from "@/components/admin/authorization/console/register";
 
 export const metadata: Metadata = { title: "Audit Events | Zoiko Suite" };
 
@@ -96,6 +99,8 @@ export default async function AuditEventsPage({
           <>
             <PeriodSelect query={query} />
             <VerifyChain />
+            <SealArchiveDialog />
+            <RequestExportDialog legalEntityId={identity.legalEntityId ?? ""} archives={data.archives.data} />
           </>
         }
       />
@@ -104,7 +109,7 @@ export default async function AuditEventsPage({
         <Unavailable what="The audit summary" message={explainAuditError(data.summary.error)} />
       ) : summary ? (
         <>
-          <AuditKpis summary={summary} days={days} />
+          <AuditKpis summary={summary} days={days} exports={data.exports} />
           <AuditPanels summary={summary} days={days} />
         </>
       ) : null}
@@ -115,7 +120,7 @@ export default async function AuditEventsPage({
           tabs={TABS.map((t) => ({
             key: t.key,
             label: t.label,
-            count: t.key === "events" ? (data.events?.data?.total ?? summary?.total) : undefined,
+            count: t.key === "events" ? (data.events?.data?.total ?? summary?.total) : t.key === "exports" ? data.exports.data?.length : undefined,
             href: href({ days: query.days }, { tab: t.key === "events" ? undefined : t.key }),
           }))}
         >
@@ -132,6 +137,13 @@ export default async function AuditEventsPage({
               </>
             ) : null)}
 
+          {tab === "exports" && (
+            <RegisterView
+              spec={exportsRegister({ rows: data.exports.data ?? [], error: data.exports.error, me: identity.principalId ?? "", query })}
+              query={query}
+            />
+          )}
+
           {tab === "integrity" &&
             (summary ? (
               <IntegrityTab summary={summary} />
@@ -146,7 +158,7 @@ export default async function AuditEventsPage({
 
       <ControlsFooter right="audit-event-store-svc · live data">
         Required controls: events are append-only · every event is hash-chained to the one before it · reads need AUDIT_EVENT_READ · nothing here can edit or
-        delete an event
+        delete an event · an evidence export is approved by a different person than asked for it
       </ControlsFooter>
     </div>
   );

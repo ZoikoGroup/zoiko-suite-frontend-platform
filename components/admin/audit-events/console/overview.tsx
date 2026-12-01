@@ -3,9 +3,11 @@
 // producer's emit time, so ingestion latency — is not shown rather than shown
 // as a made-up number.
 
-import { Activity, Layers, ShieldAlert, ShieldCheck, Clock } from "lucide-react";
+import { Activity, PackageOpen, ShieldAlert, ShieldCheck, Clock } from "lucide-react";
 import { BarList, ConsolePanel, KpiCard, KpiGrid, PanelCallout, PanelGrid, PanelNote, Pipeline } from "@/components/admin/console";
 import { formatUtc, type EventsSummary } from "@/lib/api/audit-event-summary";
+import { summariseExports, type AuditExport } from "@/lib/api/export-summary";
+import { href, type Read } from "./data";
 import { EventsChart, type DayRow } from "./EventsChart";
 
 const n = (v: number) => v.toLocaleString("en-GB");
@@ -17,7 +19,24 @@ function percentVerified(verified: number, checked: number): string {
   return `${Number.isInteger(p) ? p.toFixed(0) : p.toFixed(1)}%`;
 }
 
-export function AuditKpis({ summary, days }: { summary: EventsSummary; days: number }) {
+/** Evidence exports, counted from this company's own register: what waits on a second person is the figure that matters. */
+function ExportKpi({ exports }: { exports: Read<AuditExport[]> }) {
+  if (!exports.data) return <KpiCard label="Evidence export requests" icon={PackageOpen} value="—" tone="neutral" status="Unavailable" helper="could not be read" />;
+  const s = summariseExports(exports.data);
+  return (
+    <KpiCard
+      label="Evidence export requests"
+      icon={PackageOpen}
+      href={href({ tab: "exports" })}
+      value={n(s.total)}
+      tone={s.awaiting_approval > 0 ? "amber" : s.total > 0 ? "navy" : "neutral"}
+      status={s.awaiting_approval > 0 ? `${s.awaiting_approval} awaiting approval` : s.total === 0 ? "None requested" : "None waiting"}
+      helper={s.total === 0 ? undefined : `${s.sealed + s.delivered} sealed or delivered`}
+    />
+  );
+}
+
+export function AuditKpis({ summary, days, exports }: { summary: EventsSummary; days: number; exports: Read<AuditExport[]> }) {
   const { integrity: i } = summary;
   const sources = summary.by_source_service.length;
   const sourcesLabel = `${sources}${sources >= 10 ? "+" : ""}`;
@@ -60,13 +79,7 @@ export function AuditKpis({ summary, days }: { summary: EventsSummary; days: num
         status={latest ? "UTC" : "No events in this period"}
         helper={latest ? new Date(latest).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }) : undefined}
       />
-      <KpiCard
-        label="Event sources"
-        value={sourcesLabel}
-        icon={Layers}
-        status={sources === 0 ? "None" : undefined}
-        helper={sources === 0 ? undefined : `Busiest: ${summary.by_source_service[0].source_service}`}
-      />
+      <ExportKpi exports={exports} />
     </KpiGrid>
   );
 }

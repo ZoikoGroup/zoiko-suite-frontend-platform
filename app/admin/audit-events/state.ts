@@ -42,3 +42,7 @@ export type ExportState = {
 };
 
 export const IDLE_EXPORT_STATE: ExportState = { status: "idle", message: "" };
+
+// The evidence-export dialogs share the Authorization console's result shape, so
+// every dialog (reason, step-up retry, result in words) behaves the same way.
+export type { AuthzResult as ExportRequestResult } from "@/app/admin/authorization/state";

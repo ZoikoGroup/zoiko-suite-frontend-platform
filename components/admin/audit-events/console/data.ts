@@ -9,6 +9,8 @@ import type { ApiError } from "@/lib/api/client";
 import type { AuditEventRow, EventDetail, EventsSummary } from "@/lib/api/audit-event-summary";
 import { getAuditEvent, getAuditSummary, listAuditEvents } from "@/lib/api/audit-events";
 import { listEntities, type LegalEntity } from "@/lib/api/tenants";
+import { listArchives, listExports } from "@/lib/api/exports";
+import type { ArchiveRow, AuditExport } from "@/lib/api/export-summary";
 
 export const BASE = "/admin/audit-events";
 
@@ -17,6 +19,7 @@ export type Query = Record<string, string | undefined>;
 export const TABS = [
   { key: "events", label: "All events" },
   { key: "integrity", label: "Integrity" },
+  { key: "exports", label: "Evidence exports" },
 ] as const;
 export type TabKey = (typeof TABS)[number]["key"];
 
@@ -85,7 +88,13 @@ export type AuditData = {
   events: Read<EventPage> | null;
   entities: Map<string, LegalEntity>;
   open: OpenEvent | null;
+  /** Evidence exports for the signed-in legal entity (reporting-orchestration-svc). */
+  exports: Read<AuditExport[]>;
+  /** Sealed archives an export can be cut from (audit-event-store-svc). */
+  archives: Read<ArchiveRow[]>;
 };
+
+const NO_ENTITY: ApiError = { kind: "http", status: 400, message: "Your session names no legal entity, and exports are read per legal entity." };
 
 /** Every read one render needs, in parallel. */
 export async function loadAudit(identity: SessionIdentity, q: Query): Promise<AuditData> {
@@ -93,7 +102,11 @@ export async function loadAudit(identity: SessionIdentity, q: Query): Promise<Au
   const { page, size } = pageOf(q);
   const { from, to } = windowOf(q);
 
-  const [summary, events, entities, open] = await Promise.all([
+  const entity = identity.legalEntityId ?? "";
+  const asRead = <T,>(r: { ok: true; data: T } | { ok: false; error: ApiError }): Read<T> =>
+    r.ok ? { data: r.data, error: null } : { data: null, error: r.error };
+
+  const [summary, events, entities, open, exportsRead, archivesRead] = await Promise.all([
     getAuditSummary({ from, to, entity: q.entity }, identity).then((r) =>
       r.ok ? ({ data: r.summary, error: null } as Read<EventsSummary>) : ({ data: null, error: r.error } as Read<EventsSummary>),
     ),
@@ -118,11 +131,13 @@ export async function loadAudit(identity: SessionIdentity, q: Query): Promise<Au
       : Promise.resolve(null),
     identity.tenantId ? listEntities(identity.tenantId, identity) : Promise.resolve(null),
     tab === "events" && q.id ? loadOpenEvent(q.id, identity) : Promise.resolve(null),
+    entity ? listExports(identity, entity).then(asRead) : Promise.resolve<Read<AuditExport[]>>({ data: null, error: NO_ENTITY }),
+    listArchives(identity).then(asRead),
   ]);
 
   const byId = new Map<string, LegalEntity>();
   if (entities && entities.ok) for (const e of entities.data) byId.set(e.legal_entity_id, e);
-  return { summary, events, entities: byId, open };
+  return { summary, events, entities: byId, open, exports: exportsRead, archives: archivesRead };
 }
 
 /** One event, plus the other events that share its correlation id. */
