@@ -29,7 +29,6 @@ const ROUTE = read("app/api/v1/[...path]/route.ts");
  * removed in 0e670c0; evidence-manifests is called from the live Compliance page.
  */
 const KNOWN_UNMAPPED = [
-  "audit/events",
   "benefits/plans",
   "compensation/structures",
   "employees",

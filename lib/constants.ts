@@ -237,8 +237,16 @@ export const BUSINESS_DOMAINS: BusinessDomain[] = [
     description:
       "Identity context, tenant and entity registry, gateway auth, delegated authority, access control, secrets, configuration and notifications.",
     icon: Fingerprint,
-    destinations: [{ label: "Delegated Authority", href: "/admin/delegations" }],
-    gap: "Identity, tenants, access control, secrets, settings and notifications have no page.",
+    destinations: [
+      { label: "Identity Context", href: "/admin/identity" },
+      { label: "Tenants & Entities", href: "/admin/tenants" },
+      { label: "Feature Flags & Config", href: "/admin/settings" },
+      { label: "Secret Vault", href: "/admin/secrets" },
+      { label: "Gateway Authentication", href: "/admin/gateway" },
+      { label: "Notifications", href: "/admin/notifications" },
+      { label: "Delegated Authority", href: "/admin/delegations" },
+      { label: "Roles & Access", href: "/admin/access-control" },
+    ],
   },
   {
     section: "3.2",
@@ -247,8 +255,14 @@ export const BUSINESS_DOMAINS: BusinessDomain[] = [
     description:
       "The non-bypassable control spine: authorization, policy, jurisdiction rules, workflow, obligations, evidence requirements and the decision log.",
     icon: Landmark,
-    destinations: [{ label: "Evidence Requirements", href: "/admin/evidence" }],
-    gap: "Policies, jurisdictions, obligations and the governance decision log have no page.",
+    destinations: [
+      { label: "Jurisdictions & Rules", href: "/admin/jurisdictions" },
+      { label: "Governance Log", href: "/admin/governance" },
+      { label: "Policies & Controls", href: "/admin/policies" },
+      { label: "Obligations", href: "/admin/obligations" },
+      { label: "Authorization", href: "/admin/authorization" },
+      { label: "Workflows & Approvals", href: "/admin/workflows" },
+    ],
   },
   {
     section: "3.3",
@@ -258,6 +272,7 @@ export const BUSINESS_DOMAINS: BusinessDomain[] = [
       "Audit event store, document vault, evidence manifests, workflow history, schema and retention registries, source authority and kill switches.",
     icon: FileArchive,
     destinations: [
+      { label: "Evidence & Audit", href: "/admin/evidence" },
       { label: "Source Authority", href: "/admin/source-authority" },
       { label: "Audit Events", href: "/admin/audit-events" },
       { label: "Document Vault", href: "/admin/documents" },
@@ -392,7 +407,6 @@ const DOMAIN_2_GOVERNANCE: typeof SECONDARY_NAV = [
   { label: "Obligations", href: "/admin/obligations", icon: ClipboardList },            // obligations-svc
   { label: "Authorization", href: "/admin/authorization", icon: LockKeyhole },          // authorization-svc
   { label: "Workflows & Approvals", href: "/admin/workflows", icon: Workflow },         // workflow-svc
-  { label: "Evidence", href: "/admin/evidence", icon: ClipboardCheck },                 // evidence-requirements-svc
 ];
 
 /**
@@ -424,6 +438,8 @@ export const NAV_SECTIONS: { title: string; icon: LucideIcon; items: typeof SECO
     title: "Evidence & Audit",
     icon: FileArchive,
     items: [
+      // evidence-requirements-svc, evidence-manifest-svc and workflow-history-svc
+      { label: "Evidence", href: "/admin/evidence", icon: ClipboardCheck },
       { label: "Audit Events", href: "/admin/audit-events", icon: History },
       { label: "Document Vault", href: "/admin/documents", icon: FileText },
       { label: "Retention & Holds", href: "/admin/retention", icon: Snowflake },
@@ -460,7 +476,7 @@ export const NAV_SECTIONS: { title: string; icon: LucideIcon; items: typeof SECO
       { label: "Tax", href: "/admin/tax", icon: Percent },
       { label: "Compliance", href: "/admin/compliance", icon: ShieldCheck },
       // Evidence (evidence-requirements-svc) and Delegated Authority
-      // (delegated-authority-svc) moved to Governance Platform and Identity,
+      // (delegated-authority-svc) moved to Evidence & Audit and Identity,
       // Scope & Foundation — the domains their services belong to.
     ],
   },

@@ -111,6 +111,9 @@ export function decodeSnapshot(raw: unknown): unknown {
 }
 
 export function parseManifestRecords(raw: unknown): Parsed<ManifestRecord[]> {
+  // A Go nil slice encodes as JSON null, and the records route sends it as is for
+  // a manifest sealed with no records. That is an empty list, not an unknown shape.
+  if (raw === null) return { ok: true, value: [] };
   if (!Array.isArray(raw)) return bad("the manifest records");
   const out: ManifestRecord[] = [];
   for (const r of raw) {

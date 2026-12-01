@@ -71,6 +71,15 @@ test("records parse and count by source", () => {
   assert.equal(parseManifestRecords([{ manifest_record_id: 1 }]).ok, false);
 });
 
+test("a manifest sealed with no records arrives as JSON null and reads as empty", () => {
+  // evidence-manifest-svc returns a Go nil slice (null) for it, unlike its list route.
+  assert.deepEqual(parseManifestRecords(null), { ok: true, value: [] });
+  // Anything else that is not an array is still refused.
+  assert.equal(parseManifestRecords({}).ok, false);
+  assert.equal(parseManifestRecords("[]").ok, false);
+  assert.equal(parseManifestRecords(undefined).ok, false);
+});
+
 test("a verification must carry the verdict and the count", () => {
   const ok = { manifest_id: "m", status: "GENERATED", checksum_sha256: "a", computed_checksum: "a", valid: true, record_count: 3, verified_at: "2026-11-01T10:00:00Z" };
   assert.equal(parseVerify(ok).ok, true);
