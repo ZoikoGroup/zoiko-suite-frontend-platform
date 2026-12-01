@@ -2,14 +2,14 @@ import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { SESSION_COOKIE, decodeSession } from "@/lib/auth";
-import { LoginForm, LoginScene } from "@/components/login";
+import { LoginForm, LoginScene, type LoginView } from "@/components/login";
 
 export const metadata: Metadata = {
   title: "Sign in",
 };
 
 type LoginPageProps = {
-  searchParams: Promise<{ redirect?: string; error?: string; reason?: string }>;
+  searchParams: Promise<{ redirect?: string; error?: string; reason?: string; view?: string }>;
 };
 
 /** What the reader is told when they land here from a failed or ended sign-in. */
@@ -35,15 +35,18 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
     redirect("/admin");
   }
 
-  const { redirect: redirectTo, error, reason } = await searchParams;
+  const { redirect: redirectTo, error, reason, view } = await searchParams;
   const target = redirectTo && redirectTo.startsWith("/admin") && !redirectTo.startsWith("//") ? redirectTo : "/admin";
+
+  // `/login?view=register` or `?view=reset` opens that tab.
+  const initialView: LoginView = view === "register" || view === "reset" ? view : "login";
 
   const noticeKey = reason ?? error;
   const notice = noticeKey ? (NOTICES[noticeKey] ?? NOTICES.signin_failed) : undefined;
 
   return (
     <LoginScene>
-      <LoginForm redirectTo={target} notice={notice} />
+      <LoginForm redirectTo={target} notice={notice} initialView={initialView} />
     </LoginScene>
   );
 }

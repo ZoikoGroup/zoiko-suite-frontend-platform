@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
   const outcome = sessionFromToken(verified.token);
   if (!outcome.ok) {
     if (outcome.status === 403) console.warn("[login] Firebase account refused", { uid: verified.token.uid, reason: outcome.error });
-    return NextResponse.json({ error: outcome.error }, { status: outcome.status });
+    return NextResponse.json({ error: outcome.error, ...(outcome.reason ? { reason: outcome.reason } : {}) }, { status: outcome.status });
   }
 
   const s = outcome.session;

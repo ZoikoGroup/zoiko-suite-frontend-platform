@@ -69,7 +69,13 @@ export function readClaim(raw: unknown): ZoikoClaim | null {
 
 export type SignInOutcome =
   | { ok: true; session: SessionPayload }
-  | { ok: false; status: 401 | 403; error: string };
+  | {
+      ok: false;
+      status: 401 | 403;
+      error: string;
+      /** "unverified": the login page offers to send the verification email again. */
+      reason?: "unverified";
+    };
 
 export function sessionFromToken(t: FirebaseIdentity, nowMs: number = Date.now()): SignInOutcome {
   if (nowMs / 1000 - t.auth_time > MAX_SIGN_IN_AGE_SECONDS) {
@@ -82,7 +88,7 @@ export function sessionFromToken(t: FirebaseIdentity, nowMs: number = Date.now()
   // A password account proves its email only once verified; otherwise anyone
   // could register an address before its owner was granted access.
   if (t.firebase?.sign_in_provider === "password" && !t.email_verified) {
-    return { ok: false, status: 403, error: "This account's email address is not verified. Ask an administrator to set up your access." };
+    return { ok: false, status: 403, reason: "unverified", error: "Your email address is not verified yet. Open the verification link we emailed you, then ask an administrator to grant access." };
   }
   const claim = readClaim(t.zoiko);
   if (!claim) {
