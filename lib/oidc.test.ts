@@ -8,6 +8,8 @@ import {
   encodeLoginTransaction,
   envelopeExpired,
   envelopeNeedsRenewal,
+  identityAnswering,
+  isOutageSignIn,
   newLoginTransaction,
   oidcConfig,
   readIdToken,
@@ -239,5 +241,29 @@ describe("renewSession", () => {
 
     expect(await renewSession(oidcSession({ refreshToken: undefined }))).toEqual({ ok: false, reason: "ended" });
     expect(calls.token).toHaveLength(0);
+  });
+});
+
+describe("outage sign-ins", () => {
+  it("a local session made during an identity outage (or before the reason was recorded) counts; others do not", () => {
+    const local = createDemoSession();
+    expect(isOutageSignIn({ ...local, localSignIn: "identity_unreachable" })).toBe(true);
+    expect(isOutageSignIn(local)).toBe(true); // legacy cookie: no envelope, no reason
+    // The identity service answered but does not know the account: ending it
+    // would send the reader back to /login on every page.
+    expect(isOutageSignIn({ ...local, localSignIn: "not_in_identity" })).toBe(false);
+    expect(isOutageSignIn({ ...local, envelopeJwt: jwt({ exp: 1 }) })).toBe(false);
+    expect(isOutageSignIn({ ...local, refreshToken: "rt" })).toBe(false);
+  });
+
+  it("probes identity-context-svc /health once per 15 s, shared by concurrent callers", async () => {
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const t = 10_000_000;
+    const [a, b] = await Promise.all([identityAnswering(t), identityAnswering(t)]);
+    expect([a, b]).toEqual([true, true]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toMatch(/\/health$/);
+    vi.unstubAllGlobals();
   });
 });

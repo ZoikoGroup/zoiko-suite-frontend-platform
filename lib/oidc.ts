@@ -419,6 +419,44 @@ export function envelopeExpired(session: SessionPayload, nowSeconds: number = Da
   return exp === undefined || exp <= nowSeconds;
 }
 
+// ─── Outage sign-ins ─────────────────────────────────────────────────────────
+
+/**
+ * A session made from the local account list while identity-context-svc was
+ * unreachable (`localSignIn` in lib/auth.ts). One with no envelope and no
+ * reason recorded predates that field and counts as one too. Only meaningful
+ * when the OIDC client is configured: without it every session is local by
+ * design.
+ */
+export function isOutageSignIn(session: SessionPayload): boolean {
+  if (session.envelopeJwt || session.refreshToken) return false;
+  return session.localSignIn !== "not_in_identity";
+}
+
+const IDENTITY_PROBE_TTL_MS = 15_000;
+const identityProbe: { at: number; ok: boolean; inflight: Promise<boolean> | null } = { at: 0, ok: false, inflight: null };
+
+/**
+ * Whether identity-context-svc answers its readiness route (/health) right
+ * now. Cached for 15 s and shared by concurrent callers, so a page load's many
+ * requests probe it once.
+ */
+export function identityAnswering(now: number = Date.now()): Promise<boolean> {
+  if (now - identityProbe.at < IDENTITY_PROBE_TTL_MS) return Promise.resolve(identityProbe.ok);
+  if (identityProbe.inflight) return identityProbe.inflight;
+  const run = fetch(`${serviceUrl("identityContext")}/health`, { cache: "no-store", signal: AbortSignal.timeout(1000) })
+    .then((r) => r.ok)
+    .catch(() => false)
+    .then((ok) => {
+      identityProbe.at = Date.now();
+      identityProbe.ok = ok;
+      identityProbe.inflight = null;
+      return ok;
+    });
+  identityProbe.inflight = run;
+  return run;
+}
+
 /**
  * `ended` — the login session is over (logged out elsewhere, revoked, idle
  * past OIDC_REFRESH_IDLE_SECONDS, or past its absolute lifetime); the reader

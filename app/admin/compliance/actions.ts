@@ -6,7 +6,6 @@ import { SESSION_COOKIE, decodeSession, type SessionIdentity } from "@/lib/auth"
 import {
   createFilingRequirement,
   evaluateCompliance,
-  resolveException,
   generateEvidenceManifest,
 } from "@/lib/api/compliance";
 
@@ -114,32 +113,6 @@ export async function evaluateComplianceAction(
     ok: true,
     message: `Compliance evaluated for ${domainName}: ${res.data.overall_status} (health ${Math.round(res.data.health_score)}%).`,
     id: res.data.status_id,
-  };
-}
-
-/** Close an exception case with a reason. */
-export async function resolveExceptionAction(
-  exceptionCaseId: string,
-  closureReason: string
-): Promise<ComplianceActionState> {
-  let identity: SessionIdentity;
-  try {
-    identity = await requireIdentity();
-  } catch {
-    return { ok: false, message: "Your session has expired — sign in again." };
-  }
-
-  if (!exceptionCaseId || !closureReason) {
-    return { ok: false, message: "Exception case ID and closure reason are required." };
-  }
-
-  const res = await resolveException(exceptionCaseId, closureReason, identity);
-  if (!res.ok) return { ok: false, message: res.error.message };
-
-  refresh();
-  return {
-    ok: true,
-    message: `Exception case ${exceptionCaseId} is now ${res.data.case_status}.`,
   };
 }
 

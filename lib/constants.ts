@@ -398,12 +398,13 @@ const DOMAIN_2_GOVERNANCE: typeof SECONDARY_NAV = [
  * collapsed rail shows for the whole group.
  */
 export const NAV_SECTIONS: { title: string; icon: LucideIcon; items: typeof SECONDARY_NAV }[] = [
-  // The live Overview dashboard stays at /admin, reached from the logo.
+  // The Executive Dashboard is the console's first page (/admin, also the
+  // logo's target); /admin/overview/executive-dashboard forwards there.
   {
     title: "Overview",
     icon: House,
     items: [
-      { label: "Executive Dashboard", href: "/admin/overview/executive-dashboard", icon: LayoutDashboard },
+      { label: "Executive Dashboard", href: "/admin", icon: LayoutDashboard },
       { label: "Domain Health", href: "/admin/overview/domain-health", icon: Activity },
     ],
   },

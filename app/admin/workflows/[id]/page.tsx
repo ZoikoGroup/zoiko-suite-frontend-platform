@@ -217,13 +217,16 @@ export default async function WorkflowDetailPage({
   const identity = current.identity;
   const me = identity.principalId;
 
+  // Opened from My Work → Tasks & Approvals (?from=tasks): the way back is
+  // the inbox, and the tabs keep the marker.
+  const fromTasks = (Array.isArray(sp.from) ? sp.from[0] : sp.from) === "tasks";
   const back = (
     <Link
-      href={BASE}
+      href={fromTasks ? "/admin/my-work/tasks" : BASE}
       className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-navy-900 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
     >
       <ChevronLeft className="h-4 w-4" />
-      Back to Workflows
+      {fromTasks ? "Back to Tasks & Approvals" : "Back to Workflows"}
     </Link>
   );
 
@@ -268,7 +271,13 @@ export default async function WorkflowDetailPage({
   const left = remaining(row.due, now);
   const decidedCount = stages.filter((s) => s.stage_status === "APPROVED").length;
   const def = dir.definition(wf.workflow_definition_id);
-  const tabHref = (t: Tab) => (t === "decision" ? `${BASE}/${id}` : `${BASE}/${id}?tab=${t}`);
+  const tabHref = (t: Tab) => {
+    const q = new URLSearchParams();
+    if (t !== "decision") q.set("tab", t);
+    if (fromTasks) q.set("from", "tasks");
+    const qs = q.toString();
+    return qs ? `${BASE}/${id}?${qs}` : `${BASE}/${id}`;
+  };
   const counts: Partial<Record<Tab, number>> = { controls: 3, comments: comments.length };
 
   const approverPeople = cur ? stagePeople(cur) : [];
