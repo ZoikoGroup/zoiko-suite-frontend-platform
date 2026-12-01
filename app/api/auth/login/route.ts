@@ -50,6 +50,7 @@ import {
   type OidcConfig,
 } from "@/lib/oidc";
 import { beginPasswordSignIn, continueWithCode, type PasswordSignInOutcome } from "@/lib/oidc-password";
+import { firebaseAuthMode } from "@/lib/firebase/session";
 
 type LoginBody = { email?: unknown; password?: unknown; code?: unknown };
 
@@ -78,6 +79,11 @@ function readEnvelopeClaims(jwt: string): EnvelopeClaims {
 }
 
 export async function POST(request: NextRequest) {
+  // One door: where the console signs in with Firebase (lib/firebase), the
+  // local account list and the env-configured admin cannot be used.
+  if (firebaseAuthMode()) {
+    return NextResponse.json({ error: "This console signs in with Firebase. Reload the sign-in page and try again." }, { status: 409 });
+  }
   const body = (await request.json().catch(() => null)) as LoginBody | null;
   const cfg = oidcConfig();
   if (cfg) return oidcLogin(request, cfg, body);

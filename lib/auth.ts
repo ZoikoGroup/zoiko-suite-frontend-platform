@@ -191,6 +191,14 @@ export type SessionPayload = {
    * envelope-less session without it as an outage sign-in.
    */
   localSignIn?: "identity_unreachable" | "not_in_identity";
+
+  /**
+   * Signed in through Firebase Authentication (lib/firebase), on deployments
+   * without the identity stack. No envelope; proxy.ts re-checks every few
+   * minutes that the Firebase account is still allowed (firebaseUid).
+   */
+  authProvider?: "firebase";
+  firebaseUid?: string;
 } & SessionIdentity;
 
 export function findUserByCredentials(email: string, password: string): GovernedUserAccount | null {
