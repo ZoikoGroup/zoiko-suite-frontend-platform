@@ -2,7 +2,7 @@
 // service's own summary and three panels. A figure the service could not read
 // shows "—" and says so; it is never shown as zero.
 
-import { ClipboardList, FileCheck2, FileWarning, Inbox, ShieldQuestion } from "lucide-react";
+import { ClipboardList, FileCheck2, FileWarning, Inbox, PackageCheck } from "lucide-react";
 import {
   BarList,
   ConsolePanel,
@@ -16,6 +16,8 @@ import {
 } from "@/components/admin/console";
 import { VERIFIED_BY, actionLabel, domainLabel, evidenceTypeLabel, readPresentArtifacts } from "@/lib/api/evidence";
 import { explainEvidenceError } from "@/lib/api/evidence";
+import { summariseManifests } from "@/lib/api/manifest-summary";
+import { formatDate } from "@/lib/format";
 import type { EvidenceData } from "./data";
 import { href } from "./shared";
 
@@ -26,6 +28,23 @@ function plural(n: number, one: string, many = `${one}s`) {
   return `${n} ${n === 1 ? one : many}`;
 }
 
+/** Sealed manifests, from this company's own register. Counted from the rows the service returned. */
+function ManifestKpi({ data }: { data: EvidenceData }) {
+  if (data.manifests.error) return <KpiCard label="Evidence manifests" icon={PackageCheck} {...UNREAD} />;
+  const m = summariseManifests(data.manifests.rows);
+  return (
+    <KpiCard
+      label="Evidence manifests"
+      icon={PackageCheck}
+      href={href({ tab: "manifests" })}
+      value={m.generated}
+      tone={m.failed > 0 ? "amber" : m.generated > 0 ? "navy" : "neutral"}
+      status={m.failed > 0 ? `${m.failed} failed` : m.total === 0 ? "None yet" : "Sealed"}
+      helper={m.last_generated_at ? `last ${formatDate(m.last_generated_at)}` : "generated for auditors"}
+    />
+  );
+}
+
 export function EvidenceKpis({ data }: { data: EvidenceData }) {
   const s = data.summary.value;
   if (!s) {
@@ -34,7 +53,7 @@ export function EvidenceKpis({ data }: { data: EvidenceData }) {
         <KpiCard label="Active requirements" icon={ClipboardList} {...UNREAD} />
         <KpiCard label="Satisfied (30 d)" icon={FileCheck2} {...UNREAD} />
         <KpiCard label="Missing (30 d)" icon={FileWarning} {...UNREAD} />
-        <KpiCard label="Actions with no requirements (30 d)" icon={ShieldQuestion} {...UNREAD} />
+        <ManifestKpi data={data} />
         <KpiCard label="Open evidence requests" icon={Inbox} {...UNREAD} />
       </KpiGrid>
     );
@@ -69,15 +88,7 @@ export function EvidenceKpis({ data }: { data: EvidenceData }) {
         status={s.evaluations_missing_30d > 0 ? "Blocked" : "None blocked"}
         helper="actions held for evidence"
       />
-      <KpiCard
-        label="Actions with no requirements (30 d)"
-        icon={ShieldQuestion}
-        href={href({ tab: "evaluations", outcome: "NO_REQUIREMENTS_DEFINED" })}
-        value={s.actions_with_no_requirements_30d}
-        tone={s.actions_with_no_requirements_30d > 0 ? "amber" : "green"}
-        status={s.actions_with_no_requirements_30d > 0 ? "Ungated" : "All gated"}
-        helper={plural(s.evaluations_no_requirements_30d, "check")}
-      />
+      <ManifestKpi data={data} />
       <KpiCard
         label="Open evidence requests"
         icon={Inbox}
