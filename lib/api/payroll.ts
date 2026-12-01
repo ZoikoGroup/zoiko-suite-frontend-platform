@@ -223,6 +223,10 @@ export type PayrollException = {
   status: ExceptionStatus;
   description: string;
   created_at: string;
+  /** Set once the exception is RESOLVED or WAIVED. */
+  resolved_at?: string | null;
+  resolved_by?: string | null;
+  resolution_notes?: string | null;
 };
 
 /**
@@ -242,6 +246,9 @@ type PayrollExceptionWire = {
   status: string;
   description: string;
   created_at: string;
+  resolved_at?: string | null;
+  resolved_by?: string | null;
+  resolution_notes?: string | null;
 };
 
 export async function listPayrollExceptions(identity?: Identity): Promise<ApiResult<PayrollException[]>> {
@@ -264,6 +271,9 @@ export async function listPayrollExceptions(identity?: Identity): Promise<ApiRes
         status: e.status as ExceptionStatus,
         description: e.description,
         created_at: e.created_at,
+        resolved_at: e.resolved_at ?? null,
+        resolved_by: e.resolved_by ?? null,
+        resolution_notes: e.resolution_notes ?? null,
       }));
     },
   );
@@ -333,6 +343,42 @@ export async function raisePayrollException(
     body,
     identity,
     (d) => d.exception,
+  );
+}
+
+/**
+ * Resolve or waive a payroll exception (POST /v1/payroll-exceptions/{id}/resolve
+ * or /waive). The service requires resolution notes, checks
+ * PAYROLL_EXCEPTION_RESOLVE / _WAIVE at the employee's entity, answers 409 when
+ * the exception is already resolved, and returns the exception itself.
+ */
+export async function decidePayrollException(
+  exceptionId: string,
+  decision: "resolve" | "waive",
+  resolutionNotes: string,
+  identity: Identity,
+): Promise<ApiResult<PayrollException>> {
+  const base = payrollExceptionsUrl();
+  return fetchDomainServicePost<PayrollExceptionWire, PayrollException>(
+    `${base}/v1/payroll-exceptions/${encodeURIComponent(exceptionId)}/${decision}`,
+    base,
+    "payroll-exceptions-svc",
+    { resolution_notes: resolutionNotes },
+    identity,
+    (e) => ({
+      exception_id: e.exception_id,
+      tenant_id: e.tenant_id,
+      payroll_run_id: e.payroll_run_id,
+      employee_id: e.employee_id ?? "",
+      exception_type: e.exception_code,
+      severity: e.severity,
+      status: e.status as ExceptionStatus,
+      description: e.description,
+      created_at: e.created_at,
+      resolved_at: e.resolved_at ?? null,
+      resolved_by: e.resolved_by ?? null,
+      resolution_notes: e.resolution_notes ?? null,
+    }),
   );
 }
 

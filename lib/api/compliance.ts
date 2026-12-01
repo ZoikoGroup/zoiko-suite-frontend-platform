@@ -335,6 +335,111 @@ export async function createEscalatedException(
   );
 }
 
+/** One case, read fresh (GET /v1/exceptions/{id}; EXCEPTION_READ at its entity). */
+export async function getExceptionCase(
+  exceptionCaseId: string,
+  identity: Identity,
+): Promise<ApiResult<EscalatedException & { version?: number }>> {
+  return apiGet<EscalatedException & { version?: number }>(
+    "exceptionEscalation",
+    `/v1/exceptions/${encodeURIComponent(exceptionCaseId)}`,
+    { identity },
+  );
+}
+
+/**
+ * Raise a case with exactly the fields exception-escalation-svc stores
+ * (createExceptionCaseRequest): it keeps no description or jurisdiction, so
+ * none is asked for. created_by is the caller; the service checks
+ * EXCEPTION_CREATE at the entity.
+ */
+export async function logExceptionCase(input: {
+  identity: WriteIdentity;
+  legalEntityId: string;
+  exceptionType: string;
+  severityLevel: ExceptionSeverity;
+  linkedObjectType: string;
+  linkedObjectId: string;
+  assignedToRole?: string;
+  assignedToUser?: string;
+}): Promise<ApiWriteResult<EscalatedException>> {
+  return apiPost<EscalatedException>(
+    "exceptionEscalation",
+    "/v1/exceptions",
+    {
+      legal_entity_id: input.legalEntityId,
+      exception_type: input.exceptionType,
+      severity_level: input.severityLevel,
+      linked_object_type: input.linkedObjectType,
+      linked_object_id: input.linkedObjectId,
+      ...(input.assignedToRole ? { assigned_to_role: input.assignedToRole } : {}),
+      ...(input.assignedToUser ? { assigned_to_user: input.assignedToUser } : {}),
+      created_by_principal_id: input.identity.principalId,
+    },
+    { identity: { ...input.identity, legalEntityId: input.legalEntityId } },
+  );
+}
+
+/**
+ * Move a case (POST /v1/exceptions/{id}/status). expected_version makes a
+ * stale move fail instead of overwriting someone else's; EXCEPTION_UPDATE is
+ * checked at the case's entity.
+ */
+export async function setExceptionCaseStatus(input: {
+  identity: WriteIdentity;
+  exceptionCaseId: string;
+  status: ExceptionCaseStatus;
+  expectedVersion?: number;
+}): Promise<ApiWriteResult<EscalatedException & { version?: number }>> {
+  return apiPost<EscalatedException & { version?: number }>(
+    "exceptionEscalation",
+    `/v1/exceptions/${encodeURIComponent(input.exceptionCaseId)}/status`,
+    { case_status: input.status, ...(input.expectedVersion ? { expected_version: input.expectedVersion } : {}) },
+    { identity: input.identity },
+  );
+}
+
+export type EscalationRecord = {
+  escalation_record_id: string;
+  exception_case_id: string;
+  escalated_to_role: string;
+  escalation_reason: string;
+  escalation_status: string;
+  escalated_at: string;
+  created_at: string;
+  created_by_principal_id: string;
+};
+
+/** Record who a case is escalated to and why (ESCALATION_CREATE at its entity). */
+export async function createEscalationRecord(input: {
+  identity: WriteIdentity;
+  exceptionCaseId: string;
+  escalatedToRole: string;
+  reason: string;
+}): Promise<ApiWriteResult<EscalationRecord>> {
+  return apiPost<EscalationRecord>(
+    "exceptionEscalation",
+    `/v1/exceptions/${encodeURIComponent(input.exceptionCaseId)}/escalations`,
+    {
+      exception_case_id: input.exceptionCaseId,
+      escalated_to_role: input.escalatedToRole,
+      escalation_reason: input.reason,
+      created_by_principal_id: input.identity.principalId,
+    },
+    { identity: input.identity },
+  );
+}
+
+export async function listEscalationRecords(exceptionCaseId: string, identity: Identity): Promise<ApiResult<EscalationRecord[]>> {
+  const res = await apiGet<{ escalation_records?: EscalationRecord[] | null }>(
+    "exceptionEscalation",
+    `/v1/exceptions/${encodeURIComponent(exceptionCaseId)}/escalations`,
+    { identity },
+  );
+  if (!res.ok) return res;
+  return { ok: true, data: res.data?.escalation_records ?? [] };
+}
+
 /** Close an exception case with a reason, attributed to the caller. */
 export async function resolveException(
   exceptionCaseId: string,

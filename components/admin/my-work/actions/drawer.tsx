@@ -26,7 +26,7 @@ const SECONDARY =
 
 /** The source record: where the work is actually done and recorded. */
 export function recordHref(r: Pick<ActionRow, "kind" | "id">): string {
-  return r.kind === "obligation" ? `/admin/obligations/${r.id}?from=actions` : "/admin/my-work/exceptions";
+  return r.kind === "obligation" ? `/admin/obligations/${r.id}?from=actions` : `/admin/my-work/exceptions?id=${encodeURIComponent(`case:${r.id}`)}`;
 }
 
 export function ActionDrawer({ row, tab, query, me, now }: { row: ActionRow; tab: TabKey; query: Query; me: string; now: number }) {

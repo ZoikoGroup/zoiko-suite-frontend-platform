@@ -159,7 +159,9 @@ export const readMyWork = cache(async (): Promise<MyWork | null> => {
 
   const exceptions: WorkList = { items: [], errors: [] };
   const EXC = "/admin/my-work/exceptions";
-  gather("exception-escalation-svc", caseReads, exceptions, (c) => caseItem(c, "exception", EXC));
+  // Each item opens its own details card on the Exceptions page.
+  const detailOf = (key: string) => `${EXC}?id=${encodeURIComponent(key)}`;
+  gather("exception-escalation-svc", caseReads, exceptions, (c) => caseItem(c, "exception", detailOf(`case:${c.exception_case_id}`)));
   gather<SoDException>("authorization-svc", sodReads, exceptions, (e) => ({
     key: `sod:${e.sod_exception_id}`,
     kind: "exception",
@@ -167,7 +169,7 @@ export const readMyWork = cache(async (): Promise<MyWork | null> => {
     title: e.status === "REQUESTED" ? "Duty-conflict exception requested" : "Duty-conflict exception in force",
     subtitle: e.reason || e.compensating_control,
     at: e.created_at ?? e.effective_from,
-    href: EXC,
+    href: detailOf(`sod:${e.sod_exception_id}`),
   }));
   gather(
     "payroll-exceptions-svc",
@@ -180,7 +182,7 @@ export const readMyWork = cache(async (): Promise<MyWork | null> => {
       title: humanizeCode(p.exception_type) || "Payroll exception",
       subtitle: p.description || humanizeCode(p.severity),
       at: p.created_at,
-      href: EXC,
+      href: detailOf(`payroll:${p.exception_id}`),
     }),
   );
 
