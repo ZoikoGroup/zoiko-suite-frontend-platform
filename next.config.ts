@@ -27,7 +27,14 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
 
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    return [
+      { source: "/:path*", headers: securityHeaders },
+      // Firebase sign-in with Google, Microsoft or Apple opens the provider in
+      // a pop-up that reports back to this page; `same-origin` would cut that
+      // link. Only the login page is relaxed (the later rule wins for the
+      // same header); every other page keeps `same-origin`.
+      { source: "/login", headers: [{ key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" }] },
+    ];
   },
 
   // /admin/integrations was a static page of hardcoded connector cards; the

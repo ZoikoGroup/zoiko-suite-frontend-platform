@@ -430,6 +430,8 @@ export function envelopeExpired(session: SessionPayload, nowSeconds: number = Da
  */
 export function isOutageSignIn(session: SessionPayload): boolean {
   if (session.envelopeJwt || session.refreshToken) return false;
+  // Firebase sessions never had an envelope to lose; proxy.ts checks them itself.
+  if (session.authProvider === "firebase") return false;
   return session.localSignIn !== "not_in_identity";
 }
 

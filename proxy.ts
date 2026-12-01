@@ -9,6 +9,7 @@ import {
 } from "@/lib/auth";
 import { envelopeExpired, envelopeNeedsRenewal, identityAnswering, isOutageSignIn, oidcConfig, renewSession } from "@/lib/oidc";
 import { describeEnsure, ensurePageServices, servicectlEnabled } from "@/lib/servicectl";
+import { firebaseAuthMode } from "@/lib/firebase/session";
 
 export async function proxy(request: NextRequest) {
   // The console's own JSON routes answer 401 themselves; proxy only keeps their
@@ -75,6 +76,20 @@ type EnvelopeState =
   | { kind: "ended"; reason: "expired" | "unverified" };
 
 async function envelopeState(session: SessionPayload): Promise<EnvelopeState> {
+  // Firebase sign-in (lib/firebase): no envelope. Every few minutes, ask
+  // Firebase whether the account is still allowed (not deleted or disabled,
+  // sessions not revoked, console claim kept); a "no" ends the session. If
+  // Firebase cannot be asked, let the request through rather than signing
+  // everyone out over an outage. A Firebase session on a deployment that no
+  // longer signs in with Firebase cannot be checked, so it ends.
+  if (session.authProvider === "firebase") {
+    if (!firebaseAuthMode() || !session.firebaseUid) return { kind: "ended", reason: "expired" };
+    const { stillAllowed } = await import("@/lib/firebase/admin");
+    const issuedAt = session.iat < 1e11 ? session.iat * 1000 : session.iat;
+    const allowed = await stillAllowed(session.firebaseUid, issuedAt);
+    return allowed === false ? { kind: "ended", reason: "expired" } : { kind: "current" };
+  }
+
   // Signed in from the local account list during an identity outage: no
   // envelope, so every service that verifies identity answers 401. Once the
   // identity service answers again the fallback has done its job — end the
