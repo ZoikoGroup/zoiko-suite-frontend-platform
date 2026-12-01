@@ -9,6 +9,14 @@
 
 import { useEffect, useState } from "react";
 
+// The interface scale on <html> (--ui-zoom in app/globals.css; lib/ui-zoom.ts, read
+// here directly because the assistant imports only allowlisted modules): rects are
+// screen pixels, the offset is CSS pixels of the zoomed page.
+function uiZoom(): number {
+  const z = parseFloat(getComputedStyle(document.documentElement).zoom);
+  return Number.isFinite(z) && z > 0 ? z : 1;
+}
+
 const AVOID = [
   "[data-za-avoid]",
   "[data-cookie-banner]",
@@ -20,6 +28,7 @@ const AVOID = [
   "body > footer",
 ].join(",");
 
+/** Screen pixels the launcher must rise, returned in CSS pixels of the (possibly zoomed) page. */
 function overlapHeight(launcherLeft: number): number {
   let lift = 0;
   const vh = window.innerHeight;
@@ -35,7 +44,7 @@ function overlapHeight(launcherLeft: number): number {
     const overlapsColumn = r.right > launcherLeft;
     if (inLowerHalf && overlapsColumn) lift = Math.max(lift, vh - r.top);
   }
-  return Math.round(lift);
+  return Math.round(lift / uiZoom());
 }
 
 export function useLauncherOffset(configured: number): number {
@@ -44,7 +53,7 @@ export function useLauncherOffset(configured: number): number {
     let frame = 0;
     const measure = () => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => setDetected(overlapHeight(window.innerWidth - 120)));
+      frame = requestAnimationFrame(() => setDetected(overlapHeight(window.innerWidth - 120 * uiZoom())));
     };
     measure();
     window.addEventListener("resize", measure);

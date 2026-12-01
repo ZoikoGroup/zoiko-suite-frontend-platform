@@ -13,7 +13,8 @@ import type { CSSProperties, ReactNode } from "react";
 //   wider            the navy panel widens; the card keeps its size, centred on it.
 //   taller to 4:3    the panel narrows and the card shrinks with it.
 // Narrower than 4:3, or below lg, the card stands alone on navy (the login-split variant
-// in app/globals.css).
+// in app/globals.css). Viewport units are divided by --ui-zoom (app/globals.css) so the
+// page still fills the window under the interface scale.
 const HERO_SRC = "/login-stage-hero.jpg";
 
 /** What the picture says, for readers who cannot see it. */
@@ -96,8 +97,8 @@ export function LoginScene({ children }: LoginSceneProps) {
   return (
     <div
       className={
-        "relative flex min-h-dvh w-full items-center justify-center overflow-clip bg-[#0b2547] px-4 py-5 " +
-        "[--h:calc(100dvh*880/1024)] [--s:min(calc(100dvh/1024),calc((100vw-var(--h))/656))] " +
+        "relative flex min-h-[calc(100dvh/var(--ui-zoom))] w-full items-center justify-center overflow-clip bg-[#0b2547] px-4 py-5 " +
+        "[--h:calc(100dvh/var(--ui-zoom)*880/1024)] [--s:min(calc(100dvh/var(--ui-zoom)/1024),calc((100vw/var(--ui-zoom)-var(--h))/656))] " +
         "login-split:justify-end login-split:p-0"
       }
     >

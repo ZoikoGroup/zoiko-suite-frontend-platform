@@ -199,7 +199,7 @@ export function ActionDialog({
         }}
         className={cn(
           "m-0 max-h-none max-w-none bg-transparent p-0 backdrop:bg-slate-950/40 backdrop:backdrop-blur-[1px]",
-          drawer ? "ml-auto h-full w-full sm:w-[480px]" : "mx-auto mt-[12vh] w-[min(92vw,460px)]",
+          drawer ? "ml-auto h-full w-full sm:w-[480px]" : "mx-auto mt-[calc(12vh/var(--ui-zoom))] w-[min(calc(92vw/var(--ui-zoom)),460px)]",
         )}
       >
         {open && (

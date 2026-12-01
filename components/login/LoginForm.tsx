@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type K
 import { Check, ChevronRight, Mail } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { firebaseLoginEnabled } from "@/lib/firebase/config";
+import { uiZoom } from "@/lib/ui-zoom";
 import type { SocialProvider } from "@/lib/firebase/messages";
 import {
   Banner,
@@ -252,7 +253,7 @@ export function LoginForm({ redirectTo = "/admin", notice, initialView = "login"
   function go(next: LoginView, carryEmail?: string) {
     if (carryEmail !== undefined) setEmail(carryEmail);
     if (next === "login") setReserve(null);
-    else if (view === "login" && panelRef.current) setReserve({ height: panelRef.current.getBoundingClientRect().height, width: window.innerWidth });
+    else if (view === "login" && panelRef.current) setReserve({ height: panelRef.current.getBoundingClientRect().height / uiZoom(), width: window.innerWidth });
     setView(next);
     setError(null);
     setInfo(null);
