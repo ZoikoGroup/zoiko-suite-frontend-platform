@@ -56,10 +56,18 @@ export type PipelineStage = {
   value: ReactNode;
   caption: string;
   href?: string;
+  /** For the stacked layout: the number behind `value`, so a bar can show how much of the first stage reaches this one. */
+  amount?: number;
 };
 
-/** Stages left to right; the last one is where a record should end up, in green. */
-export function Pipeline({ stages, note }: { stages: PipelineStage[]; note?: ReactNode }) {
+/**
+ * Stages left to right; the last one is where a record should end up, in green.
+ * `layout="stack"` gives each stage its own row instead (name and caption on the
+ * left, the count on the right, a thin bar under it), for a panel too narrow to
+ * hold five boxes side by side.
+ */
+export function Pipeline({ stages, note, layout = "row" }: { stages: PipelineStage[]; note?: ReactNode; layout?: "row" | "stack" }) {
+  if (layout === "stack") return <StackedPipeline stages={stages} note={note} />;
   return (
     <>
       <ol className="flex items-stretch gap-1">
@@ -100,6 +108,79 @@ export function Pipeline({ stages, note }: { stages: PipelineStage[]; note?: Rea
                 <span aria-hidden className="flex shrink-0 items-center text-slate-300 dark:text-slate-600">
                   <ChevronRight className="h-4 w-4" />
                 </span>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      {note && (
+        <p className="mt-4 flex items-start gap-2 text-[12px] leading-snug text-slate-500 dark:text-slate-400">
+          <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+          <span>{note}</span>
+        </p>
+      )}
+    </>
+  );
+}
+
+function StackedPipeline({ stages, note }: { stages: PipelineStage[]; note?: ReactNode }) {
+  // Every bar is scaled to the largest stage, so a stage that loses checks is visibly shorter.
+  const max = Math.max(0, ...stages.map((s) => s.amount ?? 0));
+  return (
+    <>
+      <ol className="space-y-2">
+        {stages.map((s, i) => {
+          const last = i === stages.length - 1;
+          const width = max > 0 && s.amount !== undefined ? Math.max(s.amount > 0 ? 3 : 0, (s.amount / max) * 100) : 0;
+          const row = (
+            <div
+              className={cn(
+                "flex items-center gap-3 rounded-lg border px-3 py-2.5 transition-colors",
+                last
+                  ? "border-emerald-200 bg-emerald-50/70 dark:border-emerald-500/30 dark:bg-emerald-500/10"
+                  : "border-slate-200 bg-slate-50/60 dark:border-slate-700 dark:bg-slate-800/40",
+                s.href && (last ? "hover:border-emerald-300" : "hover:border-navy-200 dark:hover:border-navy-500/40"),
+              )}
+            >
+              <span
+                aria-hidden
+                className={cn(
+                  "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11.5px] font-semibold tabular-nums",
+                  last ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-emerald-950" : "bg-navy-100 text-navy-700 dark:bg-navy-500/25 dark:text-navy-100",
+                )}
+              >
+                {i + 1}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-[13px] font-medium leading-tight text-navy-950 dark:text-slate-100">{s.label}</p>
+                <p className="mt-0.5 text-[11.5px] leading-snug text-slate-500 dark:text-slate-400">{s.caption}</p>
+                {s.amount !== undefined && (
+                  <div aria-hidden className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-slate-700/70">
+                    <div
+                      className={cn("h-full rounded-full", last ? "bg-emerald-600 dark:bg-emerald-400" : "bg-navy-500 dark:bg-navy-300")}
+                      style={{ width: `${width}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+              <span
+                className={cn(
+                  "shrink-0 text-[22px] font-bold leading-none tabular-nums",
+                  last ? "text-emerald-700 dark:text-emerald-300" : "text-navy-950 dark:text-white",
+                )}
+              >
+                {s.value}
+              </span>
+            </div>
+          );
+          return (
+            <li key={s.label}>
+              {s.href ? (
+                <Link href={s.href} scroll={false} className="block">
+                  {row}
+                </Link>
+              ) : (
+                row
               )}
             </li>
           );

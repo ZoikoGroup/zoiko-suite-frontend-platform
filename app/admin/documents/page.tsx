@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { Upload } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/admin/shared";
-import { ButtonLink, ConsolePanel, ControlsFooter, RegisterCard } from "@/components/admin/console";
+import { ButtonLink, ConsolePanel, ControlsFooter, LifecycleStrip, RegisterCard } from "@/components/admin/console";
 import { SignInAgain } from "@/components/admin/authorization/kit";
 import { FileDocumentForm } from "@/components/admin/documents";
 import { currentSession } from "@/lib/authz-inbox";
@@ -83,6 +83,12 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
             Upload document
           </ButtonLink>
         }
+      />
+
+      <LifecycleStrip
+        title="Governed record lifecycle"
+        steps={["Capture", "malware screening", "classification", "append-only versions", "integrity verification", "retention"]}
+        chips={["Entity-scoped"]}
       />
 
       {data.summary.error ? (

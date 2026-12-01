@@ -4,10 +4,10 @@
 // service, not these dialogs, enforces that a different person approves.
 
 import type { ReactNode } from "react";
-import { Archive, CheckCheck, Download, Hammer, PackageCheck, Send, Undo2 } from "lucide-react";
+import { Archive, CheckCheck, Download, EyeOff, Hammer, PackageCheck, Send, Undo2 } from "lucide-react";
 import { ActionDialog } from "@/components/admin/authorization/kit/ActionDialog";
 import { Field, FieldGrid, SelectField, TextArea } from "@/components/admin/authorization/ui";
-import { exportCommandAction, requestExportAction, sealArchiveAction } from "@/app/admin/audit-events/actions";
+import { exportCommandAction, redactExportAction, requestExportAction, sealArchiveAction } from "@/app/admin/audit-events/actions";
 import { COMMAND_LABEL, type ArchiveRow, type AuditExport, type ExportCommand } from "@/lib/api/export-summary";
 import { formatDate } from "@/lib/format";
 
@@ -106,6 +106,29 @@ export function ExportStepDialog({ exp, command, tone = "primary" }: { exp: Audi
           <TextArea name="reason" label="Reason" className="sm:col-span-2" />
         </FieldGrid>
       )}
+    </ActionDialog>
+  );
+}
+
+/** Hold a field or scope back from the package. Open only until the package is sealed. */
+export function RedactDialog({ exp }: { exp: AuditExport }) {
+  return (
+    <ActionDialog
+      label="Record redaction"
+      icon={<EyeOff className={ICON} />}
+      tone="secondary"
+      size="sm"
+      variant="drawer"
+      title="Hold something back from this package"
+      description="Records that a field or scope is left out of the package, and why. The decision is kept with the export and cannot be removed. It is only possible before the package is sealed."
+      action={redactExportAction}
+      hidden={{ id: exp.export_id, version: exp.version }}
+      submitLabel="Record redaction"
+    >
+      <FieldGrid>
+        <Field name="field_or_scope" label="Field or scope" placeholder="e.g. actor email addresses" className="sm:col-span-2" />
+        <TextArea name="reason" label="Reason" className="sm:col-span-2" />
+      </FieldGrid>
     </ActionDialog>
   );
 }

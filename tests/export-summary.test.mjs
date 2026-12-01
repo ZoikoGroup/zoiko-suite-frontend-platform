@@ -7,6 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  canRedact,
   explainExportError,
   exportStatusLabel,
   exportStatusTone,
@@ -15,6 +16,8 @@ import {
   parseArchiveList,
   parseExport,
   parseExportList,
+  parseRedaction,
+  parseRedactionList,
   summariseExports,
 } from "../lib/api/export-summary.ts";
 
@@ -100,4 +103,21 @@ test("labels, tones, ETag and explanations", () => {
   assert.match(explainExportError("SELF_APPROVAL_FORBIDDEN approver must differ"), /different person/);
   assert.match(explainExportError("HTTP 412 precondition failed"), /Reload/);
   assert.equal(explainExportError("something odd"), "something odd");
+});
+
+test("redaction is open only before the seal", () => {
+  for (const s of ["REQUESTED", "APPROVED", "VALIDATING"]) assert.equal(canRedact(s), true, s);
+  for (const s of ["BUILDING", "SEALED", "DELIVERED", "REVOKED", "FAILED"]) assert.equal(canRedact(s), false, s);
+});
+
+test("the redaction log reads null as none, and refuses odd shapes", () => {
+  const d = { decision_id: "d1", export_id: "x1", field_or_scope: "actor emails", reason: "personal data", decided_by_principal_id: "p", decided_at: "2026-12-01T10:00:00Z" };
+  assert.deepEqual(parseRedactionList({ data: null, count: 0 }), { ok: true, value: [] });
+  assert.deepEqual(parseRedactionList({ data: [], count: 0 }), { ok: true, value: [] });
+  assert.equal(parseRedactionList({ data: [d], count: 1 }).value.length, 1);
+  assert.equal(parseRedactionList([]).ok, false);
+  assert.equal(parseRedactionList({}).ok, false);
+  assert.equal(parseRedactionList({ data: [{ ...d, reason: 3 }] }).ok, false);
+  assert.equal(parseRedaction(d).ok, true);
+  assert.equal(parseRedaction(null).ok, false);
 });

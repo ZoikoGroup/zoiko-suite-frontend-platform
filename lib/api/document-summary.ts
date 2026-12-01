@@ -57,3 +57,18 @@ export function matchesDocument(d: VaultDocument, q: string): boolean {
   if (!needle) return true;
   return [d.title, d.document_id, d.retention_policy, d.classification].some((s) => s.toLowerCase().includes(needle));
 }
+
+/** Least to most sensitive: the order a classification ramp is read in. */
+export const CLASSIFICATION_ORDER = ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"] as const;
+
+/**
+ * The classification counts in sensitivity order. A class this list does not know
+ * comes last, so a new class from the service is shown, never silently dropped.
+ */
+export function orderClassifications(list: CountBy[]): CountBy[] {
+  const rank = (k: string) => {
+    const i = (CLASSIFICATION_ORDER as readonly string[]).indexOf(k);
+    return i === -1 ? CLASSIFICATION_ORDER.length : i;
+  };
+  return [...list].sort((a, b) => rank(a.key) - rank(b.key) || a.key.localeCompare(b.key));
+}

@@ -19,7 +19,7 @@ import { refresh } from "next/cache";
 import { SESSION_COOKIE, decodeSession, toIdentity, type SessionIdentity } from "@/lib/auth";
 import { needsAttention } from "@/lib/api/authorization";
 import type { ApiError } from "@/lib/api/client";
-import { createExport, exportCommand, sealArchive } from "@/lib/api/exports";
+import { createExport, exportCommand, redactExport, sealArchive } from "@/lib/api/exports";
 import { COMMAND_LABEL, explainExportError, type ExportCommand } from "@/lib/api/export-summary";
 import { formatDateTime } from "@/lib/format";
 import { verifyAuditChain } from "@/lib/api/audit-events";
@@ -221,6 +221,35 @@ export async function sealArchiveAction(_prev: ExportRequestResult, fd: FormData
       { label: "Reference", value: a.archive_id },
       { label: "Events", value: `${a.from_sequence}–${a.to_sequence} (${a.event_count})` },
       { label: "Digest (SHA-256)", value: a.archive_digest },
+    ],
+  };
+}
+
+export async function redactExportAction(_prev: ExportRequestResult, fd: FormData): Promise<ExportRequestResult> {
+  const identity = await requireWriter();
+  if (!identity) return EXPORT_EXPIRED;
+  const id = field(fd, "id");
+  const version = Number(field(fd, "version"));
+  const scope = field(fd, "field_or_scope");
+  const reason = field(fd, "reason");
+  if (!UUID.test(id)) return exportBad("Nothing was selected.");
+  if (!Number.isInteger(version) || version < 1) return exportBad("The export's version is missing. Reload the page and try again.");
+  if (!scope) return exportBad("Name the field or scope that is held back.");
+  if (!reason) return exportBad("A redaction needs a reason.");
+  if (scope.length > 256) return exportBad("The field or scope is limited to 256 characters.");
+  if (reason.length > 2000) return exportBad("The reason is limited to 2,000 characters.");
+
+  const result = await redactExport({ identity, exportId: id, version, fieldOrScope: scope, reason });
+  if (!result.ok) return exportFail(result.error);
+  refresh();
+  const d = result.data;
+  return {
+    status: "done",
+    message: "Redaction recorded. It is kept with the export and cannot be removed.",
+    details: [
+      { label: "Held back", value: d.field_or_scope },
+      { label: "Reason", value: d.reason },
+      { label: "Recorded", value: formatDateTime(d.decided_at) },
     ],
   };
 }

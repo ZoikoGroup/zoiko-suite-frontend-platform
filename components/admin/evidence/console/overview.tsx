@@ -132,19 +132,32 @@ function GatePanel({ data, now }: { data: EvidenceData; now: number }) {
       link={{ label: "Evaluations", href: href({ tab: "evaluations" }) }}
     >
       <Pipeline
+        layout="stack"
         stages={[
-          { label: "Requested", value: requested, caption: "checks asked for", href: href({ tab: "evaluations" }) },
-          { label: "Catalogue resolved", value: gated, caption: "had requirements in force" },
+          // A check is counted only once its decision is written, so "asked" and
+          // "recorded" are one figure: showing both would imply a drop that cannot happen.
+          {
+            label: "Checked and recorded",
+            value: requested,
+            amount: requested,
+            caption: "Each answer is written to the append-only ledger",
+            href: href({ tab: "evaluations" }),
+          },
+          { label: "Requirements in force", value: gated, amount: gated, caption: "Had at least one requirement to meet" },
           {
             label: "Artifacts verified",
             value: data.evaluations.error ? "—" : verified,
-            caption: data.evaluations.more ? "in the latest 1,000" : "checked with their owner",
+            amount: data.evaluations.error ? undefined : verified,
+            caption: data.evaluations.more ? "Confirmed with the service that holds them (latest 1,000 checks)" : "Confirmed with the service that holds them",
           },
-          { label: "Decision recorded", value: requested, caption: "append-only ledger" },
           {
             label: "Event published",
             value: gated,
-            caption: s.unpublished_outbox_older_than_5_minutes > 0 ? `${s.unpublished_outbox_older_than_5_minutes} waiting > 5 min` : "satisfied / missing",
+            amount: gated,
+            caption:
+              s.unpublished_outbox_older_than_5_minutes > 0
+                ? `Satisfied or missing; ${s.unpublished_outbox_older_than_5_minutes} waiting more than 5 minutes`
+                : "Satisfied or missing, sent to the rest of the platform",
           },
         ]}
         note="An owner that cannot answer stops the check with no decision written; a replay returns the original answer and publishes nothing."

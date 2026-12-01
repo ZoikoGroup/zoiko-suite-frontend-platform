@@ -3,11 +3,22 @@
 // the inspector verifies one document at a time.
 
 import { Archive, FileText, Files, Lock, ShieldAlert } from "lucide-react";
-import { BarList, ConsolePanel, KpiCard, KpiGrid, PanelCallout, PanelGrid, PanelNote } from "@/components/admin/console";
-import { sensitiveCount, statusLabel, type DocumentsSummary } from "@/lib/api/document-summary";
+import { BarList, ConsolePanel, Donut, KpiCard, KpiGrid, PanelCallout, PanelGrid, PanelNote } from "@/components/admin/console";
+import { orderClassifications, sensitiveCount, statusLabel, type DocumentsSummary } from "@/lib/api/document-summary";
 import { fmtDate } from "./data";
 
 const n = (v: number) => v.toLocaleString("en-GB");
+
+// Classification is an ordered scale, so one hue stepped from light to dark carries
+// it: the more sensitive, the darker in light mode and the lighter in dark mode.
+// Class names are literal so Tailwind finds them.
+const RAMP: Record<string, { fillClass: string; dotClass: string }> = {
+  PUBLIC: { fillClass: "fill-navy-200 dark:fill-navy-700", dotClass: "bg-navy-200 dark:bg-navy-700" },
+  INTERNAL: { fillClass: "fill-navy-400 dark:fill-navy-500", dotClass: "bg-navy-400 dark:bg-navy-500" },
+  CONFIDENTIAL: { fillClass: "fill-navy-600 dark:fill-navy-400", dotClass: "bg-navy-600 dark:bg-navy-400" },
+  RESTRICTED: { fillClass: "fill-navy-800 dark:fill-navy-300", dotClass: "bg-navy-800 dark:bg-navy-300" },
+};
+const RAMP_OTHER = { fillClass: "fill-slate-400 dark:fill-slate-500", dotClass: "bg-slate-400 dark:bg-slate-500" };
 
 export function DocumentKpis({ s }: { s: DocumentsSummary }) {
   const sensitive = sensitiveCount(s);
@@ -63,14 +74,13 @@ export function DocumentPanels({ s }: { s: DocumentsSummary }) {
         {s.total === 0 ? (
           <PanelNote>No document is filed yet.</PanelNote>
         ) : (
-          <BarList
-            labelWidth="8rem"
-            bars={s.by_classification.map((c) => ({
-              label: c.key.charAt(0) + c.key.slice(1).toLowerCase(),
-              percent: share(c.count),
-              display: n(c.count),
-              title: `${c.key}: ${n(c.count)} documents`,
-            }))}
+          <Donut
+            unit="documents"
+            caption="Documents by classification"
+            slices={orderClassifications(s.by_classification).map((c) => {
+              const ramp = RAMP[c.key] ?? RAMP_OTHER;
+              return { key: c.key, label: c.key.charAt(0) + c.key.slice(1).toLowerCase(), value: c.count, ...ramp };
+            })}
           />
         )}
       </ConsolePanel>

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Plus, Snowflake } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/admin/shared";
-import { ButtonLink, ConsolePanel, ControlsFooter, RegisterCard } from "@/components/admin/console";
+import { ButtonLink, ConsolePanel, ControlsFooter, LifecycleStrip, RegisterCard } from "@/components/admin/console";
 import { SignInAgain } from "@/components/admin/authorization/kit";
 import { EngageHoldForm, RecordPolicyForm, ResolveForm } from "@/components/admin/retention/RetentionForms";
 import { currentSession } from "@/lib/authz-inbox";
@@ -93,6 +93,13 @@ export default async function RetentionPage({ searchParams }: { searchParams: Pr
             </ButtonLink>
           </>
         }
+      />
+
+      <LifecycleStrip
+        title="Records lifecycle controls"
+        steps={["Retention rule recorded", "a legal hold overrides it", "release approved by a second person"]}
+        separator="→"
+        chips={["Tenant-scoped"]}
       />
 
       {data.holds.error || data.policies.error ? (

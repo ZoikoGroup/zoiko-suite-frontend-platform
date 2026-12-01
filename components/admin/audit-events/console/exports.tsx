@@ -6,12 +6,35 @@
 import { PackageOpen } from "lucide-react";
 import { DetailDrawer, DrawerFacts, DrawerNote } from "@/components/admin/console";
 import { Chip, Mono, short, who, type RegisterSpec } from "@/components/admin/authorization/console/register";
-import { exportStatusLabel, exportStatusTone, nextStep, EXPORT_STATUSES, type AuditExport } from "@/lib/api/export-summary";
+import { canRedact, exportStatusLabel, exportStatusTone, nextStep, EXPORT_STATUSES, type AuditExport } from "@/lib/api/export-summary";
 import { explainExportError } from "@/lib/api/export-summary";
 import { formatDateTime } from "@/lib/format";
 import type { ApiError } from "@/lib/api/client";
-import { BASE, type Query } from "./data";
-import { ExportStepDialog } from "./ExportDialogs";
+import { BASE, type ExportRedactions, type Query } from "./data";
+import { ExportStepDialog, RedactDialog } from "./ExportDialogs";
+
+/** What is held back from this package, and why. Shown for the open export only. */
+function RedactionLog({ redactions }: { redactions: ExportRedactions | null }) {
+  if (!redactions) return null;
+  if (redactions.error) return <DrawerNote>The redaction log could not be read. {explainExportError(`${redactions.error.status ?? ""} ${redactions.error.message}`)}</DrawerNote>;
+  if (redactions.rows.length === 0) return <DrawerNote>Nothing is held back from this package.</DrawerNote>;
+  return (
+    <div className="space-y-2">
+      <p className="text-[12px] font-semibold text-navy-950 dark:text-slate-100">
+        {redactions.rows.length} held back
+      </p>
+      <ul className="space-y-1.5 text-[12px] text-slate-600 dark:text-slate-300">
+        {redactions.rows.map((r) => (
+          <li key={r.decision_id} className="rounded-lg border border-slate-100 px-2.5 py-1.5 dark:border-slate-800">
+            <span className="block font-medium text-navy-950 dark:text-slate-100">{r.field_or_scope}</span>
+            <span className="block text-slate-500">{r.reason}</span>
+            <span className="block text-[11px] text-slate-400">{who(r.decided_by_principal_id)} · {formatDateTime(r.decided_at)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 function Problem({ error }: { error: ApiError }) {
   const forbidden = error.status === 403;
@@ -23,8 +46,14 @@ function Problem({ error }: { error: ApiError }) {
   );
 }
 
-export function exportsRegister(input: { rows: AuditExport[]; error: ApiError | null; me: string; query: Query }): RegisterSpec {
-  const { rows, error, me, query } = input;
+export function exportsRegister(input: {
+  rows: AuditExport[];
+  error: ApiError | null;
+  me: string;
+  query: Query;
+  redactions: ExportRedactions | null;
+}): RegisterSpec {
+  const { rows, error, me, query, redactions } = input;
   const byId = new Map(rows.map((e) => [e.export_id, e]));
   return {
     base: BASE,
@@ -65,6 +94,7 @@ export function exportsRegister(input: { rows: AuditExport[]; error: ApiError | 
           status={{ label: exportStatusLabel(e.status), tone: exportStatusTone(e.status) }}
           actions={
             <>
+              {canRedact(e.status) && <RedactDialog exp={e} />}
               {step.canRevoke && <ExportStepDialog exp={e} command="revoke" tone="danger" />}
               {step.next && step.allowed && <ExportStepDialog exp={e} command={step.next} tone="accent" />}
             </>
@@ -89,6 +119,7 @@ export function exportsRegister(input: { rows: AuditExport[]; error: ApiError | 
           />
           {e.failure_reason && <DrawerNote>Failed: {e.failure_reason}</DrawerNote>}
           {e.revocation_reason && <DrawerNote>Revoked because: {e.revocation_reason}</DrawerNote>}
+          <RedactionLog redactions={redactions?.id === e.export_id ? redactions : null} />
           <DrawerNote>{step.say}</DrawerNote>
         </DetailDrawer>
       );

@@ -274,7 +274,7 @@ export const BUSINESS_DOMAINS: BusinessDomain[] = [
     destinations: [
       { label: "Evidence & Audit", href: "/admin/evidence" },
       { label: "Source Authority", href: "/admin/source-authority" },
-      { label: "Audit Events", href: "/admin/audit-events" },
+      { label: "Audit Event Store", href: "/admin/audit-events" },
       { label: "Document Vault", href: "/admin/documents" },
       { label: "Retention & Holds", href: "/admin/retention" },
     ],
@@ -434,13 +434,16 @@ export const NAV_SECTIONS: { title: string; icon: LucideIcon; items: typeof SECO
   },
   { title: "Identity, Scope & Foundation", icon: Fingerprint, items: DOMAIN_1_IDENTITY },
   { title: "Governance Platform", icon: Landmark, items: DOMAIN_2_GOVERNANCE },
+  // The whole Evidence & Audit domain in one group, so every page in it is reached
+  // from one place. (The designs scatter these across other groups; we keep them
+  // together on purpose.)
   {
     title: "Evidence & Audit",
     icon: FileArchive,
     items: [
       // evidence-requirements-svc, evidence-manifest-svc and workflow-history-svc
       { label: "Evidence", href: "/admin/evidence", icon: ClipboardCheck },
-      { label: "Audit Events", href: "/admin/audit-events", icon: History },
+      { label: "Audit Event Store", href: "/admin/audit-events", icon: History },
       { label: "Document Vault", href: "/admin/documents", icon: FileText },
       { label: "Retention & Holds", href: "/admin/retention", icon: Snowflake },
     ],
@@ -476,7 +479,7 @@ export const NAV_SECTIONS: { title: string; icon: LucideIcon; items: typeof SECO
       { label: "Tax", href: "/admin/tax", icon: Percent },
       { label: "Compliance", href: "/admin/compliance", icon: ShieldCheck },
       // Evidence (evidence-requirements-svc) and Delegated Authority
-      // (delegated-authority-svc) moved to Evidence & Audit and Identity,
+      // (delegated-authority-svc) moved to Governance Platform and Identity,
       // Scope & Foundation — the domains their services belong to.
     ],
   },

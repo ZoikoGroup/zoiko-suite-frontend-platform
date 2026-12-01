@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { countOf, matchesDocument, parseDocumentsSummary, sensitiveCount, statusLabel } from "../lib/api/document-summary.ts";
+import { countOf, matchesDocument, orderClassifications, parseDocumentsSummary, sensitiveCount, statusLabel } from "../lib/api/document-summary.ts";
 
 const good = () => ({
   total: 12,
@@ -74,4 +74,16 @@ test("search matches title, id, retention policy and classification", () => {
   assert.ok(matchesDocument(doc(), "restricted"));
   assert.ok(!matchesDocument(doc(), "zzz"));
   assert.ok(matchesDocument(doc(), "   "));
+});
+
+test("classifications are ordered least to most sensitive, and an unknown class is kept", () => {
+  const ordered = orderClassifications([
+    { key: "RESTRICTED", count: 2 },
+    { key: "NEW_CLASS", count: 1 },
+    { key: "PUBLIC", count: 5 },
+    { key: "CONFIDENTIAL", count: 3 },
+    { key: "INTERNAL", count: 4 },
+  ]).map((c) => c.key);
+  assert.deepEqual(ordered, ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED", "NEW_CLASS"]);
+  assert.deepEqual(orderClassifications([]), []);
 });

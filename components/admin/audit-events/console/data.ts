@@ -9,8 +9,8 @@ import type { ApiError } from "@/lib/api/client";
 import type { AuditEventRow, EventDetail, EventsSummary } from "@/lib/api/audit-event-summary";
 import { getAuditEvent, getAuditSummary, listAuditEvents } from "@/lib/api/audit-events";
 import { listEntities, type LegalEntity } from "@/lib/api/tenants";
-import { listArchives, listExports } from "@/lib/api/exports";
-import type { ArchiveRow, AuditExport } from "@/lib/api/export-summary";
+import { listArchives, listExports, listRedactions } from "@/lib/api/exports";
+import type { ArchiveRow, AuditExport, Redaction } from "@/lib/api/export-summary";
 
 export const BASE = "/admin/audit-events";
 
@@ -163,4 +163,12 @@ export function entityLabel(entities: Map<string, LegalEntity>, id: string): str
   if (!id) return "—";
   if (id === "PLATFORM" || id === "00000000-0000-0000-0000-00000000f001") return "Platform";
   return `${id.slice(0, 8)}…`;
+}
+
+/** The redactions recorded against one export, read only for the export whose inspector is open. */
+export type ExportRedactions = { id: string; rows: Redaction[]; error: ApiError | null };
+
+export async function loadRedactions(identity: SessionIdentity, exportId: string): Promise<ExportRedactions> {
+  const r = await listRedactions(identity, exportId);
+  return r.ok ? { id: exportId, rows: r.data, error: null } : { id: exportId, rows: [], error: r.error };
 }

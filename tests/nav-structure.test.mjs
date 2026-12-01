@@ -43,14 +43,18 @@ test("the sidebar lists each page once", () => {
   assert.deepEqual(twice, [], `listed more than once: ${twice.join(", ")}`);
 });
 
-test("the Evidence & Audit group holds the four evidence and audit pages", () => {
+// The whole domain is one sidebar group on purpose (the designs scatter these pages
+// across other groups, which made the domain hard to find and use).
+test("the Evidence & Audit group holds all four of its pages", () => {
   const group = slice('title: "Evidence & Audit"', 'title: "Finance & Treasury"');
   assert.deepEqual(hrefsOf(group), ["/admin/evidence", "/admin/audit-events", "/admin/documents", "/admin/retention"]);
 });
 
-test("the Governance Platform group no longer carries the evidence page", () => {
-  const gov = slice("const DOMAIN_2_GOVERNANCE", "export const NAV_SECTIONS");
-  assert.ok(!hrefsOf(gov).includes("/admin/evidence"));
+test("none of those pages is repeated under another group", () => {
+  const others = navText.replace(slice('title: "Evidence & Audit"', 'title: "Finance & Treasury"'), "");
+  for (const h of ["/admin/evidence", "/admin/audit-events", "/admin/documents", "/admin/retention"]) {
+    assert.ok(!hrefsOf(others).includes(h), `${h} also appears outside the Evidence & Audit group`);
+  }
 });
 
 test("no domain claims a page is missing when it exists", () => {

@@ -250,3 +250,49 @@ export function explainExportError(message: string): string {
   if (m.includes("unexpected shape")) return "The service answered in a form this console does not recognise, so nothing is shown rather than guessing.";
   return message;
 }
+
+// ── Redactions ───────────────────────────────────────────────────────────────
+// Before a package is sealed, a person may record that a field or scope is held
+// back from it, with a reason. Each decision is append-only and kept with the export.
+
+export type Redaction = {
+  decision_id: string;
+  export_id: string;
+  field_or_scope: string;
+  reason: string;
+  decided_by_principal_id: string;
+  decided_at: string;
+};
+
+/** The states in which the service accepts a redaction: everything before the seal. */
+export function canRedact(status: string): boolean {
+  return status === "REQUESTED" || status === "APPROVED" || status === "VALIDATING";
+}
+
+function toRedaction(v: unknown): Redaction | null {
+  if (!isObject(v)) return null;
+  for (const k of ["decision_id", "export_id", "field_or_scope", "reason", "decided_by_principal_id", "decided_at"] as const) {
+    if (!str(v[k])) return null;
+  }
+  return v as unknown as Redaction;
+}
+
+export function parseRedaction(raw: unknown): Parsed<Redaction> {
+  const r = toRedaction(raw);
+  return r ? { ok: true, value: r } : { ok: false, error: "reporting-orchestration-svc returned a redaction in an unexpected shape" };
+}
+
+/** {data, count}. A Go nil slice encodes as `data: null`, which means no redactions. */
+export function parseRedactionList(raw: unknown): Parsed<Redaction[]> {
+  const bad = { ok: false as const, error: "reporting-orchestration-svc returned the redaction log in an unexpected shape" };
+  if (!isObject(raw) || !("data" in raw)) return bad;
+  if (raw.data === null) return { ok: true, value: [] };
+  if (!Array.isArray(raw.data)) return bad;
+  const out: Redaction[] = [];
+  for (const item of raw.data) {
+    const r = toRedaction(item);
+    if (!r) return bad;
+    out.push(r);
+  }
+  return { ok: true, value: out };
+}

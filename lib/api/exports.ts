@@ -9,9 +9,12 @@ import {
   parseArchiveList,
   parseExport,
   parseExportList,
+  parseRedaction,
+  parseRedactionList,
   type ArchiveRow,
   type AuditExport,
   type ExportCommand,
+  type Redaction,
   type Parsed,
 } from "./export-summary";
 
@@ -97,4 +100,27 @@ export async function sealArchive(input: {
     const p = parseArchiveList([raw]);
     return p.ok ? { ok: true, value: p.value[0] } : p;
   });
+}
+
+/** The redactions recorded against one export, oldest first as the service keeps them. */
+export async function listRedactions(identity: Identity, exportId: string): Promise<ApiResult<Redaction[]>> {
+  const res = await apiGet<unknown>("reportingOrchestration", `/v1/audit-exports/${encodeURIComponent(exportId)}/redactions`, { identity });
+  return checked(res, parseRedactionList);
+}
+
+/** Records that a field or scope is held back from the package. Only before the seal. */
+export async function redactExport(input: {
+  identity: Identity & { principalId: string; tenantId: string };
+  exportId: string;
+  version: number;
+  fieldOrScope: string;
+  reason: string;
+}): Promise<ApiWriteResult<Redaction>> {
+  const res = await apiPost<unknown>(
+    "reportingOrchestration",
+    `/v1/audit-exports/${encodeURIComponent(input.exportId)}/redact`,
+    { field_or_scope: input.fieldOrScope, reason: input.reason },
+    { identity: input.identity, ifMatch: ifMatchOf(input.version), purposeContext: "audit.evidence.export" },
+  );
+  return checkedWrite(res, parseRedaction);
 }
