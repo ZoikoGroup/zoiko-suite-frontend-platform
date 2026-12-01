@@ -21,7 +21,10 @@ const DEAD = [
   ["lib/api/commercial-ops.ts", /\/api\/v1\/workflows/, "procurement /api/v1/workflows (use /v1/procurement-cases)"],
   ["lib/api/compliance.ts", /"\/v1\/filings"/, "filing tracker /v1/filings"],
   ["lib/api/compliance.ts", /"\/v1\/evaluations"|"\/v1\/evaluate"/, "compliance status /v1/evaluations"],
-  ["lib/api/compliance.ts", /"\/v1\/exceptions"|`\/v1\/exceptions\//, "exception escalation /v1/exceptions"],
+  // exception-escalation-svc moved to /v1/exceptions on backend main
+  // (207afd79); /v1/exception-escalation/* and its /escalate and /resolve
+  // moves are gone (use /status and /escalations).
+  ["lib/api/compliance.ts", /\/v1\/exception-escalation\//, "exception escalation /v1/exception-escalation (use /v1/exceptions)"],
 ];
 
 const REQUIRED = [
@@ -29,7 +32,7 @@ const REQUIRED = [
   ["lib/api/legal.ts", ["/open-voting", "/vote", "/close-voting", "/quorum", "/roster"]],
   ["lib/api/purchase-requests.ts", ["/submit", "/approve", "/reject", "/cancel", "/available-actions", "expected_version"]],
   ["lib/api/commercial-ops.ts", ["/v1/procurement-cases", "/approve", "/reject", "/issue-order"]],
-  ["lib/api/compliance.ts", ["/v1/filing-tracker/requirements", "/v1/compliance-status/evaluate", "/v1/exception-escalation/exceptions"]],
+  ["lib/api/compliance.ts", ["/v1/filing-tracker/requirements", "/v1/compliance-status/evaluate", "/v1/exceptions", "/status", "/escalations"]],
 ];
 
 test("no Block 6/7 client calls a route the backend does not serve", () => {

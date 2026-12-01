@@ -440,20 +440,6 @@ export async function listEscalationRecords(exceptionCaseId: string, identity: I
   return { ok: true, data: res.data?.escalation_records ?? [] };
 }
 
-/** Close an exception case with a reason, attributed to the caller. */
-export async function resolveException(
-  exceptionCaseId: string,
-  closureReason: string,
-  identity: WriteIdentity,
-): Promise<ApiWriteResult<EscalatedException>> {
-  return apiPost<EscalatedException>(
-    "exceptionEscalation",
-    `/v1/exception-escalation/exceptions/${encodeURIComponent(exceptionCaseId)}/resolve`,
-    { closed_by: identity.principalId, closure_reason: closureReason },
-    { identity },
-  );
-}
-
 // ─── 6. Evidence Manifest ────────────────────────────────────────────────────
 
 export async function generateEvidenceManifest(
