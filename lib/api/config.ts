@@ -143,7 +143,6 @@ const DEFAULTS = {
   searchIndexer:              "http://127.0.0.1:8096",  // search-indexer-svc
   opensearch:                 "http://127.0.0.1:9200",  // opensearch (direct)
   sourceAuthority:            "http://127.0.0.1:8150",  // source-authority-svc
-  evidenceManifest:           "http://127.0.0.1:8095",  // evidence-manifest-svc
 
   // ── Workflow Services ────────────────────────────────────────────────────
   workflow:                   "http://127.0.0.1:8090",  // workflow-svc
@@ -272,7 +271,6 @@ const GATEWAY_PREFIX: Record<ServiceName, string> = {
   searchIndexer:              "/search-indexer-svc",
   opensearch:                 "/opensearch",
   sourceAuthority:            "/source-authority-svc",
-  evidenceManifest:           "/evidence-manifest-svc",
   workflow:                   "/workflow-svc",
   workflowHistory:            "/workflow-history-svc",
 };
