@@ -514,7 +514,7 @@ export function RegistryConflictPanel({ conflicts }: { conflicts: EntityRegistry
             jurisdiction.
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Detected {new Date(c.detected_at).toLocaleString()} · {CONFLICT_RESOLUTION_LABELS[c.status] ?? c.status}
+            Detected {new Date(c.detected_at).toLocaleString("en-GB", { timeZone: "UTC" })} · {CONFLICT_RESOLUTION_LABELS[c.status] ?? c.status}
           </p>
 
           {Object.keys(c.attempted_payload ?? {}).length > 0 ? (

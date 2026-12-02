@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 import { uiZoom } from "@/lib/ui-zoom";
 
 /** A row that opens `href` on click; clicks on links, buttons and menus inside it keep their own meaning. */
-export function ClickRow({ href, selected, children, testId }: { href: string; selected?: boolean; children: ReactNode; testId?: string }) {
+export function ClickRow({ href, selected, children, testId, className }: { href: string; selected?: boolean; children: ReactNode; testId?: string; className?: string }) {
   const router = useRouter();
   return (
     <tr
@@ -25,6 +25,7 @@ export function ClickRow({ href, selected, children, testId }: { href: string; s
       className={cn(
         "h-[52px] cursor-pointer border-b border-[#edf0f4] transition-colors dark:border-slate-800",
         selected ? "bg-[#eef5fc] dark:bg-blue-500/10" : "hover:bg-[#f7f9fc] dark:hover:bg-slate-800/50",
+        className,
       )}
     >
       {children}

@@ -104,7 +104,7 @@ export async function provisionTenantAction(
     return classify(result.error, ["unauthenticated", "unauthorized", "conflict"] as const);
   }
 
-  revalidatePath(PATH);
+  revalidatePath(PATH, "layout");
   return {
     status: "provisioned",
     tenant: result.data,
@@ -157,7 +157,7 @@ export async function transitionTenantLifecycleAction(
     return classify(result.error, ["unauthenticated", "unauthorized", "illegal"] as const);
   }
 
-  revalidatePath(PATH);
+  revalidatePath(PATH, "layout");
   return {
     status: "transitioned",
     message: `Tenant lifecycle moved ${currentState || "→"} → ${targetState}. The service answers 204 with no body, so this reflects the request it accepted.`,
@@ -224,7 +224,7 @@ export async function createEntityAction(
     return classify(result.error, ["unauthenticated", "unauthorized", "unvalidated", "conflict"] as const);
   }
 
-  revalidatePath(PATH);
+  revalidatePath(PATH, "layout");
   return {
     status: "created",
     entity: result.data,
@@ -269,7 +269,7 @@ export async function transitionEntityStatusAction(
     return classify(result.error, ["unauthenticated", "unauthorized", "illegal"] as const);
   }
 
-  revalidatePath(PATH);
+  revalidatePath(PATH, "layout");
   return {
     status: "transitioned",
     message: `Entity status moved ${currentStatus || "→"} → ${newStatus}. This also published entity.status.changed on the event backbone.`,
@@ -324,7 +324,7 @@ export async function assignJurisdictionAction(
     return classify(result.error, ["unauthenticated", "unauthorized", "unvalidated"] as const);
   }
 
-  revalidatePath(PATH);
+  revalidatePath(PATH, "layout");
   return {
     status: "assigned",
     assignment: result.data,
@@ -358,7 +358,7 @@ export async function endDateJurisdictionAction(
     return classify(result.error, ["unauthenticated", "unauthorized", "unvalidated"] as const);
   }
 
-  revalidatePath(PATH);
+  revalidatePath(PATH, "layout");
   return {
     status: "end-dated",
     message:
@@ -402,7 +402,7 @@ export async function createResidencyPolicyAction(
     return classify(result.error, ["unauthenticated", "unauthorized", "conflict"] as const);
   }
 
-  revalidatePath(PATH);
+  revalidatePath(PATH, "layout");
   return {
     status: "created",
     policy: result.data,
@@ -478,7 +478,7 @@ export async function updateEntityAction(
     return classify(result.error, ["unauthenticated", "unauthorized", "tenant-context"] as const);
   }
 
-  revalidatePath(PATH);
+  revalidatePath(PATH, "layout");
   return {
     status: "updated",
     entity: result.data,
@@ -556,7 +556,7 @@ export async function createWorkspaceAction(
     );
   }
 
-  revalidatePath(PATH);
+  revalidatePath(PATH, "layout");
   return {
     status: "created",
     workspace: result.data,
@@ -634,7 +634,7 @@ export async function createHierarchyAction(
     );
   }
 
-  revalidatePath(PATH);
+  revalidatePath(PATH, "layout");
   return {
     status: "created",
     hierarchy: result.data,
@@ -671,7 +671,7 @@ export async function endDateHierarchyAction(
     );
   }
 
-  revalidatePath(PATH);
+  revalidatePath(PATH, "layout");
   return {
     status: "end-dated",
     message:
