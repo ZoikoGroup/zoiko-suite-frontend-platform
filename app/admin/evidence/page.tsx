@@ -6,17 +6,18 @@ import { SignInAgain } from "@/components/admin/authorization/kit";
 import { RegisterView, type Query, type RegisterSpec } from "@/components/admin/authorization/console/register";
 import { SessionChip } from "@/components/admin/authorization/console/SessionChip";
 import { CheckTab } from "@/components/admin/evidence/console/check";
-import { loadEvidence, type EvidenceData } from "@/components/admin/evidence/console/data";
+import { loadEvidence, loadManifestRecords, type EvidenceData } from "@/components/admin/evidence/console/data";
 import { evaluationsRegister } from "@/components/admin/evidence/console/evaluations";
-import { AddRequirementDialog, CheckEvidenceDialog, NewEvidenceRequestDialog } from "@/components/admin/evidence/console/forms";
+import { AddRequirementDialog, CheckEvidenceDialog, GenerateManifestDialog, NewEvidenceRequestDialog } from "@/components/admin/evidence/console/forms";
 import { EvidenceKpis, EvidencePanels } from "@/components/admin/evidence/console/overview";
 import { requestsRegister, myRequestsRegister } from "@/components/admin/evidence/console/pbc";
 import { requirementsRegister } from "@/components/admin/evidence/console/requirements";
 import { href, type EvidenceCtx } from "@/components/admin/evidence/console/shared";
+import { manifestsRegister, workflowRegister, type ManifestDetail } from "@/components/admin/evidence/console/manifests";
 import { needsAttention } from "@/lib/api/authorization";
 import { currentSession } from "@/lib/authz-inbox";
 
-export const metadata: Metadata = { title: "Evidence Requirements | Zoiko Suite" };
+export const metadata: Metadata = { title: "Evidence & Audit | Zoiko Suite" };
 
 const TABS = [
   { key: "requirements", label: "Requirements" },
@@ -24,6 +25,8 @@ const TABS = [
   { key: "missing", label: "Missing" },
   { key: "requests", label: "Evidence requests" },
   { key: "my-requests", label: "My evidence requests" },
+  { key: "manifests", label: "Manifests" },
+  { key: "workflow", label: "Workflow history" },
   { key: "check", label: "Check evidence" },
 ] as const;
 
@@ -46,13 +49,21 @@ function count(data: EvidenceData, tab: TabKey): number | null | undefined {
       return data.requests.error ? null : data.requests.rows.length;
     case "my-requests":
       return data.myRequests.error ? null : data.myRequests.rows.length;
+    case "manifests":
+      return data.manifests.error ? null : data.manifests.rows.length;
+    case "workflow":
+      return data.workflow.error ? null : data.workflow.rows.length;
     default:
       return undefined;
   }
 }
 
-function registerFor(tab: TabKey, data: EvidenceData, ctx: EvidenceCtx): RegisterSpec | null {
+function registerFor(tab: TabKey, data: EvidenceData, ctx: EvidenceCtx, detail: ManifestDetail): RegisterSpec | null {
   switch (tab) {
+    case "manifests":
+      return manifestsRegister(data, detail);
+    case "workflow":
+      return workflowRegister(data);
     case "requirements":
       return requirementsRegister(data, ctx);
     case "evaluations":
@@ -74,6 +85,8 @@ function tabActions(tab: TabKey, legalEntityId: string): ReactNode {
       return <NewEvidenceRequestDialog legalEntityId={legalEntityId} />;
     case "my-requests":
       return null;
+    case "manifests":
+      return <GenerateManifestDialog legalEntityId={legalEntityId} size="sm" />;
     default:
       return null;
   }
@@ -101,7 +114,7 @@ export default async function EvidencePage({
   }
 
   const now = requestTime();
-  const data = await loadEvidence(current.identity);
+  const data = await loadEvidence(current.identity, now);
   const ctx: EvidenceCtx = {
     me: current.identity.principalId,
     tenantId: current.identity.tenantId,
@@ -109,14 +122,22 @@ export default async function EvidencePage({
     canManageRequests: data.canManageRequests,
   };
   const signedOut = [data.summary.error, data.requirements.error].some((e) => e && needsAttention(e) === "signin");
-  const spec = signedOut ? null : registerFor(tab, data, ctx);
+  // The records inside a manifest are read only for the one whose inspector is
+  // open: the first row when no ?id is given, none when the drawer is closed.
+  let detail: ManifestDetail = null;
+  if (tab === "manifests" && !data.manifests.error) {
+    const openId = query.id === undefined ? data.manifests.rows[0]?.manifest_id : query.id || undefined;
+    const open = data.manifests.rows.find((m) => m.manifest_id === openId);
+    if (open?.status === "GENERATED") detail = { id: open.manifest_id, ...(await loadManifestRecords(current.identity, open.manifest_id)) };
+  }
+  const spec = signedOut ? null : registerFor(tab, data, ctx, detail);
   const entity = current.identity.legalEntityId;
 
   return (
     <div className="space-y-5">
       <PageHeader
-        title="Evidence Requirements"
-        description="What evidence must exist before an action may complete, every check the gate has answered, and the evidence requested from people."
+        title="Evidence & Audit"
+        description="What evidence must exist before an action may complete, every check the gate has answered, the evidence requested from people, the manifests sealed for auditors, and the workflow history behind them."
         meta={<SessionChip session={current.session} now={now} />}
         actions={
           <>

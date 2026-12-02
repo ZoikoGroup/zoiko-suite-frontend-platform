@@ -117,7 +117,7 @@ export async function evaluateComplianceAction(
 }
 
 export async function generateEvidenceManifestAction(
-  formData: FormData
+  _formData: FormData
 ): Promise<ComplianceActionState> {
   let identity: SessionIdentity;
   try {
@@ -126,12 +126,22 @@ export async function generateEvidenceManifestAction(
     return { ok: false, message: "Your session has expired — sign in again." };
   }
 
-  const obligationId = String(formData.get("obligation_id") ?? "").trim();
+  if (!identity.legalEntityId) {
+    return { ok: false, message: "Pick a legal entity before generating an evidence manifest." };
+  }
+
+  // The manifest service has no per-obligation scope. A compliance review
+  // manifest covers the entity's governance decisions for the last 30 days.
+  const to = new Date();
+  const from = new Date(to.getTime() - 30 * 24 * 60 * 60 * 1000);
 
   const res = await generateEvidenceManifest(
     {
-      obligation_id: obligationId || undefined,
+      tenant_id: identity.tenantId,
       legal_entity_id: identity.legalEntityId,
+      scenario_type: "COMPLIANCE_REVIEW",
+      governance_decisions_from: from.toISOString(),
+      governance_decisions_to: to.toISOString(),
     },
     identity
   );
@@ -141,9 +151,12 @@ export async function generateEvidenceManifestAction(
   }
 
   refresh();
+  const checksum = res.data.checksum_sha256;
   return {
     ok: true,
-    message: `Evidence manifest compiled & SHA-256 verified (${res.data.checksum.slice(0, 12)}…).`,
+    message: checksum
+      ? `Evidence manifest generated (${checksum.slice(0, 12)}…).`
+      : `Evidence manifest ${res.data.status.toLowerCase()}.`,
     id: res.data.manifest_id,
   };
 }

@@ -97,7 +97,7 @@ const DEFAULTS = {
   forecasting:                "http://127.0.0.1:8135",  // forecasting-svc
   complianceRiskScoring:      "http://127.0.0.1:8136",  // compliance-risk-scoring-svc
   reconciliationIntel:        "http://127.0.0.1:8137",  // reconciliation-intelligence-svc
-  reportingOrchestration:     "http://127.0.0.1:8138",  // reporting-orchestration-svc
+  reportingOrchestration:     "http://127.0.0.1:8194",  // reporting-orchestration-svc (compose host port; container 8138)
   decisionSupport:            "http://127.0.0.1:8154",  // decision-support-svc
   migrationIntegrity:         "http://127.0.0.1:8139",  // migration-integrity-svc
 
@@ -115,12 +115,15 @@ const DEFAULTS = {
   bankingConnector:           "http://127.0.0.1:8145",  // banking-connector-svc
   hrisConnector:              "http://127.0.0.1:8146",  // hris-connector-svc
   taxAuthorityInterface:      "http://127.0.0.1:8147",  // tax-authority-interface-svc
-  esignature:                 "http://127.0.0.1:8148",  // esignature-integration-svc
+  // Host 8200, not 8148: the backend compose maps 8200 -> container 8148 because
+  // retention-registry-svc publishes 8148 on the host. 8148 here reached the
+  // retention registry, not e-signature.
+  esignature:                 "http://127.0.0.1:8200",  // esignature-integration-svc
   externalDataFeed:           "http://127.0.0.1:8149",  // external-data-feed-svc
 
   // ── Integration & Intelligence Aliases ──────────────────────────────────
   connectivityApiBridge:      "http://127.0.0.1:8144",  // connectivity-api-bridge-svc
-  esignatureIntegration:      "http://127.0.0.1:8148",  // esignature-integration-svc
+  esignatureIntegration:      "http://127.0.0.1:8200",  // esignature-integration-svc
   reconciliationIntelligence: "http://127.0.0.1:8137",  // reconciliation-intelligence-svc
 
   // ── Additional Domain Services ──────────────────────────────────────────
@@ -132,14 +135,20 @@ const DEFAULTS = {
   payeeBankingIdentity:       "http://127.0.0.1:8163",  // payee-banking-identity-svc
   privacyConsent:             "http://127.0.0.1:8165",  // privacy-consent-svc
   privacyTransfer:            "http://127.0.0.1:8166",  // privacy-transfer-svc
-  retentionRegistry:          "http://127.0.0.1:8167",  // retention-registry-svc
+  // Evidence & Audit ports below are the ones deployments/docker-compose.yml
+  // publishes. retention-registry-svc was 8167 (asset-management-svc's port) and
+  // source-authority-svc was 8171 (financial-control-svc's), so both pages read
+  // "unreachable" against a backend that was up.
+  retentionRegistry:          "http://127.0.0.1:8148",  // retention-registry-svc
   searchIndexer:              "http://127.0.0.1:8096",  // search-indexer-svc
   opensearch:                 "http://127.0.0.1:9200",  // opensearch (direct)
-  sourceAuthority:            "http://127.0.0.1:8171",  // source-authority-svc
+  sourceAuthority:            "http://127.0.0.1:8150",  // source-authority-svc
+  evidenceManifest:           "http://127.0.0.1:8095",  // evidence-manifest-svc
 
   // ── Workflow Services ────────────────────────────────────────────────────
   workflow:                   "http://127.0.0.1:8090",  // workflow-svc
-  workflowHistory:            "http://127.0.0.1:8173",  // workflow-history-svc
+  // 8097, not 8173 (fiscal-calendar-svc's port).
+  workflowHistory:            "http://127.0.0.1:8097",  // workflow-history-svc
 
   // ── Gateway ──────────────────────────────────────────────────────────────
   gateway:                    "http://127.0.0.1:8000",
@@ -263,6 +272,7 @@ const GATEWAY_PREFIX: Record<ServiceName, string> = {
   searchIndexer:              "/search-indexer-svc",
   opensearch:                 "/opensearch",
   sourceAuthority:            "/source-authority-svc",
+  evidenceManifest:           "/evidence-manifest-svc",
   workflow:                   "/workflow-svc",
   workflowHistory:            "/workflow-history-svc",
 };
