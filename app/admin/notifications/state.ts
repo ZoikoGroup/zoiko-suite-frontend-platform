@@ -23,3 +23,13 @@ export type SendNotificationState = {
 };
 
 export const IDLE_SEND_STATE: SendNotificationState = { status: "idle", message: "" };
+
+/** Result of marking inbox notices read (inbox-actions.ts). */
+export type InboxActionState = { status: "idle" | "done" | "error"; message: string };
+
+export const IDLE_INBOX_STATE: InboxActionState = { status: "idle", message: "" };
+
+/** Result of saving the reader's own delivery preferences. */
+export type PreferencesState = { status: "idle" | "saved" | "error"; message: string };
+
+export const IDLE_PREFERENCES_STATE: PreferencesState = { status: "idle", message: "" };

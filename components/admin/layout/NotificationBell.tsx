@@ -16,6 +16,7 @@ import Link from "next/link";
 import { Bell, Check, Loader2 } from "lucide-react";
 
 import { acknowledge, loadBell, type BellState } from "@/app/admin/notifications/bell-actions";
+import { NOTIFICATIONS_CHANGED } from "@/lib/notification-events";
 
 /**
  * How often the bell re-reads the inbox.
@@ -62,9 +63,18 @@ export function NotificationBell() {
       }
     }, POLL_MS);
 
+    // The Notifications page marked something read in this tab: re-read now.
+    const onChanged = () => {
+      void loadBell().then((s) => {
+        if (!cancelled) setState(s);
+      });
+    };
+    window.addEventListener(NOTIFICATIONS_CHANGED, onChanged);
+
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      window.removeEventListener(NOTIFICATIONS_CHANGED, onChanged);
     };
   }, []);
 

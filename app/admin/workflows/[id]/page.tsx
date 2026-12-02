@@ -219,14 +219,18 @@ export default async function WorkflowDetailPage({
 
   // Opened from My Work → Tasks & Approvals (?from=tasks): the way back is
   // the inbox, and the tabs keep the marker.
-  const fromTasks = (Array.isArray(sp.from) ? sp.from[0] : sp.from) === "tasks";
+  // Opened from Notifications & Communications (?from=notifications): the
+  // way back is the notification inbox.
+  const from = Array.isArray(sp.from) ? sp.from[0] : sp.from;
+  const fromTasks = from === "tasks";
+  const fromNotifications = from === "notifications";
   const back = (
     <Link
-      href={fromTasks ? "/admin/my-work/tasks" : BASE}
+      href={fromTasks ? "/admin/my-work/tasks" : fromNotifications ? "/admin/notifications" : BASE}
       className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-navy-900 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
     >
       <ChevronLeft className="h-4 w-4" />
-      {fromTasks ? "Back to Tasks & Approvals" : "Back to Workflows"}
+      {fromTasks ? "Back to Tasks & Approvals" : fromNotifications ? "Back to Notifications" : "Back to Workflows"}
     </Link>
   );
 
@@ -274,7 +278,7 @@ export default async function WorkflowDetailPage({
   const tabHref = (t: Tab) => {
     const q = new URLSearchParams();
     if (t !== "decision") q.set("tab", t);
-    if (fromTasks) q.set("from", "tasks");
+    if (fromTasks || fromNotifications) q.set("from", fromTasks ? "tasks" : "notifications");
     const qs = q.toString();
     return qs ? `${BASE}/${id}?${qs}` : `${BASE}/${id}`;
   };
