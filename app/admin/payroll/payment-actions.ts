@@ -201,12 +201,21 @@ function command(
   }
 }
 
-export const validateInstructionsAction = (runId: string) =>
-  bulk(runId, "validate", "Validate");
-export const approveInstructionsAction = (runId: string) =>
-  bulk(runId, "approve", "Approve");
-export const submitInstructionsAction = (runId: string) =>
-  bulk(runId, "submit", "Submit to Banking");
+export async function validateInstructionsAction(
+  runId: string,
+): Promise<PaymentActionState> {
+  return bulk(runId, "validate", "Validate");
+}
+export async function approveInstructionsAction(
+  runId: string,
+): Promise<PaymentActionState> {
+  return bulk(runId, "approve", "Approve");
+}
+export async function submitInstructionsAction(
+  runId: string,
+): Promise<PaymentActionState> {
+  return bulk(runId, "submit", "Submit to Banking");
+}
 
 /** Instructions for a run, read on demand for the Payments tab. */
 export async function loadInstructionsAction(
