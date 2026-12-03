@@ -52,6 +52,9 @@ export const TYPE_LABEL: Record<string, string> = {
   ENCRYPTION_MATERIAL_REFERENCE: "Encryption key",
   API_SIGNING_SECRET: "Signing secret",
   SERVICE_TO_SERVICE_TRUST_MATERIAL: "Service trust material",
+  WEBHOOK_SIGNING: "Webhook signing key",
+  PROVIDER_CREDENTIAL: "Provider credential",
+  CALLBACK_SECRET: "Callback secret",
 };
 export const typeLabel = (cls: string) =>
   TYPE_LABEL[cls] ?? cls.toLowerCase().replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());

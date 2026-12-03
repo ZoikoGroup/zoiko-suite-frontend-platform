@@ -9,7 +9,7 @@ import { defineConfig } from "@playwright/test";
 // Needs identity-context-svc, tenant-svc, access-control-svc,
 // authorization-svc and secret-vault-integration-svc up, and the VAULT_FULL
 // bundle with all fourteen SECRET_* actions (seed-demo-rbac.ps1, 3 Dec 2026).
-// Each run registers three SV-E2E secrets under e2e/<env>/sv-<stamp>-*, takes
+// Each run registers four SV-E2E secrets under e2e/<env>/sv-<stamp>-*, takes
 // and ends leases on them and rotates one. Secrets cannot be deleted (the
 // vault keeps every policy), so they stay in the register.
 

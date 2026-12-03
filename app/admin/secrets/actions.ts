@@ -301,8 +301,6 @@ export async function submitBrokerRequest(
   }
 
   const secretPath = String(formData.get("secret_path") ?? "").trim();
-  const principal =
-    String(formData.get("requested_by") ?? "").trim() || identity.principalId;
   const scope = String(formData.get("scope") ?? "tenant").trim();
 
   if (!secretPath) return { status: "error", message: "A secret path is required." };
@@ -310,7 +308,10 @@ export async function submitBrokerRequest(
   const result = await brokerSecret({
     secretPath,
     requestId: crypto.randomUUID(),
-    principalId: principal,
+    // Always the signed-in user. The form used to take any name here and send
+    // it as X-Principal-Id too, so an operator could get a lease as any
+    // workload wherever the vault trusts identity headers.
+    principalId: identity.principalId,
     tenantId: scope === "global" ? undefined : identity.tenantId,
     legalEntityId: scope === "entity" ? identity.legalEntityId : undefined,
     // The scope being brokered against may be global; the caller is not.

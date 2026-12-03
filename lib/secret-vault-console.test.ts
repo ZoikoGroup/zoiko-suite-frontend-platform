@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ApplicableSecretPolicyVersion, SecretAuditEntry, SecretLease, SharedSecretException } from "@/lib/api/secret-vault";
+import { SECRET_CLASSES, type ApplicableSecretPolicyVersion, type SecretAuditEntry, type SecretLease, type SharedSecretException } from "@/lib/api/secret-vault";
 import {
   DAY,
   auditCsv,
@@ -88,6 +88,32 @@ function lease(path: string, o: Partial<SecretLease> = {}): SecretLease {
 function input(o: Partial<Input> = {}): Input {
   return { now: NOW, versions: [], leases: [], audit: [], rotations: [], exceptions: [], health: { state: "ready", latencyMs: 12 }, ...o };
 }
+
+describe("secret types", () => {
+  // The register reads the vault one type at a time, so a type missing from
+  // SECRET_CLASSES is a secret that never appears on the page.
+  it("covers the types the vault's sign and use routes work with", () => {
+    for (const cls of ["WEBHOOK_SIGNING", "PROVIDER_CREDENTIAL", "CALLBACK_SECRET"]) {
+      expect(SECRET_CLASSES).toContain(cls);
+    }
+  });
+
+  it("shows those secrets in the register with a plain-language type", () => {
+    const m = buildModel(
+      input({
+        versions: [
+          version("notify/prod/webhook", "WEBHOOK_SIGNING"),
+          version("billing/prod/provider", "PROVIDER_CREDENTIAL"),
+          version("billing/prod/callback", "CALLBACK_SECRET"),
+        ],
+      }),
+    );
+    expect(m.byPath.get("notify/prod/webhook")!.type).toBe("Webhook signing key");
+    expect(m.byPath.get("billing/prod/provider")!.type).toBe("Provider credential");
+    expect(m.byPath.get("billing/prod/callback")!.type).toBe("Callback secret");
+    expect(m.byPath.get("notify/prod/webhook")!.targetDays).toBe(90); // the default target
+  });
+});
 
 describe("rotation status", () => {
   it("counts from the last rotation, else from when the rule took effect", () => {

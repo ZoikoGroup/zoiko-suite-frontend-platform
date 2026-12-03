@@ -11,6 +11,7 @@ const STAMP = (process.env.SV_E2E_STAMP ?? Date.now().toString(36)).toLowerCase(
 const OPEN = `e2e/prod/sv-${STAMP}-api-token`;
 const LOCKED = `e2e/dev/sv-${STAMP}-locked`;
 const NO_VALUE = `e2e/staging/sv-${STAMP}-no-value`;
+const WEBHOOK = `e2e/prod/sv-${STAMP}-webhook`;
 const VALUE = `sv-e2e-value-${STAMP}`;
 const ADMIN_ID = "33333333-3333-3333-3333-333333333333";
 
@@ -121,6 +122,21 @@ test("register secret: path, allow list, lease length and value in one dialog", 
   await open(page);
   await register(page, { path: "has a space", workloads: "" });
   await expect(dialog(page).getByRole("alert")).toContainText("cannot contain spaces");
+});
+
+// The register reads the vault one secret type at a time. The webhook signing,
+// provider credential and callback secret types used to be missing from that
+// list, so secrets of those types never showed up anywhere on the page.
+test("every secret type shows in the register, webhook signing keys included", async ({ page }) => {
+  await signIn(page, "admin");
+  await open(page);
+  await register(page, { path: WEBHOOK, workloads: ADMIN_ID, cls: "WEBHOOK_SIGNING" });
+  await expect(dialog(page)).toContainText("registered and switched on");
+  await closeResult(page);
+  await openSecret(page, WEBHOOK);
+  await expect(page.getByTestId("sv-drawer")).toContainText("Webhook signing key");
+  await open(page, "?type=WEBHOOK_SIGNING");
+  expect(await total(page)).toBeGreaterThan(0);
 });
 
 test("details card: four panes describe the secret, never its value", async ({ page }) => {
@@ -239,10 +255,10 @@ test("tabs, search, filters, rows per page and pager agree with the counts", asy
   await page.getByTestId("sv-search").fill(STAMP);
   await page.getByTestId("sv-search").press("Enter");
   await expect(page).toHaveURL(new RegExp(`q=${STAMP}`));
-  await expect(page.getByTestId("sv-row")).toHaveCount(3);
+  await expect(page.getByTestId("sv-row")).toHaveCount(4); // OPEN, LOCKED, NO_VALUE, WEBHOOK
   // Environment and type filters narrow it.
   await open(page, `?q=${STAMP}&env=production`);
-  await expect(page.getByTestId("sv-row")).toHaveCount(1);
+  await expect(page.getByTestId("sv-row")).toHaveCount(2); // OPEN and WEBHOOK
   await open(page, `?q=${STAMP}&type=DATABASE_CREDENTIAL`);
   await expect(page.getByTestId("sv-row")).toHaveCount(1);
   await expect(page.getByTestId("sv-row")).toContainText(NO_VALUE);
@@ -307,6 +323,9 @@ test("access policies (tools): every read and command answers", async ({ page })
 
   // Broker for yourself, look the lease up, revoke it (If-Match read inside).
   const broker = page.getByTestId("broker-form");
+  // No "request as somebody else" field: the lease is always for the signed-in user.
+  await expect(broker.locator('[name="requested_by"]')).toHaveCount(0);
+  await expect(broker.getByTestId("broker-for-you")).toContainText("issued to you");
   await broker.locator('[name="secret_path"]').fill(OPEN);
   await broker.getByRole("button").last().click();
   await expect(page.getByTestId("broker-result")).toContainText("Access granted");

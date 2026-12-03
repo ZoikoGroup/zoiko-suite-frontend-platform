@@ -75,6 +75,9 @@ const PURPOSE = {
   rotation: "SECRET_ROTATION",
 } as const;
 
+/** Every secret type the console shows. The register reads the vault one type
+ *  at a time, so a type missing here is a secret missing from the page. The
+ *  last three are the types the vault's sign and use routes work with. */
 export const SECRET_CLASSES = [
   "DATABASE_CREDENTIAL",
   "INTEGRATION_TOKEN",
@@ -84,6 +87,9 @@ export const SECRET_CLASSES = [
   "ENCRYPTION_MATERIAL_REFERENCE",
   "API_SIGNING_SECRET",
   "SERVICE_TO_SERVICE_TRUST_MATERIAL",
+  "WEBHOOK_SIGNING",
+  "PROVIDER_CREDENTIAL",
+  "CALLBACK_SECRET",
 ] as const;
 
 /** The four the service validates against when data_classification is supplied.
@@ -478,6 +484,8 @@ export type BrokerResult = {
 export async function brokerSecret(input: {
   secretPath: string;
   requestId: string;
+  /** The signed-in caller, never a name typed into a form: it is sent as both
+   *  requested_by_principal_id and X-Principal-Id. */
   principalId: string;
   tenantId?: string;
   legalEntityId?: string;

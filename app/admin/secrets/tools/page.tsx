@@ -164,9 +164,8 @@ export default async function SecretsPage({ searchParams }: PageProps) {
             Registering, versioning, activating, seeding, revoking, and rotating each require a
             named <code className="font-mono text-xs">SECRET_*</code> action on your principal,
             checked against authorization-svc — so a 403 on any of those is about{" "}
-            <em>your</em> grants. The broker route is the exception: it carries no action
-            requirement, because the version&apos;s allowed-workload list is its authorization. A
-            403 from the broker is about the requesting workload, not about you.
+            <em>your</em> grants. Request access is different: it asks for a lease for you, and
+            the secret&apos;s allow list decides. A 403 there means you are not on that list.
           </p>
         </CardContent>
       </Card>
@@ -266,8 +265,8 @@ export default async function SecretsPage({ searchParams }: PageProps) {
           <div>
             <CardTitle>Request access</CardTitle>
             <CardDescription>
-              The core path. Resolves the active version for a secret path, checks the requesting
-              principal against its allowed workloads, and either issues a lease or refuses.
+              Ask for a short lease on a secret for yourself. The vault finds the switched-on rule
+              for the path, checks that you are on its allow list, and issues a lease or refuses.
             </CardDescription>
           </div>
         </CardHeader>
