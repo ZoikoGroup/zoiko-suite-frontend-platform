@@ -27,7 +27,7 @@
 
 import { cookies } from "next/headers";
 import { refresh } from "next/cache";
-import { SESSION_COOKIE, decodeSession, type SessionIdentity } from "@/lib/auth";
+import { SESSION_COOKIE, decodeSession, toIdentity, type SessionIdentity } from "@/lib/auth";
 import {
   createSecretPolicy,
   createSecretPolicyVersion,
@@ -55,11 +55,7 @@ async function requireIdentity(): Promise<SessionIdentity> {
   const store = await cookies();
   const session = decodeSession(store.get(SESSION_COOKIE)?.value);
   if (!session?.email) throw new Error("Unauthorized");
-  return {
-    principalId: session.principalId,
-    tenantId: session.tenantId,
-    legalEntityId: session.legalEntityId,
-  };
+  return toIdentity(session);
 }
 
 const EXPIRED: VaultWriteState = {
@@ -490,7 +486,7 @@ export async function lookupLease(
   const leaseId = String(formData.get("lease_id") ?? "").trim();
   if (!leaseId) return { status: "error", message: "Enter a lease ID." };
 
-  const result = await getLease(leaseId, identity.tenantId);
+  const result = await getLease(leaseId, identity);
 
   if (!result.ok) {
     if (result.error.status === 404) {
