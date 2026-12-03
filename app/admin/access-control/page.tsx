@@ -112,7 +112,12 @@ export default async function RolesAccessPage({ searchParams }: { searchParams: 
   );
   let empty: ReactNode;
   if (data.unread) empty = emptyBox("The role catalogue could not be read, so there is nothing to list. The reason is under “Partial data” above.");
-  else if ((tab === "assignments" || tab === "privileged") && !data.can.assignments) empty = emptyBox("Role assignments are not visible to your role (they need the assignment-read permission).");
+  else if ((tab === "assignments" || tab === "privileged") && !data.can.assignments)
+    empty = emptyBox(
+      data.cause.assignments === "denied"
+        ? "Role assignments are not visible to your role (they need the assignment-read permission)."
+        : "Role assignments could not be read just now. The reason is under “Partial data” above.",
+    );
   else if (tab === "reviews" && !data.can.reviews) empty = emptyBox("Access reviews could not be read. The reason is under “Partial data” above.");
   else if (isFiltered(query)) empty = emptyBox(<>Nothing matches this search or these filters. {clear}</>);
   else if (tab === "roles")
@@ -223,13 +228,13 @@ export default async function RolesAccessPage({ searchParams }: { searchParams: 
 
       {/* KPI row */}
       <div className="mt-[15px]">
-        <RolesKpis k={kpis} can={data.can} />
+        <RolesKpis k={kpis} can={data.can} cause={data.cause} />
       </div>
 
       {/* Panels */}
       <div className="mt-[16px] grid grid-cols-1 gap-[14px] @min-[64rem]:grid-cols-2 @min-[80rem]:grid-cols-[minmax(0,457fr)_minmax(0,509fr)_minmax(0,476fr)]">
-        <PosturePanel posture={model.posture} readable={data.can.assignments} query={query} />
-        <ConflictsPanel conflicts={model.conflicts} readable={data.can.sod} watched={model.rulesWatched} />
+        <PosturePanel posture={model.posture} readable={data.can.assignments} cause={data.cause.assignments} query={query} />
+        <ConflictsPanel conflicts={model.conflicts} readable={data.can.sod} cause={data.cause.sod} watched={model.rulesWatched} />
         <CertificationPanel c={model.certification} readable={data.can.reviews} query={query} />
       </div>
 

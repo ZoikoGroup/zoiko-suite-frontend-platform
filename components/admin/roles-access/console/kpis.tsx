@@ -4,7 +4,7 @@
 import Link from "next/link";
 import { CalendarDays, CircleCheck, LockKeyhole, ShieldCheck, TriangleAlert, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { SOON_DAYS, href, type Kpis } from "@/lib/roles-access";
+import { SOON_DAYS, href, unreadWords, type Causes, type Kpis, type Unread } from "@/lib/roles-access";
 import { CARD, INK, MUTED, TILE, WORD } from "@/components/admin/delegations/console/palette";
 
 type Card = {
@@ -19,16 +19,19 @@ type Card = {
   icon: LucideIcon;
   link: string;
   title: string;
+  /** Why value is null: the reader's role was refused, or the source did not answer. */
+  cause?: Unread | null;
 };
 
 const RESET = { q: undefined, entity: undefined, risk: undefined, state: undefined, type: undefined, posture: undefined, role: undefined, page: undefined, id: undefined, pane: undefined };
 
-export function RolesKpis({ k, can }: { k: Kpis; can: { roles: boolean; assignments: boolean; sod: boolean; reviews: boolean } }) {
+export function RolesKpis({ k, can, cause }: { k: Kpis; can: { roles: boolean; assignments: boolean; sod: boolean; reviews: boolean }; cause: Causes }) {
   const cards: Card[] = [
     {
       key: "roles",
       label: "Active roles",
       value: can.roles ? k.activeRoles : null,
+      cause: cause.roles,
       word: "Scoped roles",
       helper: k.retiredRoles ? `${k.retiredRoles} retired` : "tenant- and entity-bound",
       tone: "blue",
@@ -40,6 +43,7 @@ export function RolesKpis({ k, can }: { k: Kpis; can: { roles: boolean; assignme
       key: "privileged",
       label: "Privileged assignments",
       value: can.assignments ? k.privileged : null,
+      cause: cause.assignments,
       word: "Elevated access",
       helper: k.pendingPrivileged ? `${k.pendingPrivileged} awaiting approval` : "subject to monitoring",
       tone: "amber",
@@ -51,6 +55,7 @@ export function RolesKpis({ k, can }: { k: Kpis; can: { roles: boolean; assignme
       key: "sod",
       label: "Segregation-of-duties alerts",
       value: can.sod ? k.sodAlerts : null,
+      cause: cause.sod,
       word: k.sodAlerts ? "Investigate" : "Clear",
       wordTone: k.sodAlerts ? "red" : "green",
       helper: k.sodAlerts ? `${k.sodPeople} ${k.sodPeople === 1 ? "person holds" : "people hold"} both halves` : "conflicting capability pairs",
@@ -63,6 +68,7 @@ export function RolesKpis({ k, can }: { k: Kpis; can: { roles: boolean; assignme
       key: "reviews",
       label: "Access reviews due",
       value: can.reviews ? k.reviewsDue : null,
+      cause: cause.reviews,
       word: k.reviewsOverdue ? `${k.reviewsOverdue} overdue` : `Next ${SOON_DAYS} days`,
       helper: "certification actions",
       tone: "amber",
@@ -74,6 +80,7 @@ export function RolesKpis({ k, can }: { k: Kpis; can: { roles: boolean; assignme
       key: "assignments",
       label: "Active assignments",
       value: can.assignments ? k.liveAssignments : null,
+      cause: cause.assignments,
       word: "Policy-controlled",
       helper: can.assignments ? `${k.people.toLocaleString()} ${k.people === 1 ? "person" : "people"}` : "with decision evidence",
       tone: "green",
@@ -109,8 +116,8 @@ export function RolesKpis({ k, can }: { k: Kpis; can: { roles: boolean; assignme
               {c.value === null ? "—" : c.value.toLocaleString()}
             </p>
             <p className="mt-[7px] truncate text-[11px] leading-[14px]">
-              <span className={cn("font-semibold", WORD[c.wordTone ?? c.tone])}>{c.value === null ? "Not visible" : c.word}</span>
-              <span className={cn("ml-[7px]", MUTED)}>{c.value === null ? "your role cannot read this" : c.helper}</span>
+              <span className={cn("font-semibold", WORD[c.wordTone ?? c.tone])}>{c.value === null ? unreadWords(c.cause ?? null).word : c.word}</span>
+              <span className={cn("ml-[7px]", MUTED)}>{c.value === null ? unreadWords(c.cause ?? null).helper : c.helper}</span>
             </p>
           </Link>
         );

@@ -18,6 +18,8 @@ import {
   roleRows,
   severityOf,
   tabCounts,
+  unreadOf,
+  unreadOfAll,
   type Assignment,
   type Campaign,
   type Input,
@@ -398,5 +400,28 @@ describe("links and CSV", () => {
     expect(name).toBe("role-catalog");
     expect(body).toContain(`"'=HYPERLINK(""x"")"`);
     expect(body.split("\r\n")[0]).toContain("Role ID");
+  });
+});
+
+describe("unreadOf: why a figure could not be shown", () => {
+  const ok = { ok: true as const };
+  const fail = (status?: number) => ({ ok: false as const, error: { status } });
+
+  it("blames the reader's role only for a 403", () => {
+    expect(unreadOf(ok)).toBeNull();
+    expect(unreadOf(fail(403))).toBe("denied");
+  });
+
+  it("calls a timeout, an outage or a 5xx unavailable, never a refusal", () => {
+    expect(unreadOf(fail(undefined))).toBe("unavailable");
+    expect(unreadOf(fail(503))).toBe("unavailable");
+    expect(unreadOf(fail(500))).toBe("unavailable");
+    expect(unreadOf(fail(401))).toBe("unavailable");
+  });
+
+  it("needs every read: one that did not answer wins over a refusal", () => {
+    expect(unreadOfAll(ok, ok)).toBeNull();
+    expect(unreadOfAll(ok, fail(403))).toBe("denied");
+    expect(unreadOfAll(fail(403), fail(503))).toBe("unavailable");
   });
 });

@@ -16,6 +16,7 @@ import {
   type Conflict,
   type Posture,
   type Query,
+  type Unread,
 } from "@/lib/roles-access";
 import { CARD, CHIP, INK, LINK, MUTED } from "@/components/admin/delegations/console/palette";
 
@@ -81,7 +82,7 @@ function Donut({ parts, total }: { parts: [Posture, number][]; total: number }) 
   );
 }
 
-export function PosturePanel({ posture, readable, query }: { posture: Record<Posture, number> & { total: number }; readable: boolean; query: Query }) {
+export function PosturePanel({ posture, readable, cause, query }: { posture: Record<Posture, number> & { total: number }; readable: boolean; cause?: Unread | null; query: Query }) {
   const parts: [Posture, number][] = [
     ["aligned", posture.aligned],
     ["review", posture.review],
@@ -98,7 +99,11 @@ export function PosturePanel({ posture, readable, query }: { posture: Record<Pos
       linkLabel="Inspect permissions"
     >
       {!readable ? (
-        <Empty>Role assignments are not visible to your role, so posture cannot be worked out.</Empty>
+        <Empty>
+          {cause === "denied"
+            ? "Role assignments are not visible to your role, so posture cannot be worked out."
+            : "Role assignments could not be read just now, so posture cannot be worked out. The reason is under “Partial data” above."}
+        </Empty>
       ) : posture.total === 0 ? (
         <Empty>Nobody holds a role yet, so there is nothing to check.</Empty>
       ) : (
@@ -147,7 +152,7 @@ const SEV_TILE = {
   medium: "bg-[#e9f3fd] text-[#2a6cb0] dark:bg-blue-500/15 dark:text-blue-300",
 } as const;
 
-export function ConflictsPanel({ conflicts, readable, watched }: { conflicts: Conflict[]; readable: boolean; watched: number }) {
+export function ConflictsPanel({ conflicts, readable, cause, watched }: { conflicts: Conflict[]; readable: boolean; cause?: Unread | null; watched: number }) {
   const held = conflicts.filter((c) => c.people.length > 0);
   return (
     <Panel
@@ -158,7 +163,11 @@ export function ConflictsPanel({ conflicts, readable, watched }: { conflicts: Co
       linkLabel="Open conflict register"
     >
       {!readable ? (
-        <Empty>Duty rules or assignments are not visible to your role.</Empty>
+        <Empty>
+          {cause === "denied"
+            ? "Duty rules or assignments are not visible to your role."
+            : "Duty rules or assignments could not be read just now. The reason is under “Partial data” above."}
+        </Empty>
       ) : held.length === 0 ? (
         <Empty>
           Nobody holds both halves of a duty pair.

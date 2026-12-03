@@ -53,6 +53,37 @@ export const PANES = [
 ] as const;
 export type PaneKey = (typeof PANES)[number]["key"];
 
+/**
+ * Why a figure could not be shown. Only a 403 is the reader's role; a timeout,
+ * an outage or any other failure is "unavailable", so a slow service is never
+ * reported as a missing grant.
+ */
+export type Unread = "denied" | "unavailable";
+
+type ReadOutcome = { ok: true } | { ok: false; error: { status?: number } };
+
+/** The cause per KPI figure; null where the figure was read. */
+export type Causes = { roles: Unread | null; assignments: Unread | null; sod: Unread | null; reviews: Unread | null };
+
+/** The status word and helper a KPI card shows in place of a figure it could not read. */
+export function unreadWords(cause: Unread | null): { word: string; helper: string } {
+  return cause === "denied"
+    ? { word: "Not visible", helper: "your role cannot read this" }
+    : { word: "Could not be read", helper: "see “Partial data” above" };
+}
+
+export function unreadOf(r: ReadOutcome): Unread | null {
+  if (r.ok) return null;
+  return r.error.status === 403 ? "denied" : "unavailable";
+}
+
+/** The figure needs every read; one that did not answer wins over a refusal. */
+export function unreadOfAll(...reads: ReadOutcome[]): Unread | null {
+  const causes = reads.map(unreadOf).filter((c): c is Unread => c !== null);
+  if (causes.length === 0) return null;
+  return causes.includes("unavailable") ? "unavailable" : "denied";
+}
+
 export function tabOf(q: Query): TabKey {
   return (TABS.find((t) => t.key === q.tab)?.key ?? "roles") as TabKey;
 }

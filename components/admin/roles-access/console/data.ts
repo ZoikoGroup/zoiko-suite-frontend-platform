@@ -38,7 +38,7 @@ import {
 import { listEntities, type LegalEntity } from "@/lib/api/tenants";
 import { listPrincipals } from "@/lib/api/identity";
 import { directory, person } from "@/lib/directory";
-import { buildModel, type Bundle, type Campaign, type Input, type Model, type Names, type Role, type Tier } from "@/lib/roles-access";
+import { buildModel, unreadOf, unreadOfAll, type Bundle, type Campaign, type Causes, type Input, type Model, type Names, type Role, type Tier } from "@/lib/roles-access";
 
 const ASSIGNMENT_LIMIT = 2000;
 const CAMPAIGN_LIMIT = 25;
@@ -48,6 +48,8 @@ export type RolesAccessData = {
   model: Model;
   /** Which figures could be read (false → shown as "—"). */
   can: { roles: boolean; assignments: boolean; sod: boolean; reviews: boolean };
+  /** For each unreadable figure, whether the reader's role was refused (403) or the source did not answer. */
+  cause: Causes;
   problems: string[];
   /** Nothing about roles could be read at all. */
   unread: boolean;
@@ -295,6 +297,12 @@ export const loadRolesAccess = cache(async (identity: SessionIdentity, selectedR
   return {
     model: buildModel(input, now),
     can: { roles: defsRead.ok || authzRolesRead.ok, assignments: assignRead.ok, sod: rulesRead.ok && assignRead.ok, reviews: campaignsRead.ok },
+    cause: {
+      roles: defsRead.ok || authzRolesRead.ok ? null : unreadOfAll(defsRead, authzRolesRead),
+      assignments: unreadOf(assignRead),
+      sod: unreadOfAll(rulesRead, assignRead),
+      reviews: unreadOf(campaignsRead),
+    },
     problems: [...new Set(problems)],
     unread: !defsRead.ok && !authzRolesRead.ok,
     templates: templatesRead.ok ? (templatesRead.data ?? []).filter((t) => t.status !== "RETIRED") : [],
