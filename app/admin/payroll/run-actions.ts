@@ -1,0 +1,253 @@
+"use server";
+
+import { cookies } from "next/headers";
+import { refresh } from "next/cache";
+import {
+  SESSION_COOKIE,
+  decodeSession,
+  type SessionIdentity,
+} from "@/lib/auth";
+import {
+  calculatePayrollRun,
+  assignPayrollException,
+  decidePayrollException,
+  finalizePayrollRun,
+  getPaymentReadiness,
+  getReleaseBlockers,
+  listPaymentInstructions,
+  listReconExceptions,
+  listReconRuns,
+  type ReconException,
+  type ReconRun,
+  type PaymentInstruction,
+  initiatePayrollRun,
+  listPaySlips,
+  type PaySlip,
+  type ReleaseBlockers,
+  type PaymentReadiness,
+} from "@/lib/api/payroll";
+
+export type RunActionState = { ok: boolean; message: string };
+
+const EXPIRED: RunActionState = {
+  ok: false,
+  message: "Your session has expired — sign in again.",
+};
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+async function identityOrNull(): Promise<SessionIdentity | null> {
+  const store = await cookies();
+  const session = decodeSession(store.get(SESSION_COOKIE)?.value);
+  if (!session?.email) return null;
+  return {
+    principalId: session.principalId,
+    tenantId: session.tenantId,
+    legalEntityId: session.legalEntityId,
+  };
+}
+
+/** Start a run for a pay period (payroll-run-svc POST /v1/payroll/runs). */
+export async function startRunAction(input: {
+  periodStart: string;
+  periodEnd: string;
+  payDate: string;
+  shadow: boolean;
+  jurisdiction?: string;
+  currency?: string;
+  packVersion?: string;
+  packEffective?: string;
+  payerAccount?: string;
+}): Promise<RunActionState> {
+  const identity = await identityOrNull();
+  if (!identity) return EXPIRED;
+  if (!identity.legalEntityId)
+    return { ok: false, message: "No legal entity in your session." };
+  if (
+    ![input.periodStart, input.periodEnd, input.payDate].every((d) =>
+      DATE.test(d),
+    )
+  ) {
+    return {
+      ok: false,
+      message: "Period start, period end and pay date are required.",
+    };
+  }
+  if (input.periodEnd < input.periodStart) {
+    return { ok: false, message: "The period must end on or after it starts." };
+  }
+  const jurisdiction = (input.jurisdiction ?? "").trim().toUpperCase();
+  const currency = (input.currency ?? "").trim().toUpperCase();
+  const packVersion = (input.packVersion ?? "").trim();
+  const packEffective = (input.packEffective ?? "").trim();
+  const payerAccount = (input.payerAccount ?? "").trim();
+  if (payerAccount.length > 100)
+    return { ok: false, message: "Payer account reference is too long." };
+  if (jurisdiction && !/^[A-Z]{2}$/.test(jurisdiction))
+    return {
+      ok: false,
+      message: "Jurisdiction must be a 2-letter code such as GB.",
+    };
+  if (currency && !/^[A-Z]{3}$/.test(currency))
+    return {
+      ok: false,
+      message: "Currency must be a 3-letter code such as GBP.",
+    };
+  if (Boolean(packVersion) !== Boolean(packEffective))
+    return {
+      ok: false,
+      message: "Give the country pack version and its effective date together.",
+    };
+  if (packEffective && !DATE.test(packEffective))
+    return { ok: false, message: "Pack effective date must be a date." };
+  const res = await initiatePayrollRun(
+    {
+      pay_period_start: input.periodStart,
+      pay_period_end: input.periodEnd,
+      pay_date: input.payDate,
+      is_shadow_run: input.shadow,
+      ...(jurisdiction && { jurisdiction_code: jurisdiction }),
+      ...(currency && { payment_currency: currency }),
+      ...(payerAccount && { payer_account_ref: payerAccount }),
+      ...(packVersion && {
+        country_pack_version: packVersion,
+        country_pack_effective_date: packEffective,
+      }),
+    },
+    identity,
+  );
+  if (!res.ok) return { ok: false, message: res.error.message };
+  refresh();
+  return {
+    ok: true,
+    message: `Run ${res.data.pay_period_code} started (${res.data.status.toLowerCase()}).`,
+  };
+}
+
+/** Calculate a run from live services. Blockers are reported by the service. */
+export async function calculateRunAction(
+  runId: string,
+): Promise<RunActionState> {
+  const identity = await identityOrNull();
+  if (!identity) return EXPIRED;
+  const res = await calculatePayrollRun(runId, identity);
+  if (!res.ok) return { ok: false, message: res.error.message };
+  refresh();
+  return {
+    ok: true,
+    message: `Run ${res.data.pay_period_code} is ${res.data.status.toLowerCase()}: ${res.data.total_employee_count} employees, gross ${res.data.total_gross_pay.toLocaleString("en-GB")}.`,
+  };
+}
+
+/** Finalize a calculated run. Irreversible: the service makes the run immutable. */
+export async function finalizeRunAction(
+  runId: string,
+  note: string,
+): Promise<RunActionState> {
+  const identity = await identityOrNull();
+  if (!identity) return EXPIRED;
+  const res = await finalizePayrollRun(runId, note.trim(), identity);
+  if (!res.ok) return { ok: false, message: res.error.message };
+  refresh();
+  return { ok: true, message: `Run ${res.data.pay_period_code} finalized.` };
+}
+
+/** Resolve or waive an exception; the service requires notes. */
+export async function decideExceptionAction(
+  exceptionId: string,
+  decision: "resolve" | "waive",
+  notes: string,
+  evidence?: string,
+): Promise<RunActionState> {
+  const identity = await identityOrNull();
+  if (!identity) return EXPIRED;
+  if (!notes.trim())
+    return { ok: false, message: "Resolution notes are required." };
+  const res = await decidePayrollException(
+    exceptionId,
+    decision,
+    notes.trim(),
+    identity,
+    evidence?.trim() || undefined,
+  );
+  if (!res.ok) return { ok: false, message: res.error.message };
+  refresh();
+  return {
+    ok: true,
+    message: `Exception ${decision === "resolve" ? "resolved" : "waived"}.`,
+  };
+}
+
+/** Give an open exception an owner and a deadline. */
+export async function assignExceptionAction(
+  exceptionId: string,
+  assignee: string,
+  dueAt: string,
+): Promise<RunActionState> {
+  const identity = await identityOrNull();
+  if (!identity) return EXPIRED;
+  if (!assignee.trim()) return { ok: false, message: "Enter who owns this." };
+  if (dueAt && !DATE.test(dueAt))
+    return { ok: false, message: "The deadline must be a date." };
+  const res = await assignPayrollException(
+    exceptionId,
+    assignee.trim(),
+    dueAt,
+    identity,
+  );
+  if (!res.ok) return { ok: false, message: res.error.message };
+  refresh();
+  return { ok: true, message: "Exception assigned and moved to review." };
+}
+
+export type RunDetail =
+  | {
+      ok: true;
+      slips: PaySlip[] | null;
+      blockers: ReleaseBlockers | null;
+      readiness: PaymentReadiness | null;
+      instructions: PaymentInstruction[] | null;
+      recon: { runs: ReconRun[]; exceptions: ReconException[] } | null;
+      note?: string;
+    }
+  | { ok: false; message: string };
+
+/** Pay slips and release blockers for one run, read on demand when a row opens. */
+export async function loadRunDetailAction(runId: string): Promise<RunDetail> {
+  const identity = await identityOrNull();
+  if (!identity) return { ok: false, message: EXPIRED.message };
+  const [slips, blockers, readiness] = await Promise.all([
+    listPaySlips(runId, identity),
+    getReleaseBlockers(runId, identity),
+    getPaymentReadiness(runId, identity),
+  ]);
+  // Instructions exist only once the run is promoted to a payroll result.
+  const refId = readiness.ok ? readiness.data.run_ref?.run_ref_id : undefined;
+  const [instr, rRuns, rExc] = refId
+    ? await Promise.all([
+        listPaymentInstructions(refId, identity),
+        listReconRuns(refId, identity),
+        listReconExceptions(refId, identity),
+      ])
+    : [null, null, null];
+  return {
+    ok: true,
+    instructions: instr?.ok ? instr.data : null,
+    recon:
+      rRuns?.ok && rExc?.ok
+        ? { runs: rRuns.data, exceptions: rExc.data }
+        : null,
+    slips: slips.ok ? slips.data : null,
+    blockers: blockers.ok ? blockers.data : null,
+    readiness: readiness.ok ? readiness.data : null,
+    note:
+      !slips.ok || !blockers.ok || !readiness.ok
+        ? [
+            !slips.ok && slips.error.message,
+            !blockers.ok && blockers.error.message,
+            !readiness.ok && readiness.error.message,
+          ]
+            .filter(Boolean)
+            .join(" · ")
+        : undefined,
+  };
+}

@@ -1,13 +1,22 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, Sliders, AlertCircle, CheckCircle2, X, Server, Zap, Loader2 } from "lucide-react";
+import {
+  Plus,
+  Sliders,
+  AlertCircle,
+  CheckCircle2,
+  X,
+  Server,
+  Zap,
+  Loader2,
+} from "lucide-react";
 
 const SERVICES = [
-  { name: "payroll-run-svc",        port: "8110", color: "bg-emerald-500" },
-  { name: "compensation-svc",       port: "8111", color: "bg-emerald-500" },
-  { name: "benefits-svc",           port: "8112", color: "bg-emerald-500" },
-  { name: "payroll-tax-svc",        port: "8113", color: "bg-emerald-500" },
+  { name: "payroll-run-svc", port: "8110", color: "bg-emerald-500" },
+  { name: "compensation-svc", port: "8111", color: "bg-emerald-500" },
+  { name: "benefits-svc", port: "8112", color: "bg-emerald-500" },
+  { name: "payroll-tax-svc", port: "8113", color: "bg-emerald-500" },
   { name: "payroll-exceptions-svc", port: "8114", color: "bg-emerald-500" },
 ];
 
@@ -25,8 +34,10 @@ function PayRunModal({ onClose }: { onClose: () => void }) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          pay_period_start: payPeriod === "2026-M07" ? "2026-07-01" : "2026-07-22",
-          pay_period_end: payPeriod === "2026-M07" ? "2026-07-31" : "2026-07-28",
+          pay_period_start:
+            payPeriod === "2026-M07" ? "2026-07-01" : "2026-07-22",
+          pay_period_end:
+            payPeriod === "2026-M07" ? "2026-07-31" : "2026-07-28",
           pay_date: payPeriod === "2026-M07" ? "2026-08-05" : "2026-08-01",
           is_shadow_run: false,
         }),
@@ -55,9 +66,14 @@ function PayRunModal({ onClose }: { onClose: () => void }) {
             <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-100 dark:bg-emerald-500/20">
               <Plus className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
             </span>
-            <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200">Trigger Payroll Run</h2>
+            <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+              Trigger Payroll Run
+            </h2>
           </div>
-          <button onClick={onClose} className="rounded-md p-1 text-slate-400 hover:text-slate-600">
+          <button
+            onClick={onClose}
+            className="rounded-md p-1 text-slate-400 hover:text-slate-600"
+          >
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -65,26 +81,43 @@ function PayRunModal({ onClose }: { onClose: () => void }) {
           {done ? (
             <div className="flex flex-col items-center gap-3 py-6 text-center">
               <CheckCircle2 className="h-10 w-10 text-emerald-500" />
-              <p className="font-semibold text-slate-800 dark:text-slate-200">Pay Run Initiated</p>
-              <p className="text-xs text-slate-500">PAY-2026-M07 queued in payroll-run-svc (:8090).</p>
-              <button onClick={onClose} className="mt-2 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-medium text-white">Done</button>
+              <p className="font-semibold text-slate-800 dark:text-slate-200">
+                Pay Run Initiated
+              </p>
+              <p className="text-xs text-slate-500">
+                PAY-2026-M07 queued in payroll-run-svc (:8090).
+              </p>
+              <button
+                onClick={onClose}
+                className="mt-2 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-medium text-white"
+              >
+                Done
+              </button>
             </div>
           ) : (
             <div className="space-y-4">
               {error && (
                 <div className="rounded-lg bg-red-50 border border-red-200 p-2.5 dark:bg-red-500/10 dark:border-red-500/20">
-                  <p className="text-xs text-red-700 dark:text-red-300">{error}</p>
+                  <p className="text-xs text-red-700 dark:text-red-300">
+                    {error}
+                  </p>
                 </div>
               )}
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Pay Period</label>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Pay Period
+                </label>
                 <select
                   value={payPeriod}
                   onChange={(e) => setPayPeriod(e.target.value)}
                   className="w-full rounded-lg border border-slate-200 p-2 text-xs dark:bg-slate-800 dark:border-slate-700"
                 >
-                  <option value="2026-M07">2026-M07 · July Monthly Salary Run</option>
-                  <option value="2026-W30">2026-W30 · Weekly Contractor Run</option>
+                  <option value="2026-M07">
+                    2026-M07 · July Monthly Salary Run
+                  </option>
+                  <option value="2026-W30">
+                    2026-W30 · Weekly Contractor Run
+                  </option>
                 </select>
               </div>
               <button
@@ -92,7 +125,11 @@ function PayRunModal({ onClose }: { onClose: () => void }) {
                 disabled={submitting}
                 className="w-full rounded-lg bg-emerald-600 py-2 text-xs font-medium text-white flex items-center justify-center gap-1.5"
               >
-                {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Initiate Pay Run"}
+                {submitting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  "Initiate Pay Run"
+                )}
               </button>
             </div>
           )}
@@ -150,9 +187,14 @@ function SalaryStructureModal({ onClose }: { onClose: () => void }) {
             <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-100 dark:bg-blue-500/20">
               <Sliders className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
             </span>
-            <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200">Update Salary Structure</h2>
+            <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+              Update Salary Structure
+            </h2>
           </div>
-          <button onClick={onClose} className="rounded-md p-1 text-slate-400 hover:text-slate-600">
+          <button
+            onClick={onClose}
+            className="rounded-md p-1 text-slate-400 hover:text-slate-600"
+          >
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -160,19 +202,33 @@ function SalaryStructureModal({ onClose }: { onClose: () => void }) {
           {done ? (
             <div className="flex flex-col items-center gap-3 py-6 text-center">
               <CheckCircle2 className="h-10 w-10 text-emerald-500" />
-              <p className="font-semibold text-slate-800 dark:text-slate-200">Salary Structure Updated</p>
-              <p className="text-xs text-slate-500">Grade L4 band revised in compensation-svc (:8091). Effective next pay cycle.</p>
-              <button onClick={onClose} className="mt-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white">Done</button>
+              <p className="font-semibold text-slate-800 dark:text-slate-200">
+                Salary Structure Updated
+              </p>
+              <p className="text-xs text-slate-500">
+                Grade L4 band revised in compensation-svc (:8091). Effective
+                next pay cycle.
+              </p>
+              <button
+                onClick={onClose}
+                className="mt-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white"
+              >
+                Done
+              </button>
             </div>
           ) : (
             <div className="space-y-4">
               {error && (
                 <div className="rounded-lg bg-red-50 border border-red-200 p-2.5 dark:bg-red-500/10 dark:border-red-500/20">
-                  <p className="text-xs text-red-700 dark:text-red-300">{error}</p>
+                  <p className="text-xs text-red-700 dark:text-red-300">
+                    {error}
+                  </p>
                 </div>
               )}
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Grade / Band</label>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Grade / Band
+                </label>
                 <select
                   value={grade}
                   onChange={(e) => setGrade(e.target.value)}
@@ -186,7 +242,9 @@ function SalaryStructureModal({ onClose }: { onClose: () => void }) {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Min Salary ($)</label>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Min Salary ($)
+                  </label>
                   <input
                     type="number"
                     value={minSalary}
@@ -195,7 +253,9 @@ function SalaryStructureModal({ onClose }: { onClose: () => void }) {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Max Salary ($)</label>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Max Salary ($)
+                  </label>
                   <input
                     type="number"
                     value={maxSalary}
@@ -205,7 +265,9 @@ function SalaryStructureModal({ onClose }: { onClose: () => void }) {
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Effective Date</label>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Effective Date
+                </label>
                 <input
                   type="date"
                   value={effectiveDate}
@@ -218,7 +280,11 @@ function SalaryStructureModal({ onClose }: { onClose: () => void }) {
                 disabled={submitting}
                 className="w-full rounded-lg bg-blue-600 py-2 text-xs font-medium text-white flex items-center justify-center gap-1.5"
               >
-                {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Update Structure"}
+                {submitting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  "Update Structure"
+                )}
               </button>
             </div>
           )}
@@ -229,14 +295,16 @@ function SalaryStructureModal({ onClose }: { onClose: () => void }) {
 }
 
 function AuditExceptionsModal({ onClose }: { onClose: () => void }) {
-  const [exceptions, setExceptions] = useState<Array<{
-    exception_id: string;
-    employee_id: string;
-    exception_type: string;
-    severity: string;
-    description: string;
-    status: string;
-  }>>([]);
+  const [exceptions, setExceptions] = useState<
+    Array<{
+      exception_id: string;
+      employee_id: string;
+      exception_type: string;
+      severity: string;
+      description: string;
+      status: string;
+    }>
+  >([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -267,11 +335,18 @@ function AuditExceptionsModal({ onClose }: { onClose: () => void }) {
               <AlertCircle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
             </span>
             <div>
-              <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200">Payroll Exceptions</h2>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">payroll-exceptions-svc (:8114) · PAY-2026-M07</p>
+              <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                Payroll Exceptions
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                payroll-exceptions-svc (:8114) · PAY-2026-M07
+              </p>
             </div>
           </div>
-          <button onClick={onClose} className="rounded-md p-1 text-slate-400 hover:text-slate-600">
+          <button
+            onClick={onClose}
+            className="rounded-md p-1 text-slate-400 hover:text-slate-600"
+          >
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -286,37 +361,66 @@ function AuditExceptionsModal({ onClose }: { onClose: () => void }) {
             </div>
           ) : exceptions.length === 0 ? (
             <div className="text-center py-8">
-              <p className="text-xs text-slate-500 dark:text-slate-400">No exceptions found for this pay period.</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                No exceptions found for this pay period.
+              </p>
             </div>
           ) : (
             exceptions.map((exc) => (
-              <div key={exc.exception_id} className={`rounded-lg border p-3 flex items-start gap-3 ${
-                exc.severity === "BLOCKER" || exc.severity === "CRITICAL" ? "border-red-200 bg-red-50 dark:border-red-500/30 dark:bg-red-500/10" :
-                exc.severity === "WARNING" ? "border-amber-200 bg-amber-50 dark:border-amber-500/30 dark:bg-amber-500/10" :
-                "border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800/40"
-              }`}>
-                <span className={`mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white ${
-                  exc.severity === "BLOCKER" || exc.severity === "CRITICAL" ? "bg-red-500" :
-                  exc.severity === "WARNING" ? "bg-amber-500" : "bg-slate-400"
-                }`}>!</span>
+              <div
+                key={exc.exception_id}
+                className={`rounded-lg border p-3 flex items-start gap-3 ${
+                  exc.severity === "BLOCKER" || exc.severity === "CRITICAL"
+                    ? "border-red-200 bg-red-50 dark:border-red-500/30 dark:bg-red-500/10"
+                    : exc.severity === "WARNING"
+                      ? "border-amber-200 bg-amber-50 dark:border-amber-500/30 dark:bg-amber-500/10"
+                      : "border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800/40"
+                }`}
+              >
+                <span
+                  className={`mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white ${
+                    exc.severity === "BLOCKER" || exc.severity === "CRITICAL"
+                      ? "bg-red-500"
+                      : exc.severity === "WARNING"
+                        ? "bg-amber-500"
+                        : "bg-slate-400"
+                  }`}
+                >
+                  !
+                </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">{exc.employee_id}</p>
-                    <span className="font-mono text-[10px] text-slate-400">{exc.exception_id}</span>
+                    <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                      {exc.employee_id}
+                    </p>
+                    <span className="font-mono text-[10px] text-slate-400">
+                      {exc.exception_id}
+                    </span>
                   </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{exc.description}</p>
-                  <span className={`inline-block mt-1 text-[10px] px-1.5 py-0.5 rounded ${
-                    exc.status === "OPEN" ? "bg-red-100 text-red-700" :
-                    exc.status === "RESOLVED" ? "bg-emerald-100 text-emerald-700" :
-                    "bg-slate-100 text-slate-700"
-                  }`}>{exc.status}</span>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    {exc.description}
+                  </p>
+                  <span
+                    className={`inline-block mt-1 text-[10px] px-1.5 py-0.5 rounded ${
+                      exc.status === "OPEN"
+                        ? "bg-red-100 text-red-700"
+                        : exc.status === "RESOLVED"
+                          ? "bg-emerald-100 text-emerald-700"
+                          : "bg-slate-100 text-slate-700"
+                    }`}
+                  >
+                    {exc.status}
+                  </span>
                 </div>
               </div>
             ))
           )}
         </div>
         <div className="flex justify-end border-t border-slate-100 px-5 py-3.5 dark:border-slate-800">
-          <button onClick={onClose} className="rounded-lg bg-amber-600 px-4 py-2 text-xs font-medium text-white hover:bg-amber-700 transition-colors">
+          <button
+            onClick={onClose}
+            className="rounded-lg bg-amber-600 px-4 py-2 text-xs font-medium text-white hover:bg-amber-700 transition-colors"
+          >
             Acknowledge &amp; Close
           </button>
         </div>
@@ -333,8 +437,12 @@ export function PayrollActionHeader() {
   return (
     <>
       {modal === "run" && <PayRunModal onClose={() => setModal(null)} />}
-      {modal === "salary" && <SalaryStructureModal onClose={() => setModal(null)} />}
-      {modal === "exceptions" && <AuditExceptionsModal onClose={() => setModal(null)} />}
+      {modal === "salary" && (
+        <SalaryStructureModal onClose={() => setModal(null)} />
+      )}
+      {modal === "exceptions" && (
+        <AuditExceptionsModal onClose={() => setModal(null)} />
+      )}
 
       <div className="rounded-xl border border-slate-200 bg-white/90 backdrop-blur-md shadow-sm dark:border-slate-800 dark:bg-slate-900/90 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
@@ -378,9 +486,12 @@ export function PayrollActionHeader() {
             <Server className="h-3 w-3" /> Services:
           </span>
           {SERVICES.map((svc) => (
-            <span key={svc.port} className="inline-flex items-center gap-1.5 rounded-full bg-white border border-slate-200 px-2 py-0.5 text-[10px] font-mono text-slate-600 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-400">
-              <span className={`h-1.5 w-1.5 rounded-full ${svc.color}`} />
-              :{svc.port}
+            <span
+              key={svc.port}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white border border-slate-200 px-2 py-0.5 text-[10px] font-mono text-slate-600 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-400"
+            >
+              <span className={`h-1.5 w-1.5 rounded-full ${svc.color}`} />:
+              {svc.port}
             </span>
           ))}
           <span className="ml-auto inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400">
