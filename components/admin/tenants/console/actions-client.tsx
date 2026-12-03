@@ -396,14 +396,14 @@ export function EntityChange({ e }: { e: { id: string; status: string; version: 
   );
 }
 
-export function WorkspaceChange({ w }: { w: { id: string; name: string; env: string; businessUnit: string; key: string } }) {
+export function WorkspaceChange({ w }: { w: { id: string; name: string; env: string; businessUnit: string; version: number; key: string } }) {
   return (
     <ActionDialog
       label="Request change"
       title="Change this workspace"
       description="Rename it or change what it is for."
       action={changeWorkspaceAction}
-      hidden={{ workspace_id: w.id, correlation_id: w.key }}
+      hidden={{ workspace_id: w.id, version: w.version, correlation_id: w.key }}
       submitLabel="Save"
       tone="accent"
       variant="drawer"

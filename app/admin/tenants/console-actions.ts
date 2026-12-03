@@ -226,14 +226,14 @@ export async function changeEntityAction(_prev: AuthzResult, fd: FormData): Prom
     const to = text(fd, "new_status");
     if (!(ENTITY_STATUS_TRANSITIONS[current] ?? []).includes(to))
       return { status: "refused", message: `A ${current.toLowerCase()} entity cannot become ${to.toLowerCase() || "that"}.` };
-    const r = await apiPost<void>("tenantRegistry", `/v1/entities/${id}/status`, { new_status: to, correlation_id: correlationId ?? "" }, { identity, correlationId });
+    const r = await apiPost<void>("tenantRegistry", `/v1/entities/${id}/status`, { new_status: to, correlation_id: correlationId ?? "" }, { identity, correlationId, ifMatch: versionTag(fd) });
     if (!r.ok) return fail(r.error, "change this entity's status");
     return pendingOrDone(r, `The entity is now ${entityStatus(to).label.toLowerCase()}.`, "The status change was filed for approval. Nothing changes until a second person approves it.");
   }
 
   if (change === "trading_name") {
     const name = text(fd, "trading_name");
-    const r = await apiPatch<LegalEntity>("tenantRegistry", `/v1/entities/${id}`, { trading_name: name || null, correlation_id: correlationId ?? "" }, { identity, correlationId });
+    const r = await apiPatch<LegalEntity>("tenantRegistry", `/v1/entities/${id}`, { trading_name: name || null, correlation_id: correlationId ?? "" }, { identity, correlationId, ifMatch: versionTag(fd) });
     if (!r.ok) return fail(r.error, "change the trading name");
     return { status: "done", message: name ? `Trading name set to “${name}”.` : "Trading name cleared." };
   }
@@ -267,6 +267,15 @@ export async function changeEntityAction(_prev: AuthzResult, fd: FormData): Prom
   return { status: "refused", message: "Choose what to change." };
 }
 
+// tenant-entity-registry-svc refuses a change to an existing workspace or
+// entity without If-Match (428 precondition_required), and a stale one with
+// 412, so a change made on a screen someone else has since changed is never
+// applied over theirs. The version is the one the dialog was opened with.
+function versionTag(fd: FormData): string | undefined {
+  const v = Number(text(fd, "version"));
+  return Number.isFinite(v) && v > 0 ? `"v${v}"` : undefined;
+}
+
 // ── change a workspace ───────────────────────────────────────────────────────
 
 export async function changeWorkspaceAction(_prev: AuthzResult, fd: FormData): Promise<AuthzResult> {
@@ -283,7 +292,7 @@ export async function changeWorkspaceAction(_prev: AuthzResult, fd: FormData): P
     "tenantRegistry",
     `/v1/workspaces/${id}`,
     { name, business_unit: text(fd, "business_unit"), billing_classification: env, correlation_id: correlationId ?? "" },
-    { identity, correlationId },
+    { identity, correlationId, ifMatch: versionTag(fd) },
   );
   if (!r.ok) return fail(r.error, "change this workspace");
   return { status: "done", message: `Workspace “${r.data.name}” saved (${envLabel(r.data.billing_classification)}).` };

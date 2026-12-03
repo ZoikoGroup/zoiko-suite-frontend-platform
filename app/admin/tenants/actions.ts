@@ -39,6 +39,8 @@ import {
   createWorkspace,
   endDateHierarchy,
   endDateJurisdictionAssignment,
+  getEntity,
+  getTenant,
   isBillableClassification,
   isUuid,
   provisionTenant,
@@ -68,6 +70,13 @@ import {
   type UpdateEntityState,
   type WorkspaceState,
 } from "./state";
+
+/** The record's current ETag, "v<record_version>", for If-Match; undefined when it cannot be read
+ * (the registry then answers 428 and the reader sees why). */
+async function currentTag(read: Promise<ApiResult<{ record_version?: number }>>): Promise<string | undefined> {
+  const r = await read;
+  return r.ok && r.data.record_version ? `"v${r.data.record_version}"` : undefined;
+}
 
 // ── Provision a tenant ──────────────────────────────────────────────────────
 
@@ -152,7 +161,7 @@ export async function transitionTenantLifecycleAction(
     };
   }
 
-  const result = await transitionTenantLifecycle(tenantId, targetState, identity);
+  const result = await transitionTenantLifecycle(tenantId, targetState, identity, undefined, await currentTag(getTenant(tenantId, identity)));
   if (!result.ok) {
     return classify(result.error, ["unauthenticated", "unauthorized", "illegal"] as const);
   }
@@ -264,7 +273,7 @@ export async function transitionEntityStatusAction(
     };
   }
 
-  const result = await transitionEntityStatus(entityId, newStatus, identity);
+  const result = await transitionEntityStatus(entityId, newStatus, identity, undefined, await currentTag(getEntity(entityId, identity)));
   if (!result.ok) {
     return classify(result.error, ["unauthenticated", "unauthorized", "illegal"] as const);
   }
@@ -353,7 +362,9 @@ export async function endDateJurisdictionAction(
     return { status: "error", message: "An end date is required." };
   }
 
-  const result = await endDateJurisdictionAssignment(assignmentId, toRFC3339(endDate), identity);
+  // The form names the assignment by a typed ID, so no version is on screen
+  // to compare: "*" says "whatever is current". End-dating is the only change.
+  const result = await endDateJurisdictionAssignment(assignmentId, toRFC3339(endDate), identity, undefined, "*");
   if (!result.ok) {
     return classify(result.error, ["unauthenticated", "unauthorized", "unvalidated"] as const);
   }
@@ -473,7 +484,7 @@ export async function updateEntityAction(
 
   const changed = Object.keys(input).join(", ");
 
-  const result = await updateEntity(entityId, input, identity);
+  const result = await updateEntity(entityId, input, identity, undefined, await currentTag(getEntity(entityId, identity)));
   if (!result.ok) {
     return classify(result.error, ["unauthenticated", "unauthorized", "tenant-context"] as const);
   }
@@ -663,7 +674,8 @@ export async function endDateHierarchyAction(
     return { status: "error", message: "An end date is required." };
   }
 
-  const result = await endDateHierarchy(hierarchyId, toRFC3339(endDate), identity);
+  // As for jurisdictions: the link is named by a typed ID, with no version on screen.
+  const result = await endDateHierarchy(hierarchyId, toRFC3339(endDate), identity, undefined, "*");
   if (!result.ok) {
     return classify(
       result.error,

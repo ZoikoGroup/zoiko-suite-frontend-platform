@@ -702,7 +702,8 @@ async function OwnershipControlPanel() {
 
   const [relationshipsResult, graphResult] = await Promise.all([
     listOwnershipRelationships(identity),
-    getOwnershipGraph(identity.tenantId, new Date().toISOString(), identity),
+    // The whole group: a tenant is not an entity, so it cannot be the root.
+    getOwnershipGraph(undefined, new Date().toISOString(), identity),
   ]);
 
   const relationships = unwrapList(relationshipsResult, "relationships") as OwnershipRelationship[];

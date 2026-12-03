@@ -298,7 +298,7 @@ export function DetailCard({
           />
         </>
       );
-      change = <WorkspaceChange w={{ id: w.workspace_id, name: w.name, env: w.billing_classification, businessUnit: w.business_unit ?? "", key: keys.change }} />;
+      change = <WorkspaceChange w={{ id: w.workspace_id, name: w.name, env: w.billing_classification, businessUnit: w.business_unit ?? "", version: w.record_version ?? 0, key: keys.change }} />;
     }
   } else if (kind === "entity") {
     const e = model.byEntity.get(id);
