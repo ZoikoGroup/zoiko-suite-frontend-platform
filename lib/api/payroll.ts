@@ -6,6 +6,7 @@
 // - payroll-exceptions-svc (8114)
 
 import { type ApiResult, type Identity } from "./client";
+import { envelopeHeaders } from "./envelope";
 import { serviceUrl } from "./config";
 
 // Resolved through serviceUrl() so the gateway setting and the
@@ -1334,6 +1335,9 @@ async function fetchDomainService<TRaw, TOut>(
   }
 }
 
+/** The purpose the payroll services record for a write made from the console. */
+const PAYROLL_WRITE_PURPOSE = "payroll.run.processing";
+
 async function fetchDomainServicePost<TRaw, TOut>(
   urlStr: string,
   base: string,
@@ -1343,16 +1347,18 @@ async function fetchDomainServicePost<TRaw, TOut>(
   transform: (raw: TRaw) => TOut,
   timeoutMs?: number,
 ): Promise<ApiResult<TOut>> {
-  const correlationId = crypto.randomUUID();
+  // Every payroll write is a material state change, so it carries the full
+  // request envelope (request id, source channel, idempotency key, legal
+  // entity and purpose). The services refuse a write without it.
   const headers: Record<string, string> = {
     Accept: "application/json",
     "Content-Type": "application/json",
-    "X-Correlation-ID": correlationId,
+    ...envelopeHeaders({
+      identity,
+      purposeContext: PAYROLL_WRITE_PURPOSE,
+      materialWrite: true,
+    }),
   };
-  if (identity?.tenantId) headers["X-Tenant-Id"] = identity.tenantId;
-  if (identity?.principalId) headers["X-Principal-Id"] = identity.principalId;
-  if (identity?.legalEntityId)
-    headers["X-Legal-Entity-Id"] = identity.legalEntityId;
 
   let res: Response;
   try {
