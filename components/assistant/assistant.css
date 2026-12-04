@@ -28,7 +28,7 @@
   --za-panel-width-expanded: 560px;    /* proposed: expand/minimize (Doc01 header) */
   --za-panel-right: 24px;              /* proposed */
   --za-panel-gap-above-launcher: 32px; /* proposed: panel bottom = launcher + 32 px */
-  --za-panel-height: min(680px, calc(100dvh / var(--ui-zoom, 1) - 96px)); /* proposed */
+  --za-panel-height: min(680px, calc(100dvh - 96px)); /* proposed */
   --za-panel-min-height: 480px;        /* proposed */
   --za-panel-radius: 20px;             /* proposed: Kairos panel corners */
   --za-panel-padding: 16px;            /* proposed */
@@ -100,6 +100,12 @@
 
 /* Colour roles, light theme (the widget's own; see data-za-theme). */
 [data-za-root] {
+  /* The widget keeps its designed size: the page-wide 75% interface scale
+     (--ui-zoom in app/globals.css) would otherwise shrink the launcher to
+     48 px and the jump pill to 33 px, below the 44 px target the assistant
+     guarantees. Counter-zoom restores 1:1 screen pixels; viewport units
+     inside the widget therefore need no --ui-zoom division. */
+  zoom: calc(1 / var(--ui-zoom, 1));
   --za-surface: #ffffff;
   --za-surface-muted: #f1f6f9;         /* menus, history, stop button */
   --za-header-bg: #f6f9fb;             /* header and composer bands */
@@ -238,11 +244,11 @@
   .za-panel {
     /* Sits above the (possibly lifted) launcher and never runs off the top. */
     --za-panel-bottom: calc(var(--za-launcher-margin-desktop) + var(--za-launcher-offset) + var(--za-launcher-size) + var(--za-panel-gap-above-launcher) + env(safe-area-inset-bottom));
-    --za-panel-room: calc(100dvh / var(--ui-zoom, 1) - var(--za-panel-bottom) - var(--za-space-4));
+    --za-panel-room: calc(100dvh - var(--za-panel-bottom) - var(--za-space-4));
     right: calc(var(--za-panel-right) + env(safe-area-inset-right));
     bottom: var(--za-panel-bottom);
     width: clamp(var(--za-panel-width-min), var(--za-panel-width), var(--za-panel-width-max));
-    max-width: calc(100vw / var(--ui-zoom, 1) - 2 * var(--za-panel-right));
+    max-width: calc(100vw - 2 * var(--za-panel-right));
     height: min(var(--za-panel-height), var(--za-panel-room));
     min-height: min(var(--za-panel-min-height), var(--za-panel-room));
     border: 1px solid var(--za-border);
