@@ -14,7 +14,10 @@ import {
   finalizePayrollRun,
   getPaymentReadiness,
   getReleaseBlockers,
+  decideRunApproval,
   getCoverage,
+  getRunApprovals,
+  type RunApprovals,
   getPaymentSettlement,
   getRunAuditTrail,
   type Coverage,
@@ -226,6 +229,43 @@ async function settlementFor(
     }),
   );
   return out;
+}
+
+/** The run's approval state: current calculation snapshot, required signers and receipts. */
+export async function loadApprovalsAction(
+  runId: string,
+): Promise<{ ok: true; data: RunApprovals } | { ok: false; message: string }> {
+  const identity = await identityOrNull();
+  if (!identity) return { ok: false, message: EXPIRED.message };
+  const res = await getRunApprovals(runId, identity);
+  return res.ok ? { ok: true, data: res.data } : { ok: false, message: res.error.message };
+}
+
+/** Sign or reject the snapshot the signer looked at. The service enforces who may sign. */
+export async function decideRunApprovalAction(
+  runId: string,
+  decision: "APPROVE" | "REJECT",
+  calculationHash: string,
+  reason: string,
+): Promise<RunActionState> {
+  const identity = await identityOrNull();
+  if (!identity) return EXPIRED;
+  if (!reason.trim()) return { ok: false, message: "A reason is required." };
+  const res = await decideRunApproval(
+    runId,
+    { decision, expected_calculation_hash: calculationHash, reason: reason.trim() },
+    identity,
+  );
+  if (!res.ok) return { ok: false, message: res.error.message };
+  refresh();
+  const a = res.data.approvals;
+  return {
+    ok: true,
+    message:
+      decision === "REJECT"
+        ? "Calculation rejected. It must be recalculated before it can be approved."
+        : `Signed. ${a.approvals_collected} of ${a.required_approvals} required signatures${a.complete ? ": the run can be finalized." : "."}`,
+  };
 }
 
 export type AuditView =

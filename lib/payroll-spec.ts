@@ -243,9 +243,9 @@ export function cycleStages(
           : "not_started",
     note:
       s === "COMPLETED"
-        ? "Finalized by an authorized user. The signer matrix is not available from the service."
+        ? "Finalized after the required independent signers approved its calculation snapshot."
         : s === "CALCULATED"
-          ? "Awaiting finalization by an authorized user."
+          ? "Awaiting the required independent signatures on the calculation snapshot."
           : "Not reached.",
   };
 
@@ -453,7 +453,6 @@ export const STATE_TEXT: Record<GateState, string> = {
 /** Backend work the spec needs that does not exist yet, for the handoff and the page footer. */
 export const BACKEND_GAPS: string[] = [
   "Validate and reconcile commands, and a signed reconciliation result.",
-  "Approval: signer matrix, delegation and a decision receipt bound to the run version.",
   "Statutory filings with authority acknowledgements.",
   "Reporting-currency translation with FX source and date.",
 ];

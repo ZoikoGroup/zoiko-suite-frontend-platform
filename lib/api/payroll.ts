@@ -308,6 +308,78 @@ export async function finalizePayrollRun(
   );
 }
 
+/** One append-only signer receipt on a run's calculation snapshot. */
+export type RunApprovalReceipt = {
+  receipt_id: string;
+  payroll_run_id: string;
+  calculation_version: number;
+  calculation_hash: string;
+  decision: "APPROVE" | "REJECT";
+  approver_id: string;
+  reason: string;
+  amount_basis: string;
+  amount: string;
+  currency: string;
+  access_decision_id: string;
+  decision_basis: string;
+  policy_set_version?: string;
+  decided_at: string;
+};
+
+/** GET /v1/payroll/runs/{id}/approvals: the current snapshot and every receipt. */
+export type RunApprovals = {
+  payroll_run_id: string;
+  run_status: string;
+  calculation_version: number;
+  calculation_hash?: string;
+  required_approvals: number;
+  approvals_collected: number;
+  rejected: boolean;
+  complete: boolean;
+  initiated_by?: string;
+  calculated_by?: string;
+  receipts: RunApprovalReceipt[];
+  note: string;
+};
+
+export async function getRunApprovals(
+  runId: string,
+  identity?: Identity,
+): Promise<ApiResult<RunApprovals>> {
+  const base = payrollRunUrl();
+  return fetchDomainService<RunApprovals, RunApprovals>(
+    `${base}/v1/payroll/runs/${encodeURIComponent(runId)}/approvals`,
+    base,
+    "payroll-run-svc",
+    identity,
+    (d) => d,
+  );
+}
+
+/**
+ * POST /v1/payroll/runs/{id}/approval: sign (or reject) the exact calculation snapshot.
+ * The service decides whether this person may sign (authority limit, delegation, not the
+ * preparer) and refuses a stale snapshot; nothing here decides it.
+ */
+export async function decideRunApproval(
+  runId: string,
+  body: { decision: "APPROVE" | "REJECT"; expected_calculation_hash: string; reason: string },
+  identity: Identity,
+): Promise<ApiResult<{ receipt: RunApprovalReceipt; approvals: RunApprovals; replayed: boolean }>> {
+  const base = payrollRunUrl();
+  return fetchDomainServicePost<
+    { receipt: RunApprovalReceipt; approvals: RunApprovals; replayed: boolean },
+    { receipt: RunApprovalReceipt; approvals: RunApprovals; replayed: boolean }
+  >(
+    `${base}/v1/payroll/runs/${encodeURIComponent(runId)}/approval`,
+    base,
+    "payroll-run-svc",
+    body,
+    identity,
+    (d) => d,
+  );
+}
+
 // ─── 2. Compensation ─────────────────────────────────────────────────────────
 
 /** compensation-svc accepts SALARY or HOURLY only. */

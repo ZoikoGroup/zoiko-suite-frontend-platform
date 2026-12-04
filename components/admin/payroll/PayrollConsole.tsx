@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, useTransition } from "react";
 import { Clock, Layers, ShieldAlert, Users } from "lucide-react";
 import { Badge, Card, CardContent, StatCard } from "@/components/ui";
 import type {
+  RunApprovals,
   BenefitPlan,
   CompensationStructure,
   PayrollException,
@@ -19,6 +20,8 @@ import {
   assignExceptionAction,
   decideExceptionAction,
   finalizeRunAction,
+  decideRunApprovalAction,
+  loadApprovalsAction,
   loadAuditAction,
   loadRunDetailAction,
   type AuditView,
@@ -130,6 +133,158 @@ function Unavailable({ what }: { what: string }) {
       {what} could not be read from its service, so nothing is shown rather than
       a guess.
     </p>
+  );
+}
+
+/**
+ * Signatures on the selected run's calculation snapshot. Who may sign, for how much and
+ * under which delegation is decided by the service (authority limits in authorization-svc);
+ * the person who created or calculated the run cannot sign. Nothing here decides it.
+ */
+function ApprovalPanel({ runId }: { runId: string | null }) {
+  const [view, setView] = useState<{
+    key: string | null;
+    data: { ok: true; data: RunApprovals } | { ok: false; message: string };
+  } | null>(null);
+  const [reason, setReason] = useState("");
+  const [notice, setNotice] = useState<RunActionState | null>(null);
+  const [pending, startTransition] = useTransition();
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    if (!runId) return;
+    let live = true;
+    void loadApprovalsAction(runId).then((data) => {
+      if (live) setView({ key: runId, data });
+    });
+    return () => {
+      live = false;
+    };
+  }, [runId, tick]);
+
+  if (!runId)
+    return (
+      <p className="mt-4 text-sm text-slate-500">
+        Open a calculated run to see and record its signatures.
+      </p>
+    );
+  if (!view || view.key !== runId)
+    return <p className="mt-4 text-sm text-slate-500">Loading signatures…</p>;
+  if (!view.data.ok)
+    return (
+      <p className="mt-4 text-sm text-rose-700">
+        Signatures unavailable: {view.data.message}
+      </p>
+    );
+  const a = view.data.data;
+  const current = a.receipts.filter(
+    (x) =>
+      x.calculation_version === a.calculation_version &&
+      x.calculation_hash === a.calculation_hash,
+  );
+  const older = a.receipts.length - current.length;
+  const canSign = a.run_status === "CALCULATED" && !!a.calculation_hash;
+  const decide = (decision: "APPROVE" | "REJECT") =>
+    startTransition(async () => {
+      const res = await decideRunApprovalAction(
+        runId,
+        decision,
+        a.calculation_hash ?? "",
+        reason,
+      );
+      setNotice(res);
+      if (res.ok) {
+        setReason("");
+        setTick((t) => t + 1);
+      }
+    });
+
+  return (
+    <section className="mt-6 space-y-3 text-sm">
+      <h3 className="font-semibold">Signatures on this calculation</h3>
+      <p className="text-xs text-slate-500">
+        Snapshot version {a.calculation_version || "—"} · hash{" "}
+        <code>{a.calculation_hash ? a.calculation_hash.slice(0, 16) + "…" : "none yet"}</code>{" "}
+        · {a.approvals_collected} of {a.required_approvals} required signatures
+        {a.rejected ? " · REJECTED: recalculate before approval" : ""}
+        {a.complete ? " · complete: the run can be finalized" : ""}
+      </p>
+      {current.length === 0 ? (
+        <p className="text-slate-500">No signature on this snapshot yet.</p>
+      ) : (
+        <table className="w-full text-left text-xs">
+          <thead>
+            <tr>
+              <th>Signer</th>
+              <th>Decision</th>
+              <th>Amount checked</th>
+              <th>Authorization</th>
+              <th>When</th>
+              <th>Reason</th>
+            </tr>
+          </thead>
+          <tbody>
+            {current.map((x) => (
+              <tr key={x.receipt_id}>
+                <td>{x.approver_id}</td>
+                <td>{x.decision === "APPROVE" ? "Approved" : "Rejected"}</td>
+                <td>
+                  {x.amount} {x.currency} ({x.amount_basis.replaceAll("_", " ").toLowerCase()})
+                </td>
+                <td>{x.decision_basis}</td>
+                <td>{x.decided_at}</td>
+                <td>{x.reason}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {older > 0 && (
+        <p className="text-xs text-slate-400">
+          {older} signature(s) on an earlier calculation are kept on record and no longer count.
+        </p>
+      )}
+      {canSign ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            className={`${field} w-80`}
+            placeholder="Reason (required)"
+            aria-label="Approval reason"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+          <button
+            type="button"
+            disabled={pending || !reason.trim()}
+            onClick={() => decide("APPROVE")}
+            className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-40"
+          >
+            Approve snapshot
+          </button>
+          <button
+            type="button"
+            disabled={pending || !reason.trim()}
+            onClick={() => decide("REJECT")}
+            className="rounded-lg border border-rose-300 px-3 py-2 text-xs font-semibold text-rose-700 disabled:opacity-40"
+          >
+            Reject
+          </button>
+        </div>
+      ) : (
+        <p className="text-xs text-slate-500">
+          Signatures are taken only while the run is calculated and not finalized.
+        </p>
+      )}
+      {notice && (
+        <p
+          role="status"
+          className={`text-xs ${notice.ok ? "text-emerald-700" : "text-rose-700"}`}
+        >
+          {notice.message}
+        </p>
+      )}
+      <p className="text-xs text-slate-400">{a.note}</p>
+    </section>
   );
 }
 
@@ -1457,11 +1612,12 @@ export function PayrollConsole({
               ) : (
                 <div className="p-4">
                   <p className="mb-2 text-xs text-slate-500">
-                    Calculated runs awaiting finalization. The service holds one
-                    authorized finalize action, not a signer matrix or
-                    delegation, so those are not shown.
+                    Calculated runs awaiting their independent signatures. Each
+                    signature is bound to the exact calculation; finalize is
+                    refused until the required signers have approved it.
                   </p>
                   {registerTable(awaiting)}
+                  <ApprovalPanel runId={run?.payroll_run_id ?? null} />
                 </div>
               ))}
 
