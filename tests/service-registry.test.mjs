@@ -103,3 +103,76 @@ test("no client or route builds its own URL for a Block 6–10 port", () => {
   }
   assert.deepEqual(offenders, []);
 });
+
+// ── Evidence & Audit domain ───────────────────────────────────────────────────
+//
+// Registry key and host port for every service the Evidence & Audit console
+// talks to. The ports are the ones the backend compose publishes on the host.
+// retention-registry, source-authority and workflow-history once pointed at
+// ports owned by other services, and e-signature pointed at the retention
+// registry's port; nothing failed until a page read "unreachable".
+const EVIDENCE_AUDIT = {
+  "audit-event-store-svc": ["auditEventStore", 8084],
+  "document-vault-svc": ["documentVault", 8094],
+  "evidence-manifest-svc": ["evidenceManifest", 8095],
+  "search-indexer-svc": ["searchIndexer", 8096],
+  "workflow-history-svc": ["workflowHistory", 8097],
+  "governance-decision-log-svc": ["governance", 8083],
+  "evidence-requirements-svc": ["evidence", 8130],
+  "retention-registry-svc": ["retentionRegistry", 8148],
+  "source-authority-svc": ["sourceAuthority", 8150],
+  "esignature-integration-svc": ["esignature", 8200],
+};
+
+test("Evidence & Audit services default to the ports the backend publishes", async () => {
+  const wrong = await withConfig({ ZOIKO_USE_GATEWAY: "false" }, (cfg) => {
+    const out = [];
+    for (const [svc, [key, port]] of Object.entries(EVIDENCE_AUDIT)) {
+      const url = cfg.serviceUrl(key);
+      if (url !== `http://127.0.0.1:${port}`) out.push(`${svc} (${key}): ${url}, want port ${port}`);
+    }
+    return out;
+  });
+  assert.deepEqual(wrong, []);
+});
+
+test("gateway mode routes every Evidence & Audit key to its own container", async () => {
+  const gw = "http://gateway.test:8000";
+  const wrong = await withConfig({ ZOIKO_USE_GATEWAY: "true", ZOIKO_GATEWAY_URL: gw }, (cfg) => {
+    const out = [];
+    for (const [svc, [key]] of Object.entries(EVIDENCE_AUDIT)) {
+      if (cfg.serviceUrl(key) !== `${gw}/${svc}`) out.push(`${key}: ${cfg.serviceUrl(key)}`);
+      if (cfg.serviceLabel(key) !== svc) out.push(`${key}: label ${cfg.serviceLabel(key)}`);
+    }
+    return out;
+  });
+  assert.deepEqual(wrong, []);
+});
+
+test("Evidence & Audit ports match the backend compose file (when it is checked out beside this repo)", (t) => {
+  const composePath = path.resolve(ROOT, "../zoiko-suite-backend/deployments/docker-compose.yml");
+  if (!fs.existsSync(composePath)) return t.skip("backend repo not found next to the frontend");
+  const compose = fs.readFileSync(composePath, "utf8");
+
+  // Compose service keys are not always the container name (audit-svc runs as
+  // audit-event-store-svc), so find the service block through container_name.
+  const lines = compose.split("\n");
+  const isServiceKey = (l) => /^  [a-z0-9][a-z0-9-]*:\s*$/.test(l);
+  const hostPortOf = (svc) => {
+    const at = lines.findIndex((l) => l.trim() === `container_name: ${svc}`);
+    if (at < 0) return undefined;
+    let start = at;
+    while (start > 0 && !isServiceKey(lines[start])) start--;
+    let end = at + 1;
+    while (end < lines.length && !isServiceKey(lines[end])) end++;
+    return lines.slice(start, end).join("\n").match(/-\s*"(?:[\d.]+:)?(\d+):\d+"/)?.[1];
+  };
+
+  const mismatched = [];
+  for (const [svc, [key, port]] of Object.entries(EVIDENCE_AUDIT)) {
+    const published = hostPortOf(svc);
+    if (published === undefined) mismatched.push(`${svc}: no published port in compose`);
+    else if (Number(published) !== port) mismatched.push(`${svc} (${key}): config ${port}, compose ${published}`);
+  }
+  assert.deepEqual(mismatched, []);
+});
