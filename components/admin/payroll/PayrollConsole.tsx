@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { Clock, Layers, ShieldAlert, Users } from "lucide-react";
 import { Badge, Card, CardContent, StatCard } from "@/components/ui";
 import type {
@@ -19,7 +19,9 @@ import {
   assignExceptionAction,
   decideExceptionAction,
   finalizeRunAction,
+  loadAuditAction,
   loadRunDetailAction,
+  type AuditView,
   startRunAction,
   type RunActionState,
 } from "@/app/admin/payroll/run-actions";
@@ -47,6 +49,11 @@ import {
   latestReconRun,
   reconState,
 } from "@/lib/payroll-recon";
+import {
+  settlementLabel,
+  summarizeSettlement,
+  type SettlementMap,
+} from "@/lib/payroll-settlement";
 import {
   approveInstructionsAction,
   createInstructionsAction,
@@ -79,6 +86,7 @@ type Tab =
   | "exceptions"
   | "approvals"
   | "filings"
+  | "audit"
   | "payments"
   | "reconciliation"
   | "compensation"
@@ -122,6 +130,105 @@ function Unavailable({ what }: { what: string }) {
       {what} could not be read from its service, so nothing is shown rather than
       a guess.
     </p>
+  );
+}
+
+/** Recorded events for the selected run, and which countries have a rule manifest in force. */
+function AuditPanel({ runId }: { runId: string | null }) {
+  const [view, setView] = useState<
+    { key: string | null; data: AuditView } | null
+  >(null);
+  useEffect(() => {
+    let live = true;
+    void loadAuditAction(runId).then((data) => {
+      if (live) setView({ key: runId, data });
+    });
+    return () => {
+      live = false;
+    };
+  }, [runId]);
+
+  if (!view || view.key !== runId)
+    return <p className="px-5 py-8 text-sm text-slate-500">Loading…</p>;
+  const d = view.data;
+  if (!d.ok) return <Unavailable what="Audit trail and coverage" />;
+  return (
+    <div className="space-y-6 p-4 text-sm">
+      {d.note && <p className="text-rose-700">{d.note}</p>}
+      <section>
+        <h3 className="mb-2 font-semibold">Run audit trail</h3>
+        {!runId ? (
+          <p className="text-slate-500">Select a run to see what was recorded for it.</p>
+        ) : !d.audit ? (
+          <p className="text-slate-500">The audit trail could not be read.</p>
+        ) : d.audit.entries.length === 0 ? (
+          <p className="text-slate-500">Nothing is recorded for this run yet.</p>
+        ) : (
+          <table className="w-full text-left text-xs">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Event</th>
+                <th>Recorded</th>
+                <th>Actor</th>
+                <th>On event bus</th>
+              </tr>
+            </thead>
+            <tbody>
+              {d.audit.entries.map((e) => (
+                <tr key={e.sequence}>
+                  <td>{e.sequence}</td>
+                  <td>{e.event_type}</td>
+                  <td>{e.recorded_at}</td>
+                  <td>{e.actor_id || "—"}</td>
+                  <td>{e.published ? "Published" : "Not yet published"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {d.audit && (
+          <p className="mt-2 text-xs text-slate-400">
+            {d.audit.truncated ? "Showing the first entries only. " : ""}
+            {d.audit.note}
+          </p>
+        )}
+      </section>
+      <section>
+        <h3 className="mb-2 font-semibold">Country coverage</h3>
+        {!d.coverage ? (
+          <p className="text-slate-500">Coverage could not be read.</p>
+        ) : d.coverage.entries.length === 0 ? (
+          <p className="text-slate-500">No jurisdiction has a rule manifest or a run yet.</p>
+        ) : (
+          <table className="w-full text-left text-xs">
+            <thead>
+              <tr>
+                <th>Jurisdiction</th>
+                <th>Rule manifest</th>
+                <th>Manifests (in force / total)</th>
+                <th>Runs</th>
+              </tr>
+            </thead>
+            <tbody>
+              {d.coverage.entries.map((c) => (
+                <tr key={c.jurisdiction_id}>
+                  <td>{c.jurisdiction_id}</td>
+                  <td>{c.covered ? "In force" : "Not in force"} — {c.status}</td>
+                  <td>
+                    {c.effective_manifests} / {c.manifest_count}
+                  </td>
+                  <td>{c.run_count}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {d.coverage && (
+          <p className="mt-2 text-xs text-slate-400">{d.coverage.note}</p>
+        )}
+      </section>
+    </div>
   );
 }
 
@@ -481,6 +588,7 @@ function PaymentsPanel({
   loaded,
   readiness,
   instructions,
+  settlement,
   busy,
   onAct,
 }: {
@@ -488,6 +596,7 @@ function PaymentsPanel({
   loaded: boolean;
   readiness: PaymentReadiness | null;
   instructions: PaymentInstruction[] | null;
+  settlement: SettlementMap | null;
   busy: boolean;
   onAct: (fn: (runId: string) => Promise<RunActionState>) => void;
 }) {
@@ -532,6 +641,7 @@ function PaymentsPanel({
                 <th>State</th>
                 <th>Approvals</th>
                 <th>Banking status</th>
+                <th>Settlement</th>
               </tr>
             </thead>
             <tbody>
@@ -554,6 +664,7 @@ function PaymentsPanel({
                     {i.banking_status ?? "—"}
                     {i.banking_error ? ` (${i.banking_error})` : ""}
                   </td>
+                  <td>{settlementLabel(settlement?.[i.instruction_id])}</td>
                 </tr>
               ))}
             </tbody>
@@ -720,6 +831,7 @@ export function PayrollConsole({
               blockers: d.blockers,
               readiness: d.readiness,
               instructions: d.instructions,
+              settlement: d.settlement,
               recon: d.recon,
               note: d.note,
             }
@@ -746,6 +858,7 @@ export function PayrollConsole({
     blockers: ReleaseBlockers | null;
     readiness: PaymentReadiness | null;
     instructions: PaymentInstruction[] | null;
+    settlement: SettlementMap | null;
     recon: ReconView | null;
     note?: string;
   } | null>(null);
@@ -785,7 +898,13 @@ export function PayrollConsole({
     run && detail?.runId === run.payroll_run_id ? detail.readiness : null;
   const recon =
     run && detail?.runId === run.payroll_run_id ? detail.recon : null;
-  const stages = run ? cycleStages(run, runBlockers, readiness, recon) : [];
+  const settlement =
+    run && detail?.runId === run.payroll_run_id && detail.instructions
+      ? summarizeSettlement(detail.instructions, detail.settlement)
+      : null;
+  const stages = run
+    ? cycleStages(run, runBlockers, readiness, recon, settlement)
+    : [];
   const checks = run
     ? gateChecks(
         run,
@@ -793,6 +912,7 @@ export function PayrollConsole({
         runBlockers,
         readiness,
         recon,
+        settlement,
       )
     : [];
   const release = run ? releaseDecision(run, checks) : null;
@@ -817,6 +937,7 @@ export function PayrollConsole({
               blockers: d.blockers,
               readiness: d.readiness,
               instructions: d.instructions,
+              settlement: d.settlement,
               recon: d.recon,
               note: d.note,
             }
@@ -826,6 +947,7 @@ export function PayrollConsole({
               blockers: null,
               readiness: null,
               instructions: null,
+              settlement: null,
               recon: null,
               note: d.message,
             },
@@ -1244,6 +1366,7 @@ export function PayrollConsole({
               )}
               {tabBtn("approvals", "Approvals", awaiting.length)}
               {tabBtn("filings", "Filings")}
+              {tabBtn("audit", "Audit & coverage")}
               {tabBtn("payments", "Payments")}
               {tabBtn("reconciliation", "Reconciliation")}
               {tabBtn(
@@ -1419,6 +1542,7 @@ export function PayrollConsole({
                 needs="payroll-run-svc has no filings or authority-acknowledgement records. Backend work is needed before this tab can show anything."
               />
             )}
+            {tab === "audit" && <AuditPanel runId={run?.payroll_run_id ?? null} />}
             {tab === "payments" && (
               <PaymentsPanel
                 run={run}
@@ -1427,6 +1551,11 @@ export function PayrollConsole({
                 instructions={
                   run && detail?.runId === run.payroll_run_id
                     ? detail.instructions
+                    : null
+                }
+                settlement={
+                  run && detail?.runId === run.payroll_run_id
+                    ? detail.settlement
                     : null
                 }
                 busy={pending}

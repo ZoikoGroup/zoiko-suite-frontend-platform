@@ -20,6 +20,7 @@ import type {
 } from "@/lib/api/payroll";
 import { isOpenException } from "@/lib/payroll-console";
 import { reconState } from "@/lib/payroll-recon";
+import { allSettled, type SettlementSummary } from "@/lib/payroll-settlement";
 
 export type GateState =
   "passed" | "blocked" | "pending" | "not_started" | "unavailable";
@@ -82,6 +83,7 @@ const NO_WFP =
  */
 export function payStage(
   readiness: PaymentReadiness | null | undefined,
+  settlement?: SettlementSummary | null,
 ): Pick<CycleStage, "state" | "note"> {
   if (!readiness) return { state: "unavailable", note: NO_WFP };
   if (!readiness.promoted) {
@@ -93,6 +95,24 @@ export function payStage(
   const i = readiness.instructions;
   if (!i || i.total === 0) {
     return { state: "not_started", note: "No payment instructions exist yet." };
+  }
+  if (settlement && settlement.payable > 0) {
+    const s = settlement;
+    const counts = `${s.settled} of ${s.payable} settled, ${s.inFlight} in flight, ${s.failed} rejected or returned, ${s.unknown} not yet known`;
+    if (s.failed > 0)
+      return {
+        state: "blocked",
+        note: `${counts}. A rejected or returned payment needs action; nothing is retried here.`,
+      };
+    if (allSettled(s))
+      return {
+        state: "passed",
+        note: `All ${s.payable} payment(s) are SETTLED according to payment-status-svc. This is the provider's finality, not a bank statement match.`,
+      };
+    return {
+      state: "pending",
+      note: `${counts}${s.conflicts > 0 ? `; ${s.conflicts} in status conflict` : ""}.`,
+    };
   }
   const handed =
     (i.by_state["HANDED_OFF"] ?? 0) + (i.by_state["SUBMITTED_TO_BANKING"] ?? 0);
@@ -184,6 +204,7 @@ export function cycleStages(
   openBlockers: number,
   readiness?: PaymentReadiness | null,
   recon?: ReconView | null,
+  settlement?: SettlementSummary | null,
 ): CycleStage[] {
   const s = run.status;
   const reversed = s === "REVERSED";
@@ -255,7 +276,7 @@ export function cycleStages(
           }),
     },
     approve,
-    { key: "pay", label: "Pay", ...payStage(readiness) },
+    { key: "pay", label: "Pay", ...payStage(readiness, settlement) },
     { key: "close", label: "Close", ...closeStage(readiness) },
   ];
 }
@@ -267,12 +288,14 @@ export function gateChecks(
   openBlockers: number,
   readiness?: PaymentReadiness | null,
   recon?: ReconView | null,
+  settlement?: SettlementSummary | null,
 ): GateCheck[] {
   const stages = cycleStages(
     run,
     blockers ? blockers.blocker_count : openBlockers,
     readiness,
     recon,
+    settlement,
   );
   const by = (k: string) => stages.find((x) => x.key === k) as CycleStage;
   const calculated = run.status === "CALCULATED" || run.status === "COMPLETED";
@@ -431,8 +454,6 @@ export const STATE_TEXT: Record<GateState, string> = {
 export const BACKEND_GAPS: string[] = [
   "Validate and reconcile commands, and a signed reconciliation result.",
   "Approval: signer matrix, delegation and a decision receipt bound to the run version.",
-  "Settlement and finality for payments, read from payment-status-svc (the console shows hand-off only).",
   "Statutory filings with authority acknowledgements.",
-  "Run audit trail endpoint and a country coverage register.",
   "Reporting-currency translation with FX source and date.",
 ];

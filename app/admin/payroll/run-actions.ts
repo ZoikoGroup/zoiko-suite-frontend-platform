@@ -14,6 +14,11 @@ import {
   finalizePayrollRun,
   getPaymentReadiness,
   getReleaseBlockers,
+  getCoverage,
+  getPaymentSettlement,
+  getRunAuditTrail,
+  type Coverage,
+  type RunAuditTrail,
   listPaymentInstructions,
   listReconExceptions,
   listReconRuns,
@@ -26,6 +31,7 @@ import {
   type ReleaseBlockers,
   type PaymentReadiness,
 } from "@/lib/api/payroll";
+import type { SettlementMap } from "@/lib/payroll-settlement";
 
 export type RunActionState = { ok: boolean; message: string };
 
@@ -199,6 +205,53 @@ export async function assignExceptionAction(
   return { ok: true, message: "Exception assigned and moved to review." };
 }
 
+const MAX_SETTLEMENT_READS = 200;
+
+/** Read settlement for each instruction Banking gave a payment id; a failed read is shown, never guessed. */
+async function settlementFor(
+  instructions: PaymentInstruction[] | null,
+  identity: SessionIdentity,
+): Promise<SettlementMap | null> {
+  const withId = (instructions ?? [])
+    .filter((i) => i.payment_id)
+    .slice(0, MAX_SETTLEMENT_READS);
+  if (withId.length === 0) return null;
+  const out: SettlementMap = {};
+  await Promise.all(
+    withId.map(async (i) => {
+      const r = await getPaymentSettlement(i.payment_id as string, identity);
+      out[i.instruction_id] = r.ok
+        ? r.data
+        : { available: false, reason: r.error.message };
+    }),
+  );
+  return out;
+}
+
+export type AuditView =
+  | { ok: true; audit: RunAuditTrail | null; coverage: Coverage | null; note?: string }
+  | { ok: false; message: string };
+
+/** The run's recorded events and the country coverage register, read on demand. */
+export async function loadAuditAction(runId: string | null): Promise<AuditView> {
+  const identity = await identityOrNull();
+  if (!identity) return { ok: false, message: EXPIRED.message };
+  const [audit, coverage] = await Promise.all([
+    runId ? getRunAuditTrail(runId, identity) : Promise.resolve(null),
+    getCoverage(identity),
+  ]);
+  const notes = [
+    audit && !audit.ok && `Audit trail: ${audit.error.message}`,
+    !coverage.ok && `Coverage: ${coverage.error.message}`,
+  ].filter(Boolean);
+  return {
+    ok: true,
+    audit: audit?.ok ? audit.data : null,
+    coverage: coverage.ok ? coverage.data : null,
+    note: notes.length ? notes.join(" · ") : undefined,
+  };
+}
+
 export type RunDetail =
   | {
       ok: true;
@@ -206,6 +259,8 @@ export type RunDetail =
       blockers: ReleaseBlockers | null;
       readiness: PaymentReadiness | null;
       instructions: PaymentInstruction[] | null;
+      /** Per instruction, from payment-status-svc; null when there is nothing to read. */
+      settlement: SettlementMap | null;
       recon: { runs: ReconRun[]; exceptions: ReconException[] } | null;
       note?: string;
     }
@@ -229,9 +284,11 @@ export async function loadRunDetailAction(runId: string): Promise<RunDetail> {
         listReconExceptions(refId, identity),
       ])
     : [null, null, null];
+  const instructions = instr?.ok ? instr.data : null;
   return {
     ok: true,
-    instructions: instr?.ok ? instr.data : null,
+    instructions,
+    settlement: await settlementFor(instructions, identity),
     recon:
       rRuns?.ok && rExc?.ok
         ? { runs: rRuns.data, exceptions: rExc.data }

@@ -5,9 +5,10 @@
 // - payroll-tax-svc (8113)
 // - payroll-exceptions-svc (8114)
 
-import { type ApiResult, type Identity } from "./client";
+import { apiGet, type ApiResult, type Identity } from "./client";
+import { settlementFromWire, type SettlementView } from "../payroll-settlement";
 import { envelopeHeaders } from "./envelope";
-import { serviceUrl } from "./config";
+import { serviceUrl, WRITE_TIMEOUT_MS } from "./config";
 
 // Resolved through serviceUrl() so the gateway setting and the
 // ZOIKO_<SERVICE>_URL overrides apply here as they do to every other client.
@@ -595,6 +596,69 @@ export async function getPaymentReadiness(
   );
 }
 
+// ── run audit trail and country coverage ──────────────────────────────────────
+
+export type RunAuditEntry = {
+  sequence: number;
+  object_id: string;
+  event_type: string;
+  emitted_at?: string | null;
+  recorded_at: string;
+  actor_id?: string;
+  correlation_id?: string;
+  published: boolean;
+};
+
+export type RunAuditTrail = {
+  payroll_run_id: string;
+  entries: RunAuditEntry[];
+  truncated: boolean;
+  note: string;
+};
+
+export type CoverageEntry = {
+  jurisdiction_id: string;
+  manifest_count: number;
+  effective_manifests: number;
+  latest_version?: string;
+  earliest_effective_from?: string;
+  source_systems: string[];
+  run_count: number;
+  covered: boolean;
+  status: string;
+};
+
+export type Coverage = { as_of: string; entries: CoverageEntry[]; note: string };
+
+/** GET /v1/payroll/runs/{id}/audit-trail */
+export async function getRunAuditTrail(
+  runId: string,
+  identity?: Identity,
+): Promise<ApiResult<RunAuditTrail>> {
+  const base = payrollRunUrl();
+  return fetchDomainService<RunAuditTrail, RunAuditTrail>(
+    `${base}/v1/payroll/runs/${encodeURIComponent(runId)}/audit-trail`,
+    base,
+    "payroll-run-svc",
+    identity,
+    (d) => d,
+  );
+}
+
+/** GET /v1/payroll/coverage */
+export async function getCoverage(
+  identity?: Identity,
+): Promise<ApiResult<Coverage>> {
+  const base = payrollRunUrl();
+  return fetchDomainService<Coverage, Coverage>(
+    `${base}/v1/payroll/coverage`,
+    base,
+    "payroll-run-svc",
+    identity,
+    (d) => d,
+  );
+}
+
 // ── payment actions (WFP-07 payment instructions, WFP-02 results) ─────────────
 
 /** payroll-run-svc source system id for this platform's own payroll. */
@@ -689,9 +753,28 @@ export type PaymentInstruction = {
   signatures_collected: number;
   banking_status?: string | null;
   banking_error?: string | null;
+  /** The payment id Banking returned; the key for settlement in payment-status-svc. */
+  payment_id?: string | null;
   version: number;
   approvals?: { approver: string; invalidated_at?: string | null }[];
 };
+
+/**
+ * GET /bnk07/payments/{payment_id} on payment-status-svc: where a payment stands
+ * after the Banking hand-off. Settlement and finality belong to that service.
+ */
+export async function getPaymentSettlement(
+  paymentId: string,
+  identity?: Identity,
+): Promise<ApiResult<SettlementView>> {
+  const res = await apiGet<unknown>(
+    "paymentStatus",
+    `/bnk07/payments/${encodeURIComponent(paymentId)}`,
+    { identity },
+  );
+  if (!res.ok) return res;
+  return { ok: true, data: settlementFromWire(res.data) };
+}
 
 /** GET /v1/payroll/wfp/payment-instructions?run_ref_id= */
 export async function listPaymentInstructions(
@@ -1366,9 +1449,7 @@ async function fetchDomainServicePost<TRaw, TOut>(
       method: "POST",
       headers,
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(
-        timeoutMs ?? Number(process.env.ZOIKO_API_TIMEOUT_MS ?? 1200),
-      ),
+      signal: AbortSignal.timeout(timeoutMs ?? WRITE_TIMEOUT_MS),
     });
   } catch (cause) {
     const isTimeout =
@@ -1378,7 +1459,7 @@ async function fetchDomainServicePost<TRaw, TOut>(
       error: {
         kind: isTimeout ? "timeout" : "unreachable",
         message: isTimeout
-          ? `${serviceName} timed out`
+          ? `${serviceName} did not confirm in time; the change may still have been applied, so refresh before retrying`
           : `${serviceName} is unreachable at ${base}`,
       },
     };

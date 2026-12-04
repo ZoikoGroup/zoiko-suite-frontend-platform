@@ -113,6 +113,7 @@ const DEFAULTS = {
   // ── BLOCK 10 · Integration & Extensibility ──────────────────────────────
   connectivityBridge:         "http://127.0.0.1:8144",  // connectivity-api-bridge-svc
   bankingConnector:           "http://127.0.0.1:8145",  // banking-connector-svc
+  paymentStatus:              "http://127.0.0.1:8163",  // payment-status-svc (settlement and finality)
   hrisConnector:              "http://127.0.0.1:8146",  // hris-connector-svc
   taxAuthorityInterface:      "http://127.0.0.1:8147",  // tax-authority-interface-svc
   // Host 8200, not 8148: the backend compose maps 8200 -> container 8148 because
@@ -132,7 +133,7 @@ const DEFAULTS = {
   // 816x/817x values they had were never bound by anything.
   jurisdictionRules:          "http://127.0.0.1:8082",  // jurisdiction-rules-svc
   notification:               "http://127.0.0.1:8133",  // notification-svc
-  payeeBankingIdentity:       "http://127.0.0.1:8163",  // payee-banking-identity-svc
+  payeeBankingIdentity:       "http://127.0.0.1:8166",  // payee-banking-identity-svc
   privacyConsent:             "http://127.0.0.1:8165",  // privacy-consent-svc
   privacyTransfer:            "http://127.0.0.1:8166",  // privacy-transfer-svc
   // Evidence & Audit ports below are the ones deployments/docker-compose.yml
@@ -253,6 +254,7 @@ const GATEWAY_PREFIX: Record<ServiceName, string> = {
   // Block 10
   connectivityBridge:         "/connectivity-api-bridge-svc",
   bankingConnector:           "/banking-connector-svc",
+  paymentStatus:              "/payment-status-svc",
   hrisConnector:              "/hris-connector-svc",
   taxAuthorityInterface:      "/tax-authority-interface-svc",
   esignature:                 "/esignature-integration-svc",
@@ -323,3 +325,10 @@ function stripTrailingSlash(url?: string): string {
 
 /** Per-request timeout. Dashboard panels degrade to an empty state on timeout. */
 export const REQUEST_TIMEOUT_MS = Number(process.env.ZOIKO_API_TIMEOUT_MS ?? 1500);
+
+/**
+ * Timeout for state-changing requests. Longer than reads: a write that is cut off
+ * client-side may still commit, so a short timeout reports failure for work that
+ * succeeded. Writes carry an idempotency key, so a retry after a timeout is safe.
+ */
+export const WRITE_TIMEOUT_MS = Number(process.env.ZOIKO_API_WRITE_TIMEOUT_MS ?? 15000);
