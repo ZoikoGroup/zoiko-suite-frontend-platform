@@ -6,6 +6,7 @@
 // - payroll-exceptions-svc (8114)
 
 import { apiGet, type ApiResult, type Identity } from "./client";
+import type { FilingRequirement } from "./compliance";
 import { settlementFromWire, type SettlementView } from "../payroll-settlement";
 import { envelopeHeaders } from "./envelope";
 import { serviceUrl, WRITE_TIMEOUT_MS } from "./config";
@@ -325,6 +326,39 @@ export type RunApprovalReceipt = {
   policy_set_version?: string;
   decided_at: string;
 };
+
+/** How the authority stands on a run's filings; only an acknowledgement counts as done. */
+export type RunFilingSummary = {
+  total: number;
+  confirmed: number;
+  awaiting_authority: number;
+  rejected: number;
+  not_submitted: number;
+  overdue: number;
+  state: "NONE_REGISTERED" | "COMPLETE" | "AWAITING_AUTHORITY" | "ACTION_REQUIRED";
+};
+
+/** GET /v1/payroll/runs/{id}/filings: filings registered against the run in filing-tracker-svc. */
+export type RunFilings = {
+  payroll_run_id: string;
+  filings: FilingRequirement[];
+  summary: RunFilingSummary;
+  note: string;
+};
+
+export async function getRunFilings(
+  runId: string,
+  identity?: Identity,
+): Promise<ApiResult<RunFilings>> {
+  const base = payrollRunUrl();
+  return fetchDomainService<RunFilings, RunFilings>(
+    `${base}/v1/payroll/runs/${encodeURIComponent(runId)}/filings`,
+    base,
+    "payroll-run-svc",
+    identity,
+    (d) => ({ ...d, filings: d.filings ?? [] }),
+  );
+}
 
 /** GET /v1/payroll/runs/{id}/approvals: the current snapshot and every receipt. */
 export type RunApprovals = {

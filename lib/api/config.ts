@@ -88,7 +88,7 @@ const DEFAULTS = {
   filingPreparation:          "http://127.0.0.1:8130",  // filing-preparation-svc
   evidence:                   "http://127.0.0.1:8130",  // evidence-requirements-svc (same host)
   evidenceManifest:           "http://127.0.0.1:8095",  // evidence-manifest-svc
-  filingTracker:              "http://127.0.0.1:8151",  // filing-tracker-svc
+  filingTracker:              "http://127.0.0.1:8204",  // filing-tracker-svc (compose maps 8204 -> 8131)
   complianceStatus:           "http://127.0.0.1:8152",  // compliance-status-svc
   exceptionEscalation:        "http://127.0.0.1:8133",  // exception-escalation-svc
 

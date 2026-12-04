@@ -5,6 +5,7 @@ import { Clock, Layers, ShieldAlert, Users } from "lucide-react";
 import { Badge, Card, CardContent, StatCard } from "@/components/ui";
 import type {
   RunApprovals,
+  RunFilings,
   BenefitPlan,
   CompensationStructure,
   PayrollException,
@@ -83,6 +84,7 @@ import {
 } from "@/components/admin/payroll/EmployeePayPanel";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { humanizeCode } from "@/lib/humanize";
+import { FilingsPanel } from "./FilingsPanel";
 
 type Tab =
   | "runs"
@@ -383,17 +385,6 @@ function AuditPanel({ runId }: { runId: string | null }) {
           <p className="mt-2 text-xs text-slate-400">{d.coverage.note}</p>
         )}
       </section>
-    </div>
-  );
-}
-
-function NoSource({ what, needs }: { what: string; needs: string }) {
-  return (
-    <div className="px-5 py-8 text-sm text-slate-500">
-      <p className="font-semibold text-slate-700 dark:text-slate-200">
-        {what}: no data source yet
-      </p>
-      <p className="mt-1">{needs}</p>
     </div>
   );
 }
@@ -935,8 +926,11 @@ export function PayrollConsole({
   taxProfiles,
   employees,
   asOf,
+  viewerId,
 }: {
   runs: Read<PayrollRun[]>;
+  /** The signed-in principal, so a filing they sent is not offered back to them to acknowledge. */
+  viewerId?: string;
   exceptions: Read<PayrollException[]>;
   structures: Read<CompensationStructure[]>;
   plans: Read<BenefitPlan[]>;
@@ -988,6 +982,8 @@ export function PayrollConsole({
               instructions: d.instructions,
               settlement: d.settlement,
               recon: d.recon,
+              filings: d.filings,
+              filingsError: d.filingsError,
               note: d.note,
             }
           : null,
@@ -1015,6 +1011,8 @@ export function PayrollConsole({
     instructions: PaymentInstruction[] | null;
     settlement: SettlementMap | null;
     recon: ReconView | null;
+    filings: RunFilings | null;
+    filingsError?: string;
     note?: string;
   } | null>(null);
   const [finalizeNote, setFinalizeNote] = useState("");
@@ -1068,6 +1066,9 @@ export function PayrollConsole({
         readiness,
         recon,
         settlement,
+        detail?.runId === run.payroll_run_id
+          ? { view: detail.filings, error: detail.filingsError }
+          : null,
       )
     : [];
   const release = run ? releaseDecision(run, checks) : null;
@@ -1094,6 +1095,8 @@ export function PayrollConsole({
               instructions: d.instructions,
               settlement: d.settlement,
               recon: d.recon,
+              filings: d.filings,
+              filingsError: d.filingsError,
               note: d.note,
             }
           : {
@@ -1104,6 +1107,8 @@ export function PayrollConsole({
               instructions: null,
               settlement: null,
               recon: null,
+              filings: null,
+              filingsError: d.message,
               note: d.message,
             },
       );
@@ -1692,12 +1697,7 @@ export function PayrollConsole({
                 </div>
               ))}
 
-            {tab === "filings" && (
-              <NoSource
-                what="Statutory filings"
-                needs="payroll-run-svc has no filings or authority-acknowledgement records. Backend work is needed before this tab can show anything."
-              />
-            )}
+            {tab === "filings" && <FilingsPanel run={run} viewerId={viewerId} />}
             {tab === "audit" && <AuditPanel runId={run?.payroll_run_id ?? null} />}
             {tab === "payments" && (
               <PaymentsPanel

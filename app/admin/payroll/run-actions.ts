@@ -20,6 +20,8 @@ import {
   type RunApprovals,
   getPaymentSettlement,
   getRunAuditTrail,
+  getRunFilings,
+  type RunFilings,
   type Coverage,
   type RunAuditTrail,
   listPaymentInstructions,
@@ -35,6 +37,12 @@ import {
   type PaymentReadiness,
 } from "@/lib/api/payroll";
 import type { SettlementMap } from "@/lib/payroll-settlement";
+import {
+  confirmFiling,
+  createFilingRequirement,
+  rejectFiling,
+  submitFiling,
+} from "@/lib/api/compliance";
 
 export type RunActionState = { ok: boolean; message: string };
 
@@ -302,6 +310,9 @@ export type RunDetail =
       /** Per instruction, from payment-status-svc; null when there is nothing to read. */
       settlement: SettlementMap | null;
       recon: { runs: ReconRun[]; exceptions: ReconException[] } | null;
+      /** Statutory filings for the run; null with filingsError when unreadable. */
+      filings: RunFilings | null;
+      filingsError?: string;
       note?: string;
     }
   | { ok: false; message: string };
@@ -310,10 +321,11 @@ export type RunDetail =
 export async function loadRunDetailAction(runId: string): Promise<RunDetail> {
   const identity = await identityOrNull();
   if (!identity) return { ok: false, message: EXPIRED.message };
-  const [slips, blockers, readiness] = await Promise.all([
+  const [slips, blockers, readiness, filings] = await Promise.all([
     listPaySlips(runId, identity),
     getReleaseBlockers(runId, identity),
     getPaymentReadiness(runId, identity),
+    getRunFilings(runId, identity),
   ]);
   // Instructions exist only once the run is promoted to a payroll result.
   const refId = readiness.ok ? readiness.data.run_ref?.run_ref_id : undefined;
@@ -336,6 +348,8 @@ export async function loadRunDetailAction(runId: string): Promise<RunDetail> {
     slips: slips.ok ? slips.data : null,
     blockers: blockers.ok ? blockers.data : null,
     readiness: readiness.ok ? readiness.data : null,
+    filings: filings.ok ? filings.data : null,
+    filingsError: filings.ok ? undefined : filings.error.message,
     note:
       !slips.ok || !blockers.ok || !readiness.ok
         ? [
@@ -346,5 +360,99 @@ export async function loadRunDetailAction(runId: string): Promise<RunDetail> {
             .filter(Boolean)
             .join(" · ")
         : undefined,
+  };
+}
+
+// ─── Statutory filings (filing-tracker-svc, linked to the run) ───────────────
+
+/** The run's filings, read through payroll-run-svc. */
+export async function loadFilingsAction(
+  runId: string,
+): Promise<{ ok: true; data: RunFilings } | { ok: false; message: string }> {
+  const identity = await identityOrNull();
+  if (!identity) return { ok: false, message: EXPIRED.message };
+  const res = await getRunFilings(runId, identity);
+  return res.ok ? { ok: true, data: res.data } : { ok: false, message: res.error.message };
+}
+
+/**
+ * Register a filing the run owes. Which returns a jurisdiction requires is entered
+ * by the person (or restricted by filing-tracker's FILING_TYPES), never inferred here.
+ */
+export async function registerFilingAction(input: {
+  runId: string;
+  jurisdictionId: string;
+  filingAuthority: string;
+  filingType: string;
+  periodKey: string;
+  dueDate: string;
+  notes?: string;
+}): Promise<RunActionState> {
+  const identity = await identityOrNull();
+  if (!identity) return EXPIRED;
+  const f = {
+    jurisdictionId: input.jurisdictionId.trim(),
+    filingAuthority: input.filingAuthority.trim(),
+    filingType: input.filingType.trim(),
+    periodKey: input.periodKey.trim(),
+    dueDate: input.dueDate.trim(),
+  };
+  if (!f.jurisdictionId || !f.filingAuthority || !f.filingType || !f.periodKey)
+    return { ok: false, message: "Jurisdiction, authority, filing type and period are required." };
+  if (!DATE.test(f.dueDate)) return { ok: false, message: "The due date must be YYYY-MM-DD." };
+  const res = await createFilingRequirement({
+    identity,
+    ...f,
+    notes: input.notes?.trim() || undefined,
+    source: { type: "PAYROLL_RUN", ref: input.runId },
+  });
+  if (!res.ok) return { ok: false, message: res.error.message };
+  refresh();
+  return { ok: true, message: `Filing ${f.filingType} to ${f.filingAuthority} registered against this run.` };
+}
+
+/** Record that the filing was sent, with the submission reference and optional evidence. */
+export async function submitFilingAction(input: {
+  filingId: string;
+  reference: string;
+  evidenceRef?: string;
+}): Promise<RunActionState> {
+  const identity = await identityOrNull();
+  if (!identity) return EXPIRED;
+  if (!input.reference.trim()) return { ok: false, message: "A submission reference is required." };
+  const res = await submitFiling(input.filingId, input.reference.trim(), identity, input.evidenceRef?.trim() || undefined);
+  if (!res.ok) return { ok: false, message: res.error.message };
+  refresh();
+  return { ok: true, message: "Recorded as sent. It stays awaiting until the authority's answer is recorded." };
+}
+
+/** Record the authority's answer: an acknowledgement or a rejection. */
+export async function respondFilingAction(input: {
+  filingId: string;
+  decision: "CONFIRM" | "REJECT";
+  text: string;
+  evidenceRef?: string;
+}): Promise<RunActionState> {
+  const identity = await identityOrNull();
+  if (!identity) return EXPIRED;
+  const text = input.text.trim();
+  const evidence = input.evidenceRef?.trim() || undefined;
+  if (!text)
+    return {
+      ok: false,
+      message: input.decision === "CONFIRM" ? "The acknowledgement reference is required." : "The rejection reason is required.",
+    };
+  const res =
+    input.decision === "CONFIRM"
+      ? await confirmFiling(input.filingId, text, identity, evidence)
+      : await rejectFiling(input.filingId, text, identity, evidence);
+  if (!res.ok) return { ok: false, message: res.error.message };
+  refresh();
+  return {
+    ok: true,
+    message:
+      input.decision === "CONFIRM"
+        ? "Acknowledgement recorded. The filing is complete."
+        : "Rejection recorded. Correct the return and send it again.",
   };
 }

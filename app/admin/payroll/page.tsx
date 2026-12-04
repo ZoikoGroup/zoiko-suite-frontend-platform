@@ -51,6 +51,7 @@ export default async function PayrollPage() {
           timeStyle: "short",
         })}
         runs={read(runs)}
+        viewerId={identity.principalId}
         exceptions={read(exceptions)}
         structures={read(structures)}
         plans={read(plans)}

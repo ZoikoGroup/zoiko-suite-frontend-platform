@@ -8,7 +8,8 @@
 //    WFP waves (/v1/payroll/wfp/*), not yet read by the console.
 //  - Country pack version and effective date, jurisdiction and currency on a run.
 //  - A signer matrix / approver on a run (finalize is one authorized action).
-//  - Filings and authority receipts, reporting-currency FX, a release endpoint.
+//  - Reporting-currency FX and a release endpoint. Filings are read per run from
+//    filing-tracker-svc through payroll-run-svc (lib/payroll-filings.ts).
 
 import type {
   ReconException,
@@ -17,7 +18,9 @@ import type {
   PayrollException,
   PayrollRun,
   ReleaseBlockers,
+  RunFilings,
 } from "@/lib/api/payroll";
+import { filingGate } from "@/lib/payroll-filings";
 import { isOpenException } from "@/lib/payroll-console";
 import { reconState } from "@/lib/payroll-recon";
 import { allSettled, type SettlementSummary } from "@/lib/payroll-settlement";
@@ -289,6 +292,7 @@ export function gateChecks(
   readiness?: PaymentReadiness | null,
   recon?: ReconView | null,
   settlement?: SettlementSummary | null,
+  filings?: { view: RunFilings | null; error?: string } | null,
 ): GateCheck[] {
   const stages = cycleStages(
     run,
@@ -337,6 +341,11 @@ export function gateChecks(
       label: "Bank / payment confirmation",
       state: by("pay").state,
       note: by("pay").note,
+    },
+    {
+      key: "filings",
+      label: "Statutory filings acknowledged",
+      ...filingGate(filings?.view, filings?.error),
     },
   ];
 }
@@ -453,6 +462,5 @@ export const STATE_TEXT: Record<GateState, string> = {
 /** Backend work the spec needs that does not exist yet, for the handoff and the page footer. */
 export const BACKEND_GAPS: string[] = [
   "Validate and reconcile commands, and a signed reconciliation result.",
-  "Statutory filings with authority acknowledgements.",
   "Reporting-currency translation with FX source and date.",
 ];
