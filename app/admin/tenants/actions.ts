@@ -24,6 +24,7 @@
 
 import { revalidatePath } from "next/cache";
 import type { SessionIdentity } from "@/lib/auth";
+import type { ApiResult } from "@/lib/api/client";
 import {
   EXPIRED_MESSAGE,
   PATH,
