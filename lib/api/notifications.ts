@@ -42,6 +42,7 @@
 // on the bus — evidence of an attempt no provider ever saw.
 
 import { apiGet, apiPost, type ApiResult, type ApiWriteResult, type Identity } from "./client";
+import { storedStatusOf } from "@/lib/notification-status";
 
 /**
  * Channels accepted for a NEW notification.
@@ -64,7 +65,19 @@ export type Notification = {
   channel: string;
   subject: string;
   body?: string;
-  status: NotificationStatus;
+  /**
+   * Since ZS-SVC-Y-001 §3.3 ("never one generic sent=true status") the service
+   * answers the PRECISE state here — DELIVERED_TO_INBOX, PROVIDER_ACCEPTED,
+   * RETRY_SCHEDULED, DELIVERY_UNKNOWN, PENDING, FAILED — and keeps the stored
+   * column (PENDING / SENT / FAILED / PENDING_UNKNOWN / …) in `stored_status`.
+   * Older builds sent the stored value here. Read it through storedStatusOf()
+   * so both builds mean the same thing.
+   */
+  status: NotificationStatus | string;
+  /** The raw stored column, present on builds that send the precise `status`. */
+  stored_status?: string;
+  /** The one-line claim the service says this state supports. */
+  evidence_claim?: string;
   source_event_type?: string;
   source_reference?: string;
   correlation_id: string;
@@ -118,6 +131,30 @@ export type Notification = {
 
   /** When the most recent attempt was made. */
   last_attempt_at?: string;
+
+  /**
+   * What KIND of message this is (S0 security, T0 transactional, A1
+   * operational, L1 lifecycle, M1 marketing), fixed when the row is created.
+   * Absent means the sender stated none.
+   */
+  communication_class?: string;
+  /** Set when the outcome of a submitted attempt is genuinely ambiguous (PENDING_UNKNOWN). */
+  unknown_at?: string;
+  /** Who settled an ambiguous attempt, and when. */
+  resolved_at?: string;
+  resolved_by_principal_id?: string;
+  resolution_note?: string;
+  /** A queued communication withdrawn before it was submitted. */
+  cancelled_at?: string;
+  cancelled_by?: string;
+  cancel_reason?: string;
+  /** Server-held timing of a queued EMAIL: not submitted before / after these. */
+  not_before?: string;
+  expires_at?: string;
+  /** How often it was resent, and the latest one. */
+  resend_count?: number;
+  last_resent_at?: string;
+  last_resend_reason?: string;
 };
 
 /**
@@ -129,8 +166,10 @@ export type Notification = {
  * did not go out while the platform is still actively sending it.
  */
 export function isRetrying(n: Notification): boolean {
-  return n.status === "PENDING" && Boolean(n.next_attempt_at);
+  return storedStatusOf(n) === "PENDING" && Boolean(n.next_attempt_at);
 }
+
+export { storedStatusOf };
 
 export type ListNotificationsInput = {
   identity: Identity & { tenantId: string };
@@ -143,6 +182,8 @@ export type ListNotificationsInput = {
    * an email as "unread", because nothing can ever clear it.
    */
   unreadOnly?: boolean;
+  /** Rows per read (the service default is 100, its maximum 500). */
+  limit?: number;
 };
 
 /**
@@ -178,6 +219,7 @@ export async function listNotifications(
       // Omitted rather than sent as "false": the service reads this as a
       // literal "true" and an absent parameter is the default.
       ...(input.unreadOnly ? { unread_only: "true" } : {}),
+      limit: input.limit,
     },
     identity: input.identity,
   });
@@ -243,6 +285,69 @@ export async function getUnreadCount(
   identity: Identity & { principalId: string; tenantId: string },
 ): Promise<ApiResult<UnreadCount>> {
   return apiGet<UnreadCount>("notification", "/v1/notifications/unread-count", { identity });
+}
+
+/**
+ * A person's own delivery preferences (ZS-SVC-Y-001 NCD-02 §5.3).
+ *
+ * A convenience profile only: it may mute a channel or hold a routine message
+ * through quiet hours, and it never creates permission to send. Mandatory and
+ * security notices are delivered regardless — the service decides that per
+ * message, not this profile.
+ */
+export type NotificationPreferences = {
+  tenant_id: string;
+  principal_id: string;
+  muted_channels: string[];
+  channel_order: string[];
+  /** Local "HH:MM", set together with quiet_hours_end. */
+  quiet_hours_start?: string;
+  quiet_hours_end?: string;
+  /** IANA zone the quiet hours are read in. */
+  time_zone?: string;
+  locale?: string;
+  /** 0 when the person has never saved a profile. */
+  version: number;
+  updated_at?: string;
+};
+
+/** The caller's own profile (an empty one, version 0, if never saved). */
+export async function getMyPreferences(
+  identity: Identity & { principalId: string; tenantId: string },
+): Promise<ApiResult<NotificationPreferences>> {
+  return apiGet<NotificationPreferences>("notification", "/v1/preferences/me", { identity });
+}
+
+export type SavePreferencesInput = {
+  mutedChannels: string[];
+  channelOrder: string[];
+  quietHoursStart?: string;
+  quietHoursEnd?: string;
+  timeZone?: string;
+  locale?: string;
+  /** The version read before editing; a stale one is refused with 409. */
+  expectedVersion: number;
+};
+
+/** Replace the caller's own profile. Nobody can change another person's. */
+export async function saveMyPreferences(
+  identity: Identity & { principalId: string; tenantId: string },
+  input: SavePreferencesInput,
+): Promise<ApiWriteResult<NotificationPreferences>> {
+  return apiPost<NotificationPreferences>(
+    "notification",
+    "/v1/preferences",
+    {
+      muted_channels: input.mutedChannels,
+      channel_order: input.channelOrder,
+      ...(input.quietHoursStart ? { quiet_hours_start: input.quietHoursStart } : {}),
+      ...(input.quietHoursEnd ? { quiet_hours_end: input.quietHoursEnd } : {}),
+      ...(input.timeZone ? { time_zone: input.timeZone } : {}),
+      ...(input.locale ? { locale: input.locale } : {}),
+      expected_version: input.expectedVersion,
+    },
+    { identity },
+  );
 }
 
 /** One template in the catalogue, as the service describes it. */
@@ -383,8 +488,9 @@ export async function sendNotification(
 export type NotificationReading = "sent" | "pending" | "retrying" | "failed";
 
 export function readNotification(n: Notification): NotificationReading {
-  if (n.status === "FAILED") return "failed";
-  if (n.status === "SENT") return "sent";
+  const stored = storedStatusOf(n);
+  if (stored === "FAILED") return "failed";
+  if (stored === "SENT") return "sent";
   // Checked before the plain PENDING fall-through: a scheduled retry is a
   // distinct thing to show. It has a failure_reason on it, and rendering that
   // as a failure would report a notice as undelivered while the platform is

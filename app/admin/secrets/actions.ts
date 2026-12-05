@@ -27,7 +27,7 @@
 
 import { cookies } from "next/headers";
 import { refresh } from "next/cache";
-import { SESSION_COOKIE, decodeSession, type SessionIdentity } from "@/lib/auth";
+import { SESSION_COOKIE, decodeSession, toIdentity, type SessionIdentity } from "@/lib/auth";
 import {
   createSecretPolicy,
   createSecretPolicyVersion,
@@ -55,11 +55,7 @@ async function requireIdentity(): Promise<SessionIdentity> {
   const store = await cookies();
   const session = decodeSession(store.get(SESSION_COOKIE)?.value);
   if (!session?.email) throw new Error("Unauthorized");
-  return {
-    principalId: session.principalId,
-    tenantId: session.tenantId,
-    legalEntityId: session.legalEntityId,
-  };
+  return toIdentity(session);
 }
 
 const EXPIRED: VaultWriteState = {
@@ -305,8 +301,6 @@ export async function submitBrokerRequest(
   }
 
   const secretPath = String(formData.get("secret_path") ?? "").trim();
-  const principal =
-    String(formData.get("requested_by") ?? "").trim() || identity.principalId;
   const scope = String(formData.get("scope") ?? "tenant").trim();
 
   if (!secretPath) return { status: "error", message: "A secret path is required." };
@@ -314,7 +308,10 @@ export async function submitBrokerRequest(
   const result = await brokerSecret({
     secretPath,
     requestId: crypto.randomUUID(),
-    principalId: principal,
+    // Always the signed-in user. The form used to take any name here and send
+    // it as X-Principal-Id too, so an operator could get a lease as any
+    // workload wherever the vault trusts identity headers.
+    principalId: identity.principalId,
     tenantId: scope === "global" ? undefined : identity.tenantId,
     legalEntityId: scope === "entity" ? identity.legalEntityId : undefined,
     // The scope being brokered against may be global; the caller is not.
@@ -490,7 +487,7 @@ export async function lookupLease(
   const leaseId = String(formData.get("lease_id") ?? "").trim();
   if (!leaseId) return { status: "error", message: "Enter a lease ID." };
 
-  const result = await getLease(leaseId, identity.tenantId);
+  const result = await getLease(leaseId, identity);
 
   if (!result.ok) {
     if (result.error.status === 404) {

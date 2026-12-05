@@ -1,50 +1,58 @@
 "use client";
 
-import { useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
-import Image from "next/image";
-import { ArrowRight, Check, ChevronRight, CircleAlert, Eye, EyeOff, Loader2, Mail } from "lucide-react";
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { Check, ChevronRight, Mail } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { firebaseLoginEnabled } from "@/lib/firebase/config";
-import type { SocialProvider } from "@/lib/firebase/client";
+import { uiZoom } from "@/lib/ui-zoom";
+import type { SocialProvider } from "@/lib/firebase/messages";
+import {
+  Banner,
+  CardHeading,
+  GOLD,
+  INK,
+  PasswordField,
+  PrimaryButton,
+  SwitchLine,
+  TEXT,
+  TextButton,
+  TextField,
+  fieldClass,
+  fieldStyle,
+  labelStyle,
+  px,
+  tap,
+  type LoginView,
+} from "./parts";
+import { RegisterView } from "./RegisterView";
+import { ResetView } from "./ResetView";
 
-// The card is drawn to the login mock, where it is 600 px wide. Every length below is
-// in those mock pixels. px() turns one into a share of the card's real width (--u on
-// the root, from the container the page wraps the card in), so the card keeps the
-// mock's proportions at any size. A floor keeps type readable when the card is small;
-// tap() adds a touch-size floor that only applies below the desktop breakpoint.
-function px(n: number, min = 0): string {
-  const length = `calc(${n} * var(--u))`;
-  return min > 0 ? `max(${min}px, ${length})` : length;
-}
+export type { LoginView } from "./parts";
 
-function tap(n: number): string {
-  return `max(var(--tap), calc(${n} * var(--u)))`;
-}
-
-// Tab widths as drawn in the mock. The active tab is a folder tab 166 px wide whose right
-// side slopes out to 185 px where it joins the panel; its text sits right of its centre,
-// over the gold rule. The other two tabs centre their text where the mock puts it.
-const TABS = [
-  { label: "Login", width: 166, nudge: 28 },
-  { label: "Register", width: 207, nudge: 0 },
-  { label: "Reset Password", width: 147, nudge: 0 },
-] as const;
+// The card is drawn to the login mock (600 px wide); px() and tap() in ./parts turn
+// mock pixels into shares of the card's real width.
+//
+// Tab widths as drawn in the mock. The active tab is a white folder tab that runs into
+// the panel below, with a gold rule under its text. Login, flush with the panel's left
+// edge, is 166 px wide and its right side slopes out to 185 px; its text sits right of
+// its centre, over the rule. Register and Reset Password slope out on both sides
+// (FLARE px each) and centre their text and rule.
+type Tab = { view: LoginView; label: string; width: number; nudge: number; rule: { left: number; width: number } };
+const TABS: readonly Tab[] = [
+  { view: "login", label: "Login", width: 166, nudge: 28, rule: { left: 31.5, width: 133 } },
+  { view: "register", label: "Register", width: 207, nudge: 0, rule: { left: 37, width: 133 } },
+  { view: "reset", label: "Reset Password", width: 147, nudge: 0, rule: { left: 20, width: 107 } },
+];
+const FLARE = 20;
 const FOOTER_LINKS = ["Privacy", "Terms", "Accessibility", "Help"];
 
-// Colours sampled from the mock.
-const INK = "#01041a"; // headings, active tab
-const TEXT = "#070a22"; // labels, button text, field text
-const MUTED = "#5f6579"; // subtitle
-const GOLD = "#b8822f"; // the button runs #b8822f → #d19b4a
-const ICON = "#5d6378"; // field icons
+/** The Login tab: straight left side on the panel's edge, sloped right side. */
+const FIRST_TAB_PATH = "M0 55V11Q0 0 11 0H157Q163.5 0 165.5 6L176.5 46Q179 54 186 54V55Z";
 
-// Browsers tint autofilled fields (Chrome: light blue) with a background colour pages
-// cannot override; an inset shadow paints white over it, as in the mock.
-const fieldClass =
-  "block w-full border-[1.5px] border-[#e8e9ee] bg-white text-[#070a22] outline-none " +
-  "transition-colors duration-150 placeholder:text-[#7b7f90] " +
-  "autofill:shadow-[inset_0_0_0_1000px_#fff] autofill:[-webkit-text-fill-color:#070a22] " +
-  "focus:border-[#c48c38] focus:ring-[3px] focus:ring-[#c48c38]/15";
+/** A tab sloping out on both sides, `w` wide including both flares (the Login tab's right side, mirrored). */
+function folderPath(w: number): string {
+  return `M0 55V54Q7 54 9.5 46L20.5 6Q22.5 0 29 0H${w - 29}Q${w - 22.5} 0 ${w - 20.5} 6L${w - 9.5} 46Q${w - 7} 54 ${w} 54V55Z`;
+}
 
 const ssoClass =
   "group flex w-full items-center border border-[#e3e5ea] bg-white text-left font-medium text-[#070a22] " +
@@ -119,29 +127,6 @@ function CompanyLogo() {
   );
 }
 
-/** The mock's padlock: narrower and taller than lucide's. */
-function LockIcon({ style }: { style: CSSProperties }) {
-  return (
-    <svg viewBox="0 0 16 22" fill="none" stroke="currentColor" strokeWidth="1.6" style={style} aria-hidden="true">
-      <path d="M3.5 9.5V6.25a4.5 4.5 0 0 1 9 0V9.5" strokeLinecap="round" />
-      <rect x="1" y="9.5" width="14" height="11.5" rx="2.25" />
-      <path d="M8 14.25v2" strokeLinecap="round" strokeWidth="1.9" />
-    </svg>
-  );
-}
-
-/** A field's leading icon, centred in the 60-px column left of the text. */
-function FieldIcon({ children }: { children: ReactNode }) {
-  return (
-    <span
-      className="pointer-events-none absolute inset-y-0 left-0 flex items-center justify-center"
-      style={{ width: px(60), color: ICON }}
-    >
-      {children}
-    </span>
-  );
-}
-
 type SsoButtonProps = {
   label: string;
   logo: ReactNode;
@@ -192,6 +177,8 @@ type LoginFormProps = {
   redirectTo?: string;
   /** Why the reader is here (session ended, sign-in failed, fallback). */
   notice?: string;
+  /** The tab to open on (`/login?view=register|reset`). */
+  initialView?: LoginView;
 };
 
 type LoginResponse = {
@@ -203,34 +190,95 @@ type LoginResponse = {
   restart?: boolean;
   /** The account needs the identity service's own page (passkey, SSO). */
   identityPage?: string;
+  /** Firebase: the email is not verified yet; offer to send the link again. */
+  reason?: "unverified";
 };
+
+/** Keep the open tab in the address bar, so a reload or a shared link opens it again. */
+function syncViewToUrl(view: LoginView) {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (view === "login") params.delete("view");
+    else params.set("view", view);
+    const query = params.toString();
+    window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}`);
+  } catch {
+    // The address bar is a convenience; the tab still switches.
+  }
+}
 
 // One page for the reader: the server signs in at identity-context-svc with
 // what is typed here (app/api/auth/login), so the session carries the refresh
 // token that keeps it alive for its full eight hours.
-export function LoginForm({ redirectTo = "/admin", notice }: LoginFormProps) {
+export function LoginForm({ redirectTo = "/admin", notice, initialView = "login" }: LoginFormProps) {
+  const [view, setView] = useState<LoginView>(initialView);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [step, setStep] = useState<"credentials" | "code">("credentials");
   const [identityPage, setIdentityPage] = useState<string | null>(null);
-  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [shake, setShake] = useState(false);
   const [info, setInfo] = useState<string | null>(null);
+  // A registered account whose email is not verified yet: the refusal offers to send
+  // the link again (Firebase still holds the sign-in in memory).
+  const [unverified, setUnverified] = useState(false);
   const askingCode = step === "code";
+  // Below the desktop layout the card is as tall as its content, so a shorter tab would
+  // pull the tab row down the screen. Leaving Login keeps the panel at Login's height
+  // (the tallest view) until the window's width changes.
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [reserve, setReserve] = useState<{ height: number; width: number } | null>(null);
+  useEffect(() => {
+    if (!reserve) return;
+    const onResize = () => {
+      if (window.innerWidth !== reserve.width) setReserve(null);
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [reserve]);
   // Deployments without the identity stack sign in with Firebase
-  // (lib/firebase): email and password, Google, Microsoft, Apple and the
-  // password-reset email all go through it, then /api/auth/firebase issues the
-  // console session.
+  // (lib/firebase): email and password, Google, Microsoft, Apple, Register and
+  // the password-reset email all go through it, then /api/auth/firebase issues
+  // the console session.
   const firebase = firebaseLoginEnabled();
 
-  // Register, Reset Password and the footer links are placeholders from the
-  // mock: nothing backs them yet, so they render inert. So do Microsoft,
-  // Google, Apple and "Forgot password?" unless Firebase is on. Company SSO
-  // starts the hosted identity sign-in (app/api/auth/oidc/start).
+  // The footer links are placeholders from the mock: nothing backs them yet,
+  // so they render inert. So do Microsoft, Google and Apple unless Firebase is
+  // on. Company SSO starts the hosted identity sign-in (app/api/auth/oidc/start).
   const companySsoHref = `/api/auth/oidc/start?redirect=${encodeURIComponent(redirectTo)}`;
+
+  /** Open a tab, optionally carrying an email address into the Login form. */
+  function go(next: LoginView, carryEmail?: string) {
+    if (carryEmail !== undefined) setEmail(carryEmail);
+    if (next === "login") setReserve(null);
+    else if (view === "login" && panelRef.current) setReserve({ height: panelRef.current.getBoundingClientRect().height / uiZoom(), width: window.innerWidth });
+    setView(next);
+    setError(null);
+    setInfo(null);
+    setUnverified(false);
+    setIdentityPage(null);
+    setLoading(false);
+    if (next !== "login") {
+      setStep("credentials");
+      setCode("");
+    }
+    syncViewToUrl(next);
+  }
+
+  function onTabKey(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    const last = TABS.length - 1;
+    let to: number | null = null;
+    if (event.key === "ArrowRight") to = index === last ? 0 : index + 1;
+    else if (event.key === "ArrowLeft") to = index === 0 ? last : index - 1;
+    else if (event.key === "Home") to = 0;
+    else if (event.key === "End") to = last;
+    if (to === null) return;
+    event.preventDefault();
+    go(TABS[to].view);
+    document.getElementById(`login-tab-${TABS[to].view}`)?.focus();
+  }
 
   function fail(message: string) {
     setError(message);
@@ -248,8 +296,27 @@ export function LoginForm({ redirectTo = "/admin", notice }: LoginFormProps) {
       body: JSON.stringify({ idToken }),
     });
     const data = (await res.json().catch(() => null)) as LoginResponse | null;
-    if (!res.ok || !data?.success) return fail(data?.error ?? "Unable to sign in. Please try again.");
+    if (!res.ok || !data?.success) {
+      setUnverified(data?.reason === "unverified");
+      return fail(data?.error ?? "Unable to sign in. Please try again.");
+    }
     window.location.assign(redirectTo);
+  }
+
+  async function resendVerificationFromLogin() {
+    if (loading) return;
+    setLoading(true);
+    try {
+      const fb = await import("@/lib/firebase/client");
+      await fb.resendVerification();
+      setError(null);
+      setUnverified(false);
+      setInfo(`We sent a new verification link to ${email.trim()}. Open it, then log in again.`);
+      setLoading(false);
+    } catch (e) {
+      const code = (e as { code?: string })?.code;
+      fail(code === "auth/too-many-requests" ? "Too many attempts. Wait a few minutes and try again." : "The verification email could not be sent. Try again.");
+    }
   }
 
   async function firebaseWithPassword() {
@@ -268,6 +335,7 @@ export function LoginForm({ redirectTo = "/admin", notice }: LoginFormProps) {
     setLoading(true);
     setError(null);
     setInfo(null);
+    setUnverified(false);
     try {
       const fb = await import("@/lib/firebase/client");
       const { signInWithPopup } = await import("firebase/auth");
@@ -282,38 +350,12 @@ export function LoginForm({ redirectTo = "/admin", notice }: LoginFormProps) {
     }
   }
 
-  async function forgotPassword() {
-    if (!firebase || loading) return;
-    setError(null);
-    setInfo(null);
-    const address = email.trim();
-    if (!address) return fail("Enter your work email address above, then choose “Forgot password?”.");
-    setLoading(true);
-    try {
-      const fb = await import("@/lib/firebase/client");
-      const { sendPasswordResetEmail } = await import("firebase/auth");
-      try {
-        await sendPasswordResetEmail(fb.firebaseAuth(), address);
-      } catch (e) {
-        const code = (e as { code?: string })?.code;
-        // Whether the account exists is not revealed; only a malformed
-        // address or a throttle is worth telling the reader.
-        if (code === "auth/invalid-email" || code === "auth/too-many-requests" || code === "auth/network-request-failed") {
-          return fail(fb.firebaseMessage(code));
-        }
-      }
-      setInfo(`If ${address} has an account, a link to set a new password is on its way. Check your inbox.`);
-      setLoading(false);
-    } catch {
-      fail("Network error — please try again.");
-    }
-  }
-
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setLoading(true);
     setError(null);
     setInfo(null);
+    setUnverified(false);
     setIdentityPage(null);
 
     if (firebase && !askingCode) {
@@ -352,10 +394,7 @@ export function LoginForm({ redirectTo = "/admin", notice }: LoginFormProps) {
           if (email.trim()) params.set("login_hint", email.trim());
           setIdentityPage(`${data.identityPage.split("?")[0]}?${params.toString()}`);
         }
-        setError(data?.error ?? "Unable to sign in. Please try again.");
-        setShake(true);
-        setTimeout(() => setShake(false), 400);
-        setLoading(false);
+        fail(data?.error ?? "Unable to sign in. Please try again.");
         return;
       }
 
@@ -370,22 +409,165 @@ export function LoginForm({ redirectTo = "/admin", notice }: LoginFormProps) {
     }
   }
 
-  const labelStyle: CSSProperties = { fontSize: px(14.8, 13), lineHeight: 1, color: TEXT };
-  const fieldStyle: CSSProperties = {
-    height: tap(46),
-    borderRadius: px(9),
-    paddingLeft: px(63),
-    paddingRight: px(60),
-    fontSize: px(15.5, 13),
-  };
-  const bannerStyle: CSSProperties = {
-    marginTop: px(14),
-    gap: px(8),
-    borderRadius: px(8),
-    padding: `${px(9)} ${px(12)}`,
-    fontSize: px(14, 12),
-    lineHeight: 1.35,
-  };
+  const loginView = (
+    <>
+      <CardHeading
+        title="Welcome back!"
+        subtitle={askingCode ? "Enter the 6-digit code from your authenticator app." : "Sign in to your Zoiko Suite account."}
+      />
+
+      <div className="grid" style={{ marginTop: px(21), gap: px(7) }}>
+        <SsoButton
+          label="Continue with Microsoft"
+          logo={<MicrosoftLogo />}
+          onClick={firebase ? () => void firebaseWithProvider("microsoft") : undefined}
+          disabled={firebase && loading}
+        />
+        <SsoButton
+          label="Continue with Google"
+          logo={<GoogleLogo />}
+          onClick={firebase ? () => void firebaseWithProvider("google") : undefined}
+          disabled={firebase && loading}
+        />
+        <SsoButton
+          label="Continue with Apple"
+          logo={<AppleLogo />}
+          onClick={firebase ? () => void firebaseWithProvider("apple") : undefined}
+          disabled={firebase && loading}
+        />
+        <SsoButton label="Continue with Company SSO" logo={<CompanyLogo />} href={companySsoHref} />
+      </div>
+
+      <div
+        className="flex items-center text-[#676d80]"
+        style={{ marginTop: px(17), gap: px(18), fontSize: px(15, 12), lineHeight: 1 }}
+      >
+        <span className="h-px flex-1 bg-[#e4e3e7]" />
+        or sign in with email
+        <span className="h-px flex-1 bg-[#e4e3e7]" />
+      </div>
+
+      {notice && <Banner kind="notice">{notice}</Banner>}
+
+      <form onSubmit={handleSubmit} className={cn(shake && "animate-[shake_0.4s_ease-in-out]")}>
+        {askingCode ? (
+          <div style={{ marginTop: px(19) }}>
+            <label htmlFor="code" className="block font-medium" style={labelStyle}>
+              Authenticator code
+            </label>
+            <div className="relative" style={{ marginTop: px(7.6) }}>
+              <input
+                id="code"
+                inputMode="numeric"
+                pattern="[0-9 ]{6,8}"
+                required
+                autoFocus
+                autoComplete="one-time-code"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                placeholder="123456"
+                className={cn(fieldClass, "tracking-widest")}
+                style={{ ...fieldStyle, paddingLeft: px(24), paddingRight: px(16) }}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setStep("credentials");
+                setCode("");
+                setError(null);
+              }}
+              className="font-semibold transition-colors hover:text-[#9a6c2c]"
+              style={{ marginTop: px(10), fontSize: px(16, 12), color: GOLD }}
+            >
+              Use a different account
+            </button>
+          </div>
+        ) : (
+          <>
+            <TextField
+              id="email"
+              label="Work email address"
+              icon={<Mail strokeWidth={1.6} style={{ width: px(25), height: px(25) }} aria-hidden="true" />}
+              type="email"
+              value={email}
+              onChange={setEmail}
+              autoComplete="email"
+              placeholder="name@company.com"
+              marginTop={19}
+            />
+
+            <PasswordField
+              id="password"
+              label="Password"
+              value={password}
+              onChange={setPassword}
+              autoComplete="current-password"
+              placeholder="Enter your password"
+            />
+
+            <div
+              className="flex flex-wrap items-center justify-between"
+              style={{ marginTop: px(14), columnGap: px(12), rowGap: px(8) }}
+            >
+              <label className="flex cursor-pointer items-center" style={{ fontSize: px(15.1, 13), color: TEXT }}>
+                <span className="relative inline-flex shrink-0" style={{ width: px(27), height: px(27) }}>
+                  <input
+                    type="checkbox"
+                    defaultChecked
+                    className={cn(
+                      "peer absolute inset-0 size-full cursor-pointer appearance-none border border-[#d9c7a0] bg-white",
+                      "checked:border-[#b87a1c] checked:bg-[#b87a1c]",
+                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c48c38]/40",
+                    )}
+                    style={{ borderRadius: px(5) }}
+                  />
+                  <Check
+                    className="pointer-events-none absolute inset-0 m-auto text-white opacity-0 peer-checked:opacity-100"
+                    strokeWidth={3}
+                    style={{ width: px(16), height: px(16) }}
+                    aria-hidden="true"
+                  />
+                </span>
+                <span style={{ marginLeft: px(13) }}>Remember me for 30 days</span>
+              </label>
+              <TextButton onClick={() => go("reset")}>Forgot password?</TextButton>
+            </div>
+          </>
+        )}
+
+        {info && !error && <Banner kind="info">{info}</Banner>}
+
+        {error && (
+          <Banner kind="error">
+            {error}
+            {unverified && (
+              <>
+                {" "}
+                <button type="button" onClick={() => void resendVerificationFromLogin()} className="font-semibold underline">
+                  Send the link again
+                </button>
+              </>
+            )}
+            {identityPage && (
+              <>
+                {" "}
+                <a href={identityPage} className="font-semibold underline">
+                  Continue on the identity sign-in page
+                </a>
+              </>
+            )}
+          </Banner>
+        )}
+
+        <PrimaryButton loading={loading}>{askingCode ? "Verify" : "Log in"}</PrimaryButton>
+      </form>
+
+      <div className="mt-auto">
+        <SwitchLine prompt="New to Zoiko Suite?" action="Register" onClick={() => go("register")} />
+      </div>
+    </>
+  );
 
   return (
     <div
@@ -394,27 +576,42 @@ export function LoginForm({ redirectTo = "/admin", notice }: LoginFormProps) {
         // The mock's footer band glows a little bluer under the middle of the panel.
         "bg-[radial-gradient(60%_9%_at_50%_97%,#e8eefb_0%,rgba(232,238,251,0)_100%)]",
         "[--u:calc(1cqw/6)] [--tap:0px] max-lg:[--tap:42px]",
+        // Tailwind v4 leaves buttons on the default arrow: every live button on the card
+        // (tabs, sign-in, Log in / Register, text links, show-password, footer) gets the hand.
+        "[&_button:not(:disabled)]:cursor-pointer",
         "animate-fade-in motion-reduce:animate-none",
       )}
       style={{ borderRadius: px(18), padding: `${px(15.5)} ${px(14.5)} 0 ${px(20.5)}` }}
     >
       {/* The tabs sit on the card itself; the active one is a white folder tab that runs into the panel below. */}
       <section className="flex flex-1 flex-col">
-        <nav className="relative z-10 flex" style={{ height: px(54), paddingLeft: px(2) }}>
-          {TABS.map((tab) => {
-            const active = tab.label === "Login";
+        <div role="tablist" aria-label="Account" className="relative z-10 flex" style={{ height: px(54), paddingLeft: px(2) }}>
+          {TABS.map((tab, index) => {
+            const active = tab.view === view;
+            const first = index === 0;
+            const shapeWidth = first ? 185 : tab.width + 2 * FLARE;
             return (
               <button
-                key={tab.label}
+                key={tab.view}
+                id={`login-tab-${tab.view}`}
                 type="button"
-                aria-current={active ? "page" : undefined}
+                role="tab"
+                aria-selected={active}
+                aria-controls="login-card-panel"
+                tabIndex={active ? 0 : -1}
+                onClick={() => {
+                  if (!active) go(tab.view);
+                }}
+                onKeyDown={(e) => onTabKey(e, index)}
                 className={cn(
                   "relative flex shrink-0 items-center justify-center whitespace-nowrap transition-colors",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c48c38]/40",
                   active ? "font-semibold" : "font-medium hover:text-[#01041a]",
                 )}
                 style={{
                   width: px(tab.width),
-                  paddingLeft: px(tab.nudge),
+                  borderRadius: px(9),
+                  paddingLeft: px(active ? tab.nudge : 0),
                   paddingBottom: px(active ? 6 : 4),
                   fontSize: active ? px(16.2, 13) : px(15.6, 13),
                   color: active ? INK : "#050a2e",
@@ -423,15 +620,12 @@ export function LoginForm({ redirectTo = "/admin", notice }: LoginFormProps) {
                 {active && (
                   <svg
                     aria-hidden="true"
-                    viewBox="0 0 185 54"
+                    viewBox={`0 0 ${shapeWidth} 54`}
                     preserveAspectRatio="none"
-                    className="absolute top-0 left-0 -z-10 drop-shadow-[0_-1px_2px_rgba(15,23,42,0.05)]"
-                    style={{ width: px(185), height: `calc(${px(54)} + 1px)` }}
+                    className="absolute top-0 -z-10 drop-shadow-[0_-1px_2px_rgba(15,23,42,0.05)]"
+                    style={{ left: first ? 0 : px(-FLARE), width: px(shapeWidth), height: `calc(${px(54)} + 1px)` }}
                   >
-                    <path
-                      fill="#ffffff"
-                      d="M0 55V11Q0 0 11 0H157Q163.5 0 165.5 6L176.5 46Q179 54 186 54V55Z"
-                    />
+                    <path fill="#ffffff" d={first ? FIRST_TAB_PATH : folderPath(shapeWidth)} />
                   </svg>
                 )}
                 {tab.label}
@@ -439,273 +633,33 @@ export function LoginForm({ redirectTo = "/admin", notice }: LoginFormProps) {
                   <span
                     aria-hidden="true"
                     className="absolute bottom-0 bg-linear-to-r from-[#ad7420] via-[#c88d37] to-[#e8b049]"
-                    style={{ left: px(31.5), width: px(133), height: px(4.5), borderRadius: px(2.25) }}
+                    style={{ left: px(tab.rule.left), width: px(tab.rule.width), height: px(4.5), borderRadius: px(2.25) }}
                   />
                 )}
               </button>
             );
           })}
-        </nav>
+        </div>
 
         <div
+          ref={panelRef}
+          id="login-card-panel"
+          role="tabpanel"
+          aria-labelledby={`login-tab-${view}`}
           className={cn(
             "flex flex-1 flex-col bg-[linear-gradient(to_bottom,#ffffff_60%,#f9fafe)]",
             "shadow-[0_1px_2px_rgba(15,23,42,0.04),0_10px_28px_rgba(15,23,42,0.06)]",
           )}
           style={{
             padding: `${px(6)} ${px(29)} ${px(30)} ${px(33)}`,
-            borderRadius: `0 ${px(14)} ${px(18)} ${px(18)}`,
+            // Square where the Login tab runs into it; rounded under the other tabs.
+            borderRadius: `${view === "login" ? 0 : px(14)} ${px(14)} ${px(18)} ${px(18)}`,
+            minHeight: view !== "login" && reserve ? reserve.height : undefined,
           }}
         >
-          <Image
-            src="/logo-transparent.png"
-            alt="Zoiko Suite"
-            width={336}
-            height={144}
-            loading="eager"
-            className="h-auto self-center"
-            style={{ width: px(306), marginTop: px(1), marginLeft: px(11) }}
-          />
-
-          <h2
-            className="text-center font-bold tracking-[-0.028em]"
-            style={{ marginTop: px(3), fontSize: px(44, 24), lineHeight: 1, color: INK }}
-          >
-            Welcome back!
-          </h2>
-          <p className="text-center" style={{ marginTop: px(7), fontSize: px(20, 13), lineHeight: 1.1, color: MUTED }}>
-            {askingCode ? "Enter the 6-digit code from your authenticator app." : "Sign in to your Zoiko Suite account."}
-          </p>
-
-          <div className="grid" style={{ marginTop: px(21), gap: px(7) }}>
-            <SsoButton
-              label="Continue with Microsoft"
-              logo={<MicrosoftLogo />}
-              onClick={firebase ? () => void firebaseWithProvider("microsoft") : undefined}
-              disabled={firebase && loading}
-            />
-            <SsoButton
-              label="Continue with Google"
-              logo={<GoogleLogo />}
-              onClick={firebase ? () => void firebaseWithProvider("google") : undefined}
-              disabled={firebase && loading}
-            />
-            <SsoButton
-              label="Continue with Apple"
-              logo={<AppleLogo />}
-              onClick={firebase ? () => void firebaseWithProvider("apple") : undefined}
-              disabled={firebase && loading}
-            />
-            <SsoButton label="Continue with Company SSO" logo={<CompanyLogo />} href={companySsoHref} />
-          </div>
-
-          <div
-            className="flex items-center text-[#676d80]"
-            style={{ marginTop: px(17), gap: px(18), fontSize: px(15, 12), lineHeight: 1 }}
-          >
-            <span className="h-px flex-1 bg-[#e4e3e7]" />
-            or sign in with email
-            <span className="h-px flex-1 bg-[#e4e3e7]" />
-          </div>
-
-          {notice && (
-            <div className="flex items-start bg-amber-50 text-amber-800 ring-1 ring-amber-200" style={bannerStyle}>
-              <CircleAlert className="mt-px shrink-0" style={{ width: px(16), height: px(16) }} aria-hidden="true" />
-              <span>{notice}</span>
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className={cn(shake && "animate-[shake_0.4s_ease-in-out]")}>
-            {askingCode ? (
-              <div style={{ marginTop: px(19) }}>
-                <label htmlFor="code" className="block font-medium" style={labelStyle}>
-                  Authenticator code
-                </label>
-                <div className="relative" style={{ marginTop: px(7.6) }}>
-                  <input
-                    id="code"
-                    inputMode="numeric"
-                    pattern="[0-9 ]{6,8}"
-                    required
-                    autoFocus
-                    autoComplete="one-time-code"
-                    value={code}
-                    onChange={(e) => setCode(e.target.value)}
-                    placeholder="123456"
-                    className={cn(fieldClass, "tracking-widest")}
-                    style={{ ...fieldStyle, paddingLeft: px(24), paddingRight: px(16) }}
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStep("credentials");
-                    setCode("");
-                    setError(null);
-                  }}
-                  className="font-semibold transition-colors hover:text-[#9a6c2c]"
-                  style={{ marginTop: px(10), fontSize: px(16, 12), color: GOLD }}
-                >
-                  Use a different account
-                </button>
-              </div>
-            ) : (
-              <>
-                <div style={{ marginTop: px(19) }}>
-                  <label htmlFor="email" className="block font-medium" style={labelStyle}>
-                    Work email address
-                  </label>
-                  <div className="relative" style={{ marginTop: px(7.6) }}>
-                    <FieldIcon>
-                      <Mail strokeWidth={1.6} style={{ width: px(25), height: px(25) }} aria-hidden="true" />
-                    </FieldIcon>
-                    <input
-                      id="email"
-                      type="email"
-                      required
-                      autoComplete="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="name@company.com"
-                      className={fieldClass}
-                      style={{ ...fieldStyle, paddingRight: px(16) }}
-                    />
-                  </div>
-                </div>
-
-                <div style={{ marginTop: px(17) }}>
-                  <label htmlFor="password" className="block font-medium" style={labelStyle}>
-                    Password
-                  </label>
-                  <div className="relative" style={{ marginTop: px(7.6) }}>
-                    <FieldIcon>
-                      <LockIcon style={{ width: px(14), height: px(19.25) }} />
-                    </FieldIcon>
-                    <input
-                      id="password"
-                      type={showPassword ? "text" : "password"}
-                      required
-                      autoComplete="current-password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Enter your password"
-                      className={fieldClass}
-                      style={fieldStyle}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((v) => !v)}
-                      aria-label={showPassword ? "Hide password" : "Show password"}
-                      className="absolute inset-y-0 right-0 flex items-center justify-center text-[#5f6478] transition-colors hover:text-[#070a22]"
-                      style={{ width: px(56) }}
-                      tabIndex={-1}
-                    >
-                      {showPassword ? (
-                        <EyeOff strokeWidth={1.75} style={{ width: px(28), height: px(28) }} aria-hidden="true" />
-                      ) : (
-                        <Eye strokeWidth={1.75} style={{ width: px(28), height: px(28) }} aria-hidden="true" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                <div
-                  className="flex flex-wrap items-center justify-between"
-                  style={{ marginTop: px(14), columnGap: px(12), rowGap: px(8) }}
-                >
-                  <label className="flex cursor-pointer items-center" style={{ fontSize: px(15.1, 13), color: TEXT }}>
-                    <span className="relative inline-flex shrink-0" style={{ width: px(27), height: px(27) }}>
-                      <input
-                        type="checkbox"
-                        defaultChecked
-                        className={cn(
-                          "peer absolute inset-0 size-full cursor-pointer appearance-none border border-[#d9c7a0] bg-white",
-                          "checked:border-[#b87a1c] checked:bg-[#b87a1c]",
-                          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c48c38]/40",
-                        )}
-                        style={{ borderRadius: px(5) }}
-                      />
-                      <Check
-                        className="pointer-events-none absolute inset-0 m-auto text-white opacity-0 peer-checked:opacity-100"
-                        strokeWidth={3}
-                        style={{ width: px(16), height: px(16) }}
-                        aria-hidden="true"
-                      />
-                    </span>
-                    <span style={{ marginLeft: px(13) }}>Remember me for 30 days</span>
-                  </label>
-                  <button
-                    type="button"
-                    onClick={firebase ? () => void forgotPassword() : undefined}
-                    className="font-semibold transition-colors hover:text-[#7f5a22]"
-                    style={{ fontSize: px(15.5, 13), color: "#93672a" }}
-                  >
-                    Forgot password?
-                  </button>
-                </div>
-              </>
-            )}
-
-            {info && !error && (
-              <div role="status" className="flex items-start bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200" style={bannerStyle}>
-                <Check className="mt-px shrink-0" style={{ width: px(16), height: px(16) }} aria-hidden="true" />
-                <span>{info}</span>
-              </div>
-            )}
-
-            {error && (
-              <div role="alert" className="flex items-start bg-rose-50 text-rose-700 ring-1 ring-rose-200" style={bannerStyle}>
-                <CircleAlert className="mt-px shrink-0" style={{ width: px(16), height: px(16) }} aria-hidden="true" />
-                <span>
-                  {error}
-                  {identityPage && (
-                    <>
-                      {" "}
-                      <a href={identityPage} className="font-semibold underline">
-                        Continue on the identity sign-in page
-                      </a>
-                    </>
-                  )}
-                </span>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={loading}
-              className={cn(
-                "flex w-full items-center justify-center font-semibold text-white",
-                "bg-[linear-gradient(100deg,#b8822f_0%,#c48c38_55%,#d19b4a_100%)] shadow-[0_6px_16px_rgba(184,130,47,0.28)]",
-                "transition-[filter,box-shadow] duration-150 hover:brightness-105 hover:shadow-[0_8px_20px_rgba(184,130,47,0.35)] active:brightness-95",
-                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c48c38]/50 focus-visible:ring-offset-2",
-                "disabled:cursor-not-allowed disabled:opacity-70",
-              )}
-              style={{ marginTop: px(13), height: tap(54), borderRadius: px(10), fontSize: px(21, 15), gap: px(12) }}
-            >
-              {loading ? (
-                <Loader2 className="animate-spin" style={{ width: px(24), height: px(24) }} aria-hidden="true" />
-              ) : (
-                <>
-                  {askingCode ? "Verify" : "Log in"}
-                  <ArrowRight strokeWidth={2.5} style={{ width: px(24), height: px(24) }} aria-hidden="true" />
-                </>
-              )}
-            </button>
-          </form>
-
-          <p
-            className="flex items-baseline justify-center text-[#2c344c]"
-            style={{ marginTop: px(20), gap: px(13), fontSize: px(16.5, 13), lineHeight: 1.1 }}
-          >
-            New to Zoiko Suite?
-            <button
-              type="button"
-              className="font-bold transition-colors hover:text-[#7f5a22]"
-              style={{ fontSize: px(20, 14), color: "#9a6a24" }}
-            >
-              Register
-            </button>
-          </p>
+          {view === "login" && loginView}
+          {view === "register" && <RegisterView firebase={firebase} initialEmail={email} onSwitch={go} />}
+          {view === "reset" && <ResetView firebase={firebase} initialEmail={email} onSwitch={go} />}
         </div>
       </section>
 

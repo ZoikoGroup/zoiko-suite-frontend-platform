@@ -69,7 +69,7 @@ describe("sessionFromToken", () => {
 
   it("refuses an unverified email/password account even when granted", () => {
     const r = sessionFromToken(token({ email_verified: false, firebase: { sign_in_provider: "password" } }), NOW);
-    expect(r).toMatchObject({ ok: false, status: 403 });
+    expect(r).toMatchObject({ ok: false, status: 403, reason: "unverified" });
     // A provider account vouches for its own email.
     expect(sessionFromToken(token({ email_verified: false, firebase: { sign_in_provider: "microsoft.com" } }), NOW).ok).toBe(true);
   });
@@ -153,6 +153,19 @@ describe("Firebase mode", () => {
     const { POST } = await import("@/app/api/auth/firebase/route");
     const res = await POST(post("/api/auth/firebase", { idToken: "t" }));
     expect(res.status).toBe(403);
+    expect(res.cookies.get("zoiko_session")).toBeUndefined();
+    expect((await res.json()).reason).toBeUndefined();
+  });
+
+  it("/api/auth/firebase marks an unverified password account so the login page can resend the link", async () => {
+    verifySignIn.mockResolvedValue({
+      ok: true,
+      token: token({ email_verified: false, firebase: { sign_in_provider: "password" }, auth_time: Date.now() / 1000 - 5 }),
+    });
+    const { POST } = await import("@/app/api/auth/firebase/route");
+    const res = await POST(post("/api/auth/firebase", { idToken: "t" }));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ reason: "unverified" });
     expect(res.cookies.get("zoiko_session")).toBeUndefined();
   });
 

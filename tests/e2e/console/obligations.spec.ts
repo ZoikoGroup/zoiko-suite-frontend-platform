@@ -173,12 +173,27 @@ test.describe("Obligations console (live)", () => {
   });
 
   test("export answers the current view as CSV", async () => {
+    // Which seeded rows are overdue drifts as people close them (OBL-2026-003
+    // was closed on 30 Nov), so the view's rule is checked, not fixed codes:
+    // every Overdue row reads Overdue, the count matches the tab, and the
+    // closed ones are only in the Archived export.
+    const rowsOf = (csv: string) => csv.trim().split(/\r?\n/).slice(1);
+
     const r = await page.request.get(`${P}/export?tab=overdue`);
     expect(r.status()).toBe(200);
     expect(r.headers()["content-type"]).toContain("text/csv");
     const csv = await r.text();
     expect(csv).toContain("Obligation ID,Title,Description");
-    expect(csv).toContain("OBL-2026-003");
-    expect(csv).not.toContain("OBL-2026-024"); // closed: not in the Overdue view
+    const overdue = rowsOf(csv);
+    await open(page, `${P}?tab=overdue`);
+    expect(overdue.length).toBe(await tabCount(page, "Overdue"));
+    for (const row of overdue) expect(row).toContain(",Overdue,");
+
+    const archived = await page.request.get(`${P}/export?tab=archived`);
+    expect(archived.status()).toBe(200);
+    const closed = rowsOf(await archived.text());
+    expect(closed.length).toBeGreaterThan(0);
+    const closedCode = closed[0].split(",")[0];
+    expect(csv).not.toContain(`${closedCode},`); // closed: not in the Overdue view
   });
 });

@@ -123,6 +123,13 @@ export type ListAssignmentsOptions = {
    * revocable.
    */
   includeExpired?: boolean;
+  /**
+   * Add each holder's standing (principal_status) and last granted decision
+   * (last_granted_at). Uses the paged form, so send `limit` too: the plain
+   * form stops at 500 rows without saying so.
+   */
+  includeUsage?: boolean;
+  limit?: number;
 };
 
 export async function listRoleAssignments(
@@ -137,6 +144,8 @@ export async function listRoleAssignments(
       // Only send the flag when opting in — apiGet drops undefined, and the
       // backend defaults to active-only.
       include_expired: options.includeExpired ? "true" : undefined,
+      include_usage: options.includeUsage ? "true" : undefined,
+      limit: options.limit,
     },
   });
 }

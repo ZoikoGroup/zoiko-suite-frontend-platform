@@ -203,7 +203,7 @@ export function GlobalSearch() {
           role="region"
           aria-label="Search results"
           aria-live="polite"
-          className="absolute left-0 top-full z-40 mt-2 max-h-[70vh] w-[min(42rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+          className="absolute left-0 top-full z-40 mt-2 max-h-[calc(70vh/var(--ui-zoom))] w-[min(42rem,calc(100vw/var(--ui-zoom)-2rem))] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-xl dark:border-slate-700 dark:bg-slate-900"
         >
           <div className="mb-3 flex items-center justify-between gap-3">
             <p className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">

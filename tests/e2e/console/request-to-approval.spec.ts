@@ -134,7 +134,9 @@ test("2. the requester starts the approval for that decision", async ({ page }) 
 test("3. the approver finds it under My Approvals, sees what it resolves, and approves", async ({ page }) => {
   test.skip(!flow.workflowId, "step 2 did not run");
   await signIn(page, APPROVER);
-  await page.goto("/admin/workflows?tab=mine");
+  // My Approvals is paged (8 a page) and ordered by urgency, so earlier runs'
+  // open approvals can push this one past page 1: search for it.
+  await page.goto(`/admin/workflows?tab=mine&q=${flow.workflowId}`);
   await expect(page.locator(`a[href="/admin/workflows/${flow.workflowId}"]`).first()).toBeVisible({ timeout: 30_000 });
 
   await page.goto(`/admin/workflows/${flow.workflowId}`);
