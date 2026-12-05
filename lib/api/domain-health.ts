@@ -85,6 +85,7 @@ export const DOMAIN_DEPENDENCIES: Record<string, Dependency[]> = {
     d("benefits-svc", "Benefits", "benefits"),
     d("payroll-tax-svc", "Payroll Tax", "payrollTax"),
     d("payroll-exceptions-svc", "Payroll Exceptions", "payrollExceptions"),
+    d("workforce-console-svc", "Workforce Console", "workforceConsole"),
     d("leave-absence-svc", "Leave & Absence", "leaveAbsence"),
     d("org-structure-svc", "Org Structure", "orgStructure"),
     d("offboarding-severance-svc", "Offboarding & Severance", "offboardingSeverance"),

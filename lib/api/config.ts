@@ -62,6 +62,7 @@ const DEFAULTS = {
   orgStructure:               "http://127.0.0.1:8116",  // org-structure-svc
   offboardingSeverance:       "http://127.0.0.1:8117",  // offboarding-severance-svc
   workforceCompliance:        "http://127.0.0.1:8118",  // workforce-compliance-svc
+  workforceConsole:           "http://127.0.0.1:8193",  // workforce-console-svc
   // Was 8139, colliding with migrationIntegrity below (which has a real
   // container running locally; this one doesn't). Reassigned to a free port.
   performanceReview:          "http://127.0.0.1:8182",  // performance-review-svc
@@ -206,6 +207,7 @@ const GATEWAY_PREFIX: Record<ServiceName, string> = {
   leaveAbsence:               "/leave-absence-svc",
   orgStructure:               "/org-structure-svc",
   offboardingSeverance:       "/offboarding-severance-svc",
+  workforceConsole:           "/workforce-console-svc",
   workforceCompliance:        "/workforce-compliance-svc",
   performanceReview:          "/performance-review-svc",
 

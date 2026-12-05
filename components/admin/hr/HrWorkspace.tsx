@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
-import { Search, X } from "lucide-react";
+import { useState, useTransition } from "react";
+import { Search } from "lucide-react";
 import { Badge } from "@/components/ui";
 import type {
   ComplianceAlert,
@@ -25,7 +25,8 @@ import {
 import { isOpenLeave, nameOf } from "@/lib/hr-workspace";
 import { OffboardingChecklist } from "@/components/admin/hr/OffboardingChecklist";
 import { Fragment } from "react";
-import type { HrAction } from "@/lib/hr-workspace";
+import { HrActionRegister } from "@/components/admin/hr/HrActionRegister";
+import type { RegisterRow } from "@/lib/hr-console";
 import { formatDate } from "@/lib/format";
 import { humanizeCode } from "@/lib/humanize";
 
@@ -41,7 +42,10 @@ type Tab =
 
 /** HR actions queue + people directory with a right-hand inspector (design: HR & Workforce). */
 export function HrWorkspace({
-  actions,
+  register,
+  incomplete,
+  registerReadable,
+  timeZone,
   employees,
   leave,
   terminations,
@@ -52,7 +56,10 @@ export function HrWorkspace({
   cases,
   principalId,
 }: {
-  actions: HrAction[];
+  register: RegisterRow[];
+  incomplete: boolean;
+  registerReadable: boolean;
+  timeZone: string;
   employees: Employee[];
   leave: LeaveRequest[];
   terminations: Termination[];
@@ -72,40 +79,7 @@ export function HrWorkspace({
     startTransition(async () => setNotice(await fn()));
   const [tab, setTab] = useState<Tab>("actions");
   const [q, setQ] = useState("");
-  const [workflow, setWorkflow] = useState("all");
-  const [stage, setStage] = useState("all");
-  const [period, setPeriod] = useState("");
-  const [page, setPage] = useState(1);
-  const [inspectorTab, setInspectorTab] = useState<
-    "overview" | "evidence" | "approvals" | "audit"
-  >("overview");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-
-  const workflows = useMemo(
-    () => [...new Set(actions.map((a) => a.workflow))],
-    [actions],
-  );
-  const stages = useMemo(
-    () => [...new Set(actions.map((a) => a.stage))],
-    [actions],
-  );
   const needle = q.trim().toLowerCase();
-
-  const rows = actions.filter(
-    (a) =>
-      (workflow === "all" || a.workflow === workflow) &&
-      (stage === "all" || a.stage === stage) &&
-      (!period || a.targetDate.startsWith(period)) &&
-      (!needle ||
-        `${a.title} ${a.id} ${a.employeeName}`.toLowerCase().includes(needle)),
-  );
-  const PAGE_SIZE = 8;
-  const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
-  const currentPage = Math.min(page, pageCount);
-  const pageRows = rows.slice(
-    (currentPage - 1) * PAGE_SIZE,
-    currentPage * PAGE_SIZE,
-  );
   const people = employees.filter(
     (e) =>
       !needle ||
@@ -127,14 +101,12 @@ export function HrWorkspace({
         .toLowerCase()
         .includes(needle),
   );
-  const selected = actions.find((a) => a.id === selectedId) ?? null;
 
   const tabBtn = (t: Tab, label: string, count: number) => (
     <button
       type="button"
       onClick={() => {
         setTab(t);
-        setSelectedId(null);
       }}
       className={`border-b-2 px-1 pb-2 text-sm font-semibold ${
         tab === t
@@ -149,7 +121,7 @@ export function HrWorkspace({
   return (
     <div className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
       <div className="flex gap-6 border-b border-slate-200 px-5 pt-4 dark:border-slate-800">
-        {tabBtn("actions", "HR actions", actions.length)}
+        {tabBtn("actions", "Actions & cases", register.length)}
         {tabBtn("directory", "People directory", employees.length)}
         {tabBtn("leave", "Leave & absence", leave.length)}
         {tabBtn("offboarding", "Offboarding", terminations.length)}
@@ -159,7 +131,16 @@ export function HrWorkspace({
         {tabBtn("cases", "Cases", cases.filter(isOpenCase).length)}
       </div>
 
-      {tab === "cases" ? (
+      {tab === "actions" ? (
+        <HrActionRegister
+          rows={register}
+          incomplete={incomplete}
+          registerReadable={registerReadable}
+          principalId={principalId}
+          timeZone={timeZone}
+          onOpenWork={setTab}
+        />
+      ) : tab === "cases" ? (
         <HrCasesPanel cases={cases} />
       ) : tab === "compliance" ? (
         <CompliancePanel alerts={alerts} employees={employees} />
@@ -183,64 +164,11 @@ export function HrWorkspace({
                 value={q}
                 onChange={(e) => {
                   setQ(e.target.value);
-                  setPage(1);
                 }}
-                placeholder={
-                  tab === "actions"
-                    ? "Search action, worker, or reference"
-                    : "Search name, email or title"
-                }
+                placeholder="Search name, email or title"
                 className="w-full rounded-lg border border-slate-200 bg-transparent py-2 pl-9 pr-3 text-sm dark:border-slate-700"
               />
             </label>
-            {tab === "actions" && (
-              <select
-                value={workflow}
-                onChange={(e) => {
-                  setWorkflow(e.target.value);
-                  setPage(1);
-                }}
-                aria-label="Workflow"
-                className="rounded-lg border border-slate-200 bg-transparent px-3 py-2 text-sm dark:border-slate-700"
-              >
-                <option value="all">All workflows</option>
-                {workflows.map((w) => (
-                  <option key={w} value={w}>
-                    {w}
-                  </option>
-                ))}
-              </select>
-            )}
-            {tab === "actions" && (
-              <select
-                value={stage}
-                onChange={(e) => {
-                  setStage(e.target.value);
-                  setPage(1);
-                }}
-                aria-label="Stage"
-                className="rounded-lg border border-slate-200 bg-transparent px-3 py-2 text-sm dark:border-slate-700"
-              >
-                <option value="all">All stages</option>
-                {stages.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            )}
-            {tab === "actions" && (
-              <input
-                type="month"
-                value={period}
-                onChange={(e) => {
-                  setPeriod(e.target.value);
-                  setPage(1);
-                }}
-                aria-label="Period"
-                className="rounded-lg border border-slate-200 bg-transparent px-3 py-2 text-sm dark:border-slate-700"
-              />
-            )}
           </div>
 
           {notice && (
@@ -257,62 +185,7 @@ export function HrWorkspace({
 
           <div className="flex">
             <div className="min-w-0 flex-1 overflow-x-auto">
-              {tab === "actions" ? (
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-50 text-xs text-slate-500 dark:bg-slate-800/50">
-                    <tr>
-                      <th className="px-5 py-2">Action / Case ID</th>
-                      <th className="px-3 py-2">Worker</th>
-                      <th className="px-3 py-2">HR workflow</th>
-                      <th className="px-3 py-2">Target date</th>
-                      <th className="px-3 py-2">Stage</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.length === 0 && (
-                      <tr>
-                        <td
-                          colSpan={5}
-                          className="px-5 py-8 text-center text-slate-500"
-                        >
-                          No open HR action matches.
-                        </td>
-                      </tr>
-                    )}
-                    {pageRows.map((a) => (
-                      <tr
-                        key={a.id}
-                        onClick={() => {
-                          setSelectedId(a.id);
-                          setInspectorTab("overview");
-                        }}
-                        className={`cursor-pointer border-t border-slate-100 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/40 ${
-                          a.id === selectedId
-                            ? "bg-navy-50/60 dark:bg-navy-500/10"
-                            : ""
-                        }`}
-                      >
-                        <td className="px-5 py-3">
-                          <div className="font-semibold text-navy-800 dark:text-navy-200">
-                            {a.title}
-                          </div>
-                          <div className="font-mono text-xs text-slate-400">
-                            {a.id.slice(0, 13)}
-                          </div>
-                        </td>
-                        <td className="px-3 py-3">{a.employeeName}</td>
-                        <td className="px-3 py-3">{a.workflow}</td>
-                        <td className="px-3 py-3">
-                          {a.targetDate ? formatDate(a.targetDate) : "—"}
-                        </td>
-                        <td className="px-3 py-3">
-                          <Badge tone={a.tone}>{a.stage}</Badge>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              ) : tab === "leave" ? (
+              {tab === "leave" ? (
                 <table className="w-full text-left text-sm">
                   <thead className="bg-slate-50 text-xs text-slate-500 dark:bg-slate-800/50">
                     <tr>
@@ -560,152 +433,10 @@ export function HrWorkspace({
                   </tbody>
                 </table>
               )}
-              {tab === "actions" && (
-                <div className="flex items-center justify-between border-t border-slate-100 px-5 py-3 text-xs text-slate-500 dark:border-slate-800">
-                  <span>
-                    Showing{" "}
-                    {rows.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1}–
-                    {Math.min(currentPage * PAGE_SIZE, rows.length)} of{" "}
-                    {rows.length}
-                  </span>
-                  <span className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={currentPage <= 1}
-                      onClick={() => setPage(currentPage - 1)}
-                      className="rounded-md border border-slate-300 px-2 py-1 disabled:opacity-40 dark:border-slate-600"
-                    >
-                      Previous
-                    </button>
-                    <span>
-                      Page {currentPage} of {pageCount}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={currentPage >= pageCount}
-                      onClick={() => setPage(currentPage + 1)}
-                      className="rounded-md border border-slate-300 px-2 py-1 disabled:opacity-40 dark:border-slate-600"
-                    >
-                      Next
-                    </button>
-                  </span>
-                </div>
-              )}
             </div>
-
-            {tab === "actions" && selected && (
-              <aside className="hidden w-80 shrink-0 border-l border-slate-200 p-5 lg:block dark:border-slate-800">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-bold">HR action inspector</h3>
-                  <button
-                    type="button"
-                    aria-label="Close inspector"
-                    onClick={() => setSelectedId(null)}
-                  >
-                    <X className="h-4 w-4 text-slate-400" />
-                  </button>
-                </div>
-                <p className="mt-4 font-semibold">{selected.title}</p>
-                <div className="mt-2">
-                  <Badge tone={selected.tone}>{selected.stage}</Badge>
-                </div>
-                <div className="mt-4 flex gap-4 border-b border-slate-200 text-xs dark:border-slate-800">
-                  {(
-                    [
-                      ["overview", "Overview"],
-                      ["evidence", "Evidence"],
-                      ["approvals", "Approvals"],
-                      ["audit", "Audit trail"],
-                    ] as const
-                  ).map(([k, label]) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => setInspectorTab(k)}
-                      className={`border-b-2 pb-2 font-semibold ${
-                        inspectorTab === k
-                          ? "border-navy-600 text-navy-900 dark:text-white"
-                          : "border-transparent text-slate-500"
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-
-                {inspectorTab === "overview" && (
-                  <>
-                    <p className="mt-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-500 dark:bg-slate-800/50">
-                      Worker personal documents are not exposed in this summary.
-                    </p>
-                    <dl className="mt-4 space-y-3 text-sm">
-                      <Row label="Case reference" value={selected.id} />
-                      <Row label="Worker" value={selected.employeeName} />
-                      <Row label="Workflow" value={selected.workflow} />
-                      {selected.detail.map((d) => (
-                        <Row key={d.label} label={d.label} value={d.value} />
-                      ))}
-                    </dl>
-                  </>
-                )}
-                {inspectorTab === "evidence" && (
-                  <p className="mt-4 text-sm text-slate-500">
-                    No documents are attached to this case type. Evidence
-                    bundles and manifests are managed in the{" "}
-                    <a
-                      className="font-semibold text-navy-700 underline"
-                      href="/admin/evidence"
-                    >
-                      Evidence console
-                    </a>
-                    .
-                  </p>
-                )}
-                {inspectorTab === "approvals" && (
-                  <div className="mt-4 space-y-2 text-sm">
-                    <Row label="Current stage" value={selected.stage} />
-                    <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600 dark:bg-slate-800/50">
-                      {selected.approvalGate}
-                    </p>
-                  </div>
-                )}
-                {inspectorTab === "audit" && (
-                  <p className="mt-4 text-sm text-slate-500">
-                    Every state change on this case is written to the
-                    append-only audit log. Review it in{" "}
-                    <a
-                      className="font-semibold text-navy-700 underline"
-                      href="/admin/audit-events"
-                    >
-                      Audit Events
-                    </a>
-                    .
-                  </p>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTab(selected.caseTab);
-                    setSelectedId(null);
-                  }}
-                  className="mt-5 w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold dark:border-slate-600"
-                >
-                  Open case
-                </button>
-              </aside>
-            )}
           </div>
         </>
       )}
-    </div>
-  );
-}
-
-function Row({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex justify-between gap-3">
-      <dt className="text-slate-500">{label}</dt>
-      <dd className="break-all text-right font-semibold">{value}</dd>
     </div>
   );
 }
