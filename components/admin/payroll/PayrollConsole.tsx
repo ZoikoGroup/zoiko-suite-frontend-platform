@@ -67,6 +67,7 @@ import {
 } from "@/app/admin/payroll/payment-actions";
 import {
   BACKEND_GAPS,
+  toleranceNote,
   type ReconView,
   STATE_TEXT,
   cycleStages,
@@ -86,6 +87,7 @@ import { formatDate, formatDateTime } from "@/lib/format";
 import { humanizeCode } from "@/lib/humanize";
 import { FilingsPanel } from "./FilingsPanel";
 import { TranslationPanel } from "./TranslationPanel";
+import { EngineBoundaryPanel } from "./EngineBoundaryPanel";
 
 type Tab =
   | "runs"
@@ -207,7 +209,11 @@ function ApprovalPanel({ runId }: { runId: string | null }) {
       <h3 className="font-semibold">Signatures on this calculation</h3>
       <p className="text-xs text-slate-500">
         Snapshot version {a.calculation_version || "—"} · hash{" "}
-        <code>{a.calculation_hash ? a.calculation_hash.slice(0, 16) + "…" : "none yet"}</code>{" "}
+        <code>
+          {a.calculation_hash
+            ? a.calculation_hash.slice(0, 16) + "…"
+            : "none yet"}
+        </code>{" "}
         · {a.approvals_collected} of {a.required_approvals} required signatures
         {a.rejected ? " · REJECTED: recalculate before approval" : ""}
         {a.complete ? " · complete: the run can be finalized" : ""}
@@ -232,7 +238,8 @@ function ApprovalPanel({ runId }: { runId: string | null }) {
                 <td>{x.approver_id}</td>
                 <td>{x.decision === "APPROVE" ? "Approved" : "Rejected"}</td>
                 <td>
-                  {x.amount} {x.currency} ({x.amount_basis.replaceAll("_", " ").toLowerCase()})
+                  {x.amount} {x.currency} (
+                  {x.amount_basis.replaceAll("_", " ").toLowerCase()})
                 </td>
                 <td>{x.decision_basis}</td>
                 <td>{x.decided_at}</td>
@@ -244,7 +251,8 @@ function ApprovalPanel({ runId }: { runId: string | null }) {
       )}
       {older > 0 && (
         <p className="text-xs text-slate-400">
-          {older} signature(s) on an earlier calculation are kept on record and no longer count.
+          {older} signature(s) on an earlier calculation are kept on record and
+          no longer count.
         </p>
       )}
       {canSign ? (
@@ -275,7 +283,8 @@ function ApprovalPanel({ runId }: { runId: string | null }) {
         </div>
       ) : (
         <p className="text-xs text-slate-500">
-          Signatures are taken only while the run is calculated and not finalized.
+          Signatures are taken only while the run is calculated and not
+          finalized.
         </p>
       )}
       {notice && (
@@ -293,9 +302,10 @@ function ApprovalPanel({ runId }: { runId: string | null }) {
 
 /** Recorded events for the selected run, and which countries have a rule manifest in force. */
 function AuditPanel({ runId }: { runId: string | null }) {
-  const [view, setView] = useState<
-    { key: string | null; data: AuditView } | null
-  >(null);
+  const [view, setView] = useState<{
+    key: string | null;
+    data: AuditView;
+  } | null>(null);
   useEffect(() => {
     let live = true;
     void loadAuditAction(runId).then((data) => {
@@ -316,11 +326,15 @@ function AuditPanel({ runId }: { runId: string | null }) {
       <section>
         <h3 className="mb-2 font-semibold">Run audit trail</h3>
         {!runId ? (
-          <p className="text-slate-500">Select a run to see what was recorded for it.</p>
+          <p className="text-slate-500">
+            Select a run to see what was recorded for it.
+          </p>
         ) : !d.audit ? (
           <p className="text-slate-500">The audit trail could not be read.</p>
         ) : d.audit.entries.length === 0 ? (
-          <p className="text-slate-500">Nothing is recorded for this run yet.</p>
+          <p className="text-slate-500">
+            Nothing is recorded for this run yet.
+          </p>
         ) : (
           <table className="w-full text-left text-xs">
             <thead>
@@ -357,7 +371,9 @@ function AuditPanel({ runId }: { runId: string | null }) {
         {!d.coverage ? (
           <p className="text-slate-500">Coverage could not be read.</p>
         ) : d.coverage.entries.length === 0 ? (
-          <p className="text-slate-500">No jurisdiction has a rule manifest or a run yet.</p>
+          <p className="text-slate-500">
+            No jurisdiction has a rule manifest or a run yet.
+          </p>
         ) : (
           <table className="w-full text-left text-xs">
             <thead>
@@ -372,7 +388,9 @@ function AuditPanel({ runId }: { runId: string | null }) {
               {d.coverage.entries.map((c) => (
                 <tr key={c.jurisdiction_id}>
                   <td>{c.jurisdiction_id}</td>
-                  <td>{c.covered ? "In force" : "Not in force"} — {c.status}</td>
+                  <td>
+                    {c.covered ? "In force" : "Not in force"} — {c.status}
+                  </td>
                   <td>
                     {c.effective_manifests} / {c.manifest_count}
                   </td>
@@ -509,7 +527,10 @@ function ReconciliationPanel({
         <ul className="grid gap-1 text-xs md:grid-cols-2">
           {latest.assertions.map((a) => (
             <li key={a.name} className="flex justify-between gap-2">
-              <span>{humanizeCode(a.name)}</span>
+              <span>
+                {humanizeCode(a.name)}
+                {toleranceNote(a)}
+              </span>
               <GatePill
                 state={a.matched ? "passed" : "blocked"}
                 label={a.matched ? "Matched" : "Differs"}
@@ -1698,8 +1719,12 @@ export function PayrollConsole({
                 </div>
               ))}
 
-            {tab === "filings" && <FilingsPanel run={run} viewerId={viewerId} />}
-            {tab === "audit" && <AuditPanel runId={run?.payroll_run_id ?? null} />}
+            {tab === "filings" && (
+              <FilingsPanel run={run} viewerId={viewerId} />
+            )}
+            {tab === "audit" && (
+              <AuditPanel runId={run?.payroll_run_id ?? null} />
+            )}
             {tab === "payments" && (
               <PaymentsPanel
                 run={run}
@@ -2163,6 +2188,8 @@ export function PayrollConsole({
           </Card>
         </aside>
       </div>
+
+      <EngineBoundaryPanel />
 
       <details className="rounded-lg border border-slate-200 p-4 text-xs text-slate-500 dark:border-slate-800">
         <summary className="cursor-pointer font-semibold text-slate-600">

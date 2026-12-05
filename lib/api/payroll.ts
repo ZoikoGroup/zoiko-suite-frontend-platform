@@ -832,6 +832,39 @@ export async function getRunAuditTrail(
 }
 
 /** GET /v1/payroll/coverage */
+/** GET /v1/payroll/engine: how this deployment splits orchestration from the calculation engine (D01, D03). */
+export type EngineBoundary = {
+  orchestration: { service: string; owns: string[] };
+  calculation_engine: {
+    service: string;
+    mode: string;
+    certified_declared: boolean;
+    statutory_amounts: string;
+    warning?: string;
+  };
+  reconciliation: { tolerance: string; exact: boolean; basis: string };
+  approvals: {
+    required_signers: number;
+    calculation_digest_format: string;
+    signing: string;
+  };
+  open_decisions: string[];
+  note: string;
+};
+
+export async function getEngineBoundary(
+  identity?: Identity,
+): Promise<ApiResult<EngineBoundary>> {
+  const base = payrollRunUrl();
+  return fetchDomainService<EngineBoundary, EngineBoundary>(
+    `${base}/v1/payroll/engine`,
+    base,
+    "payroll-run-svc",
+    identity,
+    (d) => d,
+  );
+}
+
 export async function getCoverage(
   identity?: Identity,
 ): Promise<ApiResult<Coverage>> {
@@ -1061,7 +1094,21 @@ export type ReconRun = {
   run_ref_id: string;
   outcome: "MATCHED" | "BREAK" | string;
   population_hash: string;
-  assertions: { name: string; control: string; matched: boolean }[];
+  assertions: {
+    name: string;
+    control: string;
+    matched: boolean;
+    /** Absolute tolerance applied (D03); "0.0000" is an exact comparison. */
+    tolerance?: string;
+    lines?: {
+      key: string;
+      expected: string;
+      actual: string;
+      matches: boolean;
+      within_tolerance?: boolean;
+      difference?: string;
+    }[];
+  }[];
   exception_count: number;
   executed_by: string;
   executed_at: string;

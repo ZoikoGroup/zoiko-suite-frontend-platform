@@ -461,5 +461,23 @@ export const STATE_TEXT: Record<GateState, string> = {
 
 /** Backend work the spec needs that does not exist yet, for the handoff and the page footer. */
 export const BACKEND_GAPS: string[] = [
+  "Payslip delivery and authorized payslip download (spec AT-20): payslips are calculated and listed, but no delivery or download service exists.",
+  "A single release command (spec POST …/release): payment release is split across payment approval, hand-off to Banking and settlement.",
+  "A cryptographic signature on the calculation digest (open decision D03): signers' receipts are bound to the digest, which is not signed itself.",
   "Validate and reconcile commands, and a signed reconciliation result.",
 ];
+
+/**
+ * A short note for a reconciliation assertion that used the approved tolerance (D03).
+ * Differences inside the tolerance still match, and are always counted here so they are
+ * never silent. Empty when the comparison was exact and nothing needed it.
+ */
+export function toleranceNote(a: {
+  tolerance?: string;
+  lines?: { within_tolerance?: boolean; difference?: string }[];
+}): string {
+  const within = (a.lines ?? []).filter((l) => l.within_tolerance);
+  if (within.length === 0) return "";
+  const diffs = within.map((l) => l.difference).join(", ");
+  return ` (${within.length} line${within.length === 1 ? "" : "s"} within tolerance ${a.tolerance}: difference ${diffs})`;
+}

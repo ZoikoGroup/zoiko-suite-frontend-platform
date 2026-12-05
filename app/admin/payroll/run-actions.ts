@@ -22,6 +22,8 @@ import {
   getRunAuditTrail,
   getRunFilings,
   getRunTranslation,
+  getEngineBoundary,
+  type EngineBoundary,
   type RunTranslation,
   type RunFilings,
   type Coverage,
@@ -376,6 +378,17 @@ export async function loadRunDetailAction(runId: string): Promise<RunDetail> {
             .join(" · ")
         : undefined,
   };
+}
+
+export async function loadEngineBoundaryAction(): Promise<
+  { ok: true; data: EngineBoundary } | { ok: false; message: string }
+> {
+  const identity = await identityOrNull();
+  if (!identity) return { ok: false, message: EXPIRED.message };
+  const res = await getEngineBoundary(identity);
+  return res.ok
+    ? { ok: true, data: res.data }
+    : { ok: false, message: res.error.message };
 }
 
 // ─── Reporting-currency translation (rates from the tenant registry) ─────────
