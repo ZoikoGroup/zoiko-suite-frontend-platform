@@ -15,11 +15,17 @@ import {
 } from "@/lib/api/hr";
 import {
   assignWorkforceAction,
+  createWorkforceHandoff,
   getWorkforceAction,
   listWorkforceActions,
   listWorkforceAudit,
+  listWorkforceHandoffAudit,
+  listWorkforceHandoffs,
   registerWorkforceAction,
+  retryWorkforceHandoff,
   transitionWorkforceAction,
+  type WorkforceHandoff,
+  type WorkforceHandoffReceipt,
   type WorkforcePermitted,
   type WorkforceReceipt,
   type WorkforceState,
@@ -92,6 +98,21 @@ function describeRefusal(error: ApiError): string {
       return "You are not authorised to do that on this action.";
     case "authz_unavailable":
       return "Authorisation could not be checked, so nothing was done. Try again shortly.";
+    case "action_not_completed":
+      return "HR has not completed this action yet, so there is nothing to hand off.";
+    case "handoff_exists":
+      return "This action was already handed off. Reload to see where it stands.";
+    case "handoff_invalid_transition":
+      return "The handoff has already moved on. Reload to see where it stands.";
+    case "not_handoff_type":
+      return "This kind of action is not handed off to Payroll.";
+    case "no_employee_link":
+      return "This action has no employee link, so there is nobody to hand off.";
+    case "no_completion_record":
+    case "source_event_mismatch":
+      return "The HR decision this handoff depends on could not be confirmed. Nothing was sent.";
+    case "handoff_not_found":
+      return "That handoff no longer exists in your scope.";
     case "action_not_found":
       return "That action no longer exists in your scope.";
   }
@@ -296,5 +317,103 @@ export async function loadWorkforceDetailAction(
     ok: true,
     permitted: detail.data.permitted_actions,
     receipts: audit.data,
+  };
+}
+
+export type WorkforceHandoffRead =
+  | {
+      ok: true;
+      /** null when the action has not been handed off yet. */
+      handoff: WorkforceHandoff | null;
+      receipts: WorkforceHandoffReceipt[];
+    }
+  | { ok: false; message: string };
+
+/** The handoff of one action and its receipt trail, for the drawer. */
+export async function loadHandoffAction(
+  actionId: string,
+): Promise<WorkforceHandoffRead> {
+  const identity = await identityOrNull();
+  if (!identity) return { ok: false, message: EXPIRED.message };
+  const entityId = identity.legalEntityId;
+  if (!entityId)
+    return { ok: false, message: "No legal entity in your session." };
+  const list = await listWorkforceHandoffs(entityId, identity, { actionId });
+  if (!list.ok) return { ok: false, message: describeRefusal(list.error) };
+  const handoff = list.data[0] ?? null;
+  if (!handoff) return { ok: true, handoff: null, receipts: [] };
+  const audit = await listWorkforceHandoffAudit(handoff.handoff_id, identity);
+  if (!audit.ok) return { ok: false, message: describeRefusal(audit.error) };
+  return { ok: true, handoff, receipts: audit.data };
+}
+
+/**
+ * Hand a completed action to Payroll. `attemptKey` identifies THIS request, so a
+ * double click or a retry after a lost response replays it instead of sending
+ * twice. HR completion is untouched: this only publishes it.
+ */
+export async function requestHandoffAction(input: {
+  actionId: string;
+  version: number;
+  attemptKey: string;
+}): Promise<WorkforceActionResult> {
+  const identity = await identityOrNull();
+  if (!identity) return EXPIRED;
+  if (!input.attemptKey)
+    return {
+      ok: false,
+      message: "The request has no identity; reload and try again.",
+    };
+  const res = await createWorkforceHandoff(
+    {
+      action_id: input.actionId,
+      destination: "PAYROLL",
+      version: input.version,
+    },
+    input.attemptKey,
+    identity,
+  );
+  if (!res.ok) {
+    if (refusalCode(res.error) === "version_conflict") refresh();
+    return { ok: false, message: describeRefusal(res.error) };
+  }
+  refresh();
+  return {
+    ok: true,
+    message: res.data.replayed
+      ? "Already sent: this request had been recorded."
+      : "Sent to Payroll. It is not complete until Payroll answers.",
+  };
+}
+
+/** Send a rejected handoff again. Only a rejected handoff can be retried. */
+export async function retryHandoffAction(input: {
+  handoffId: string;
+  expectedVersion: number;
+  attemptKey: string;
+}): Promise<WorkforceActionResult> {
+  const identity = await identityOrNull();
+  if (!identity) return EXPIRED;
+  if (!input.attemptKey)
+    return {
+      ok: false,
+      message: "The request has no identity; reload and try again.",
+    };
+  const res = await retryWorkforceHandoff(
+    input.handoffId,
+    { expected_version: input.expectedVersion },
+    input.attemptKey,
+    identity,
+  );
+  if (!res.ok) {
+    if (refusalCode(res.error) === "version_conflict") refresh();
+    return { ok: false, message: describeRefusal(res.error) };
+  }
+  refresh();
+  return {
+    ok: true,
+    message: res.data.replayed
+      ? "Already sent again: this request had been recorded."
+      : `Sent to Payroll again (attempt ${res.data.handoff.attempts}).`,
   };
 }

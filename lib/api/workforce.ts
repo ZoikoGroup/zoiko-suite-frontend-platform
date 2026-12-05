@@ -268,3 +268,137 @@ export async function getWorkforceSummary(
     query: { entity_ids: entityIds.join(",") },
   });
 }
+
+// ─── Cross-domain handoff (spec J06, AT-14) ──────────────────────────────────
+// A completed HR action is published to Payroll. HR completion and Payroll's
+// acknowledgement are separate facts: the action stays COMPLETED and the handoff
+// has its own state. Field names are the Go service's own
+// (internal/domain/handoff.go).
+
+export type WorkforceHandoffState = "PENDING" | "ACKNOWLEDGED" | "REJECTED";
+
+export type WorkforceHandoff = {
+  handoff_id: string;
+  legal_entity_id: string;
+  action_id: string;
+  action_type: WorkforceActionType;
+  employee_id?: string;
+  destination: "PAYROLL";
+  /** The receipt that recorded the HR decision being published. */
+  source_event_id: string;
+  action_version: number;
+  handoff_state: WorkforceHandoffState;
+  attempts: number;
+  ack_ref?: string;
+  /** A fixed code, never free text; present only on a rejection. */
+  reason_code?: string;
+  requested_by: string;
+  acknowledged_by?: string;
+  acknowledged_at?: string;
+  privacy_class: "INTERNAL" | "RESTRICTED" | "PRIVILEGED";
+  row_version: number;
+  created_at: string;
+  updated_at: string;
+  redacted?: boolean;
+};
+
+export type WorkforceHandoffReceipt = {
+  seq: number;
+  receipt_id: string;
+  handoff_id: string;
+  kind: "REQUESTED" | "ACKNOWLEDGED" | "REJECTED" | "RETRIED";
+  from_state?: WorkforceHandoffState;
+  to_state: WorkforceHandoffState;
+  actor_id: string;
+  ack_ref?: string;
+  reason_code?: string;
+  policy_version: string;
+  resulting_version: number;
+  occurred_at: string;
+};
+
+export type WorkforceHandoffResult = {
+  handoff: WorkforceHandoff;
+  receipt: WorkforceHandoffReceipt;
+  replayed: boolean;
+};
+
+export async function listWorkforceHandoffs(
+  entityId: string,
+  identity?: Identity,
+  filter: { actionId?: string; state?: WorkforceHandoffState } = {},
+): Promise<ApiResult<WorkforceHandoff[]>> {
+  const res = await apiGet<{ items?: WorkforceHandoff[] }>(
+    "workforceConsole",
+    "/v1/workforce/handoffs",
+    {
+      identity,
+      query: {
+        entity_id: entityId,
+        action_id: filter.actionId,
+        state: filter.state,
+        limit: 100,
+      },
+    },
+  );
+  if (!res.ok) return res;
+  return { ok: true, data: res.data.items ?? [] };
+}
+
+export async function listWorkforceHandoffAudit(
+  id: string,
+  identity?: Identity,
+): Promise<ApiResult<WorkforceHandoffReceipt[]>> {
+  const out: WorkforceHandoffReceipt[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const res = await apiGet<{
+      items?: WorkforceHandoffReceipt[];
+      next_cursor?: string;
+    }>(
+      "workforceConsole",
+      `/v1/workforce/handoffs/${encodeURIComponent(id)}/audit`,
+      { identity, query: { cursor, limit: 100 } },
+    );
+    if (!res.ok) return res;
+    out.push(...(res.data.items ?? []));
+    cursor = res.data.next_cursor || undefined;
+    if (!cursor) break;
+  }
+  return { ok: true, data: out };
+}
+
+export async function createWorkforceHandoff(
+  body: { action_id: string; destination: "PAYROLL"; version: number },
+  key: string,
+  identity?: Identity,
+): Promise<ApiResult<WorkforceHandoffResult>> {
+  return apiPost<WorkforceHandoffResult>(
+    "workforceConsole",
+    "/v1/workforce/handoffs",
+    body,
+    {
+      identity,
+      idempotencyKey: key,
+      purposeContext: "workforce.handoff.request",
+    },
+  );
+}
+
+export async function retryWorkforceHandoff(
+  id: string,
+  body: { expected_version: number },
+  key: string,
+  identity?: Identity,
+): Promise<ApiResult<WorkforceHandoffResult>> {
+  return apiPost<WorkforceHandoffResult>(
+    "workforceConsole",
+    `/v1/workforce/handoffs/${encodeURIComponent(id)}/retry`,
+    body,
+    {
+      identity,
+      idempotencyKey: key,
+      purposeContext: "workforce.handoff.retry",
+    },
+  );
+}

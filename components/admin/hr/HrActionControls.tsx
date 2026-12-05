@@ -17,6 +17,8 @@ import {
   type RegisterRow,
 } from "@/lib/hr-console";
 import { formatDateTime } from "@/lib/format";
+import { canOfferHandoff } from "@/lib/hr-handoff";
+import { HrHandoffPanel } from "./HrHandoffPanel";
 
 const MOVE_LABEL: Record<ActionState, string> = {
   OPEN: "Reopen",
@@ -322,6 +324,8 @@ export function HrActionControls({
           </p>
         )}
       </div>
+
+      {canOfferHandoff(row) && <HrHandoffPanel row={row} />}
     </div>
   );
 }

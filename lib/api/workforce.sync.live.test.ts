@@ -89,7 +89,7 @@ describe.skipIf(!live)("register sync against real source services", () => {
         registrationBody(row, entity, "UTC"),
         ann,
       );
-      expect(res.ok, `register ${row.type} ${row.sourceRef}`).toBe(true);
+      expect(res.ok, `register ${row.category} ${row.sourceRef}`).toBe(true);
     }
 
     // Second pass: everything is in the register, so nothing is left to do.
