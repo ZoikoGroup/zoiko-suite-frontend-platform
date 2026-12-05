@@ -21,6 +21,8 @@ import {
   getPaymentSettlement,
   getRunAuditTrail,
   getRunFilings,
+  getRunTranslation,
+  type RunTranslation,
   type RunFilings,
   type Coverage,
   type RunAuditTrail,
@@ -246,7 +248,9 @@ export async function loadApprovalsAction(
   const identity = await identityOrNull();
   if (!identity) return { ok: false, message: EXPIRED.message };
   const res = await getRunApprovals(runId, identity);
-  return res.ok ? { ok: true, data: res.data } : { ok: false, message: res.error.message };
+  return res.ok
+    ? { ok: true, data: res.data }
+    : { ok: false, message: res.error.message };
 }
 
 /** Sign or reject the snapshot the signer looked at. The service enforces who may sign. */
@@ -261,7 +265,11 @@ export async function decideRunApprovalAction(
   if (!reason.trim()) return { ok: false, message: "A reason is required." };
   const res = await decideRunApproval(
     runId,
-    { decision, expected_calculation_hash: calculationHash, reason: reason.trim() },
+    {
+      decision,
+      expected_calculation_hash: calculationHash,
+      reason: reason.trim(),
+    },
     identity,
   );
   if (!res.ok) return { ok: false, message: res.error.message };
@@ -277,11 +285,18 @@ export async function decideRunApprovalAction(
 }
 
 export type AuditView =
-  | { ok: true; audit: RunAuditTrail | null; coverage: Coverage | null; note?: string }
+  | {
+      ok: true;
+      audit: RunAuditTrail | null;
+      coverage: Coverage | null;
+      note?: string;
+    }
   | { ok: false; message: string };
 
 /** The run's recorded events and the country coverage register, read on demand. */
-export async function loadAuditAction(runId: string | null): Promise<AuditView> {
+export async function loadAuditAction(
+  runId: string | null,
+): Promise<AuditView> {
   const identity = await identityOrNull();
   if (!identity) return { ok: false, message: EXPIRED.message };
   const [audit, coverage] = await Promise.all([
@@ -363,6 +378,21 @@ export async function loadRunDetailAction(runId: string): Promise<RunDetail> {
   };
 }
 
+// ─── Reporting-currency translation (rates from the tenant registry) ─────────
+
+export async function loadTranslationAction(
+  runId: string,
+): Promise<
+  { ok: true; data: RunTranslation } | { ok: false; message: string }
+> {
+  const identity = await identityOrNull();
+  if (!identity) return { ok: false, message: EXPIRED.message };
+  const res = await getRunTranslation(runId, identity);
+  return res.ok
+    ? { ok: true, data: res.data }
+    : { ok: false, message: res.error.message };
+}
+
 // ─── Statutory filings (filing-tracker-svc, linked to the run) ───────────────
 
 /** The run's filings, read through payroll-run-svc. */
@@ -372,7 +402,9 @@ export async function loadFilingsAction(
   const identity = await identityOrNull();
   if (!identity) return { ok: false, message: EXPIRED.message };
   const res = await getRunFilings(runId, identity);
-  return res.ok ? { ok: true, data: res.data } : { ok: false, message: res.error.message };
+  return res.ok
+    ? { ok: true, data: res.data }
+    : { ok: false, message: res.error.message };
 }
 
 /**
@@ -398,8 +430,12 @@ export async function registerFilingAction(input: {
     dueDate: input.dueDate.trim(),
   };
   if (!f.jurisdictionId || !f.filingAuthority || !f.filingType || !f.periodKey)
-    return { ok: false, message: "Jurisdiction, authority, filing type and period are required." };
-  if (!DATE.test(f.dueDate)) return { ok: false, message: "The due date must be YYYY-MM-DD." };
+    return {
+      ok: false,
+      message: "Jurisdiction, authority, filing type and period are required.",
+    };
+  if (!DATE.test(f.dueDate))
+    return { ok: false, message: "The due date must be YYYY-MM-DD." };
   const res = await createFilingRequirement({
     identity,
     ...f,
@@ -408,7 +444,10 @@ export async function registerFilingAction(input: {
   });
   if (!res.ok) return { ok: false, message: res.error.message };
   refresh();
-  return { ok: true, message: `Filing ${f.filingType} to ${f.filingAuthority} registered against this run.` };
+  return {
+    ok: true,
+    message: `Filing ${f.filingType} to ${f.filingAuthority} registered against this run.`,
+  };
 }
 
 /** Record that the filing was sent, with the submission reference and optional evidence. */
@@ -419,11 +458,21 @@ export async function submitFilingAction(input: {
 }): Promise<RunActionState> {
   const identity = await identityOrNull();
   if (!identity) return EXPIRED;
-  if (!input.reference.trim()) return { ok: false, message: "A submission reference is required." };
-  const res = await submitFiling(input.filingId, input.reference.trim(), identity, input.evidenceRef?.trim() || undefined);
+  if (!input.reference.trim())
+    return { ok: false, message: "A submission reference is required." };
+  const res = await submitFiling(
+    input.filingId,
+    input.reference.trim(),
+    identity,
+    input.evidenceRef?.trim() || undefined,
+  );
   if (!res.ok) return { ok: false, message: res.error.message };
   refresh();
-  return { ok: true, message: "Recorded as sent. It stays awaiting until the authority's answer is recorded." };
+  return {
+    ok: true,
+    message:
+      "Recorded as sent. It stays awaiting until the authority's answer is recorded.",
+  };
 }
 
 /** Record the authority's answer: an acknowledgement or a rejection. */
@@ -440,7 +489,10 @@ export async function respondFilingAction(input: {
   if (!text)
     return {
       ok: false,
-      message: input.decision === "CONFIRM" ? "The acknowledgement reference is required." : "The rejection reason is required.",
+      message:
+        input.decision === "CONFIRM"
+          ? "The acknowledgement reference is required."
+          : "The rejection reason is required.",
     };
   const res =
     input.decision === "CONFIRM"

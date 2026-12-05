@@ -335,7 +335,8 @@ export type RunFilingSummary = {
   rejected: number;
   not_submitted: number;
   overdue: number;
-  state: "NONE_REGISTERED" | "COMPLETE" | "AWAITING_AUTHORITY" | "ACTION_REQUIRED";
+  state:
+    "NONE_REGISTERED" | "COMPLETE" | "AWAITING_AUTHORITY" | "ACTION_REQUIRED";
 };
 
 /** GET /v1/payroll/runs/{id}/filings: filings registered against the run in filing-tracker-svc. */
@@ -357,6 +358,71 @@ export async function getRunFilings(
     "payroll-run-svc",
     identity,
     (d) => ({ ...d, filings: d.filings ?? [] }),
+  );
+}
+
+/** Amounts as exact decimal strings (never floats). */
+export type TranslationAmounts = {
+  total_gross_pay: string;
+  total_net_pay: string;
+  total_tax_deductions: string;
+  total_other_deductions: string;
+  total_employer_contributions?: string;
+};
+
+export type TranslationStatus =
+  | "NOT_CONFIGURED"
+  | "POLICY_INVALID"
+  | "LOCAL_CURRENCY_UNKNOWN"
+  | "MIXED_CURRENCY"
+  | "SAME_CURRENCY"
+  | "RATE_MISSING"
+  | "REFUSED"
+  | "UNAVAILABLE"
+  | "TRANSLATED";
+
+/** GET /v1/payroll/runs/{id}/translation: the reporting-currency view (spec F10, AT-10). */
+export type RunTranslation = {
+  payroll_run_id: string;
+  local_currency?: string;
+  local: TranslationAmounts;
+  reporting_currency?: string;
+  valuation_date?: string;
+  status: TranslationStatus;
+  reason: string;
+  policy: { rate_type?: string; date_basis?: string; set_name?: string };
+  rate?: {
+    rate: string;
+    method: string;
+    formula: string;
+    rate_type: string;
+    market_date: string;
+    components: {
+      observation_id: string;
+      source_id: string;
+      set_id: string;
+      set_version: number;
+      market_date: string;
+      direction: string;
+    }[];
+  };
+  translated?: TranslationAmounts;
+  rounding: string;
+  presentation_only: boolean;
+  note: string;
+};
+
+export async function getRunTranslation(
+  runId: string,
+  identity?: Identity,
+): Promise<ApiResult<RunTranslation>> {
+  const base = payrollRunUrl();
+  return fetchDomainService<RunTranslation, RunTranslation>(
+    `${base}/v1/payroll/runs/${encodeURIComponent(runId)}/translation`,
+    base,
+    "payroll-run-svc",
+    identity,
+    (d) => d,
   );
 }
 
@@ -397,9 +463,19 @@ export async function getRunApprovals(
  */
 export async function decideRunApproval(
   runId: string,
-  body: { decision: "APPROVE" | "REJECT"; expected_calculation_hash: string; reason: string },
+  body: {
+    decision: "APPROVE" | "REJECT";
+    expected_calculation_hash: string;
+    reason: string;
+  },
   identity: Identity,
-): Promise<ApiResult<{ receipt: RunApprovalReceipt; approvals: RunApprovals; replayed: boolean }>> {
+): Promise<
+  ApiResult<{
+    receipt: RunApprovalReceipt;
+    approvals: RunApprovals;
+    replayed: boolean;
+  }>
+> {
   const base = payrollRunUrl();
   return fetchDomainServicePost<
     { receipt: RunApprovalReceipt; approvals: RunApprovals; replayed: boolean },
@@ -734,7 +810,11 @@ export type CoverageEntry = {
   status: string;
 };
 
-export type Coverage = { as_of: string; entries: CoverageEntry[]; note: string };
+export type Coverage = {
+  as_of: string;
+  entries: CoverageEntry[];
+  note: string;
+};
 
 /** GET /v1/payroll/runs/{id}/audit-trail */
 export async function getRunAuditTrail(

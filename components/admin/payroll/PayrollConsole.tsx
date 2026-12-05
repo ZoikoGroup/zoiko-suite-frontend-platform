@@ -85,6 +85,7 @@ import {
 import { formatDate, formatDateTime } from "@/lib/format";
 import { humanizeCode } from "@/lib/humanize";
 import { FilingsPanel } from "./FilingsPanel";
+import { TranslationPanel } from "./TranslationPanel";
 
 type Tab =
   | "runs"
@@ -1862,6 +1863,8 @@ export function PayrollConsole({
                     <dt className="text-slate-500">Last updated</dt>
                     <dd>{formatDateTime(run.updated_at)}</dd>
                   </dl>
+
+                  <TranslationPanel runId={run.payroll_run_id} />
 
                   <section>
                     <h3 className="mb-2 font-bold">Release gate checks</h3>

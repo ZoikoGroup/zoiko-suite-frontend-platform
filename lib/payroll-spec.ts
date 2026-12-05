@@ -462,5 +462,4 @@ export const STATE_TEXT: Record<GateState, string> = {
 /** Backend work the spec needs that does not exist yet, for the handoff and the page footer. */
 export const BACKEND_GAPS: string[] = [
   "Validate and reconcile commands, and a signed reconciliation result.",
-  "Reporting-currency translation with FX source and date.",
 ];
