@@ -9,6 +9,7 @@ import {
   type WorkforceActionResult,
   type WorkforceHandoffRead,
 } from "@/app/admin/hr/workforce-actions";
+import type { WorkforceHandoff } from "@/lib/api/workforce";
 import type { RegisterRow } from "@/lib/hr-console";
 import { describeHandoff, nextHandoffStep, reasonText } from "@/lib/hr-handoff";
 import { formatDateTime } from "@/lib/format";
@@ -23,7 +24,14 @@ const POLL_MS = 4000;
  * The buttons only offer what the handoff's state allows; the service still
  * re-checks authorisation, the version and every rule when a command arrives.
  */
-export function HrHandoffPanel({ row }: { row: RegisterRow }) {
+export function HrHandoffPanel({
+  row,
+  onRead,
+}: {
+  row: RegisterRow;
+  /** Told what the service holds, so the checklist line can show the same fact. */
+  onRead?: (actionId: string, handoff: WorkforceHandoff | null) => void;
+}) {
   const info = row.registered!;
   // Stored with the key it was read for, so a result for an older version or a
   // previous send is never shown as current and no state is set in the effect.
@@ -43,11 +51,14 @@ export function HrHandoffPanel({ row }: { row: RegisterRow }) {
   useEffect(() => {
     let cancelled = false;
     loadHandoffAction(info.actionId).then((read) => {
-      if (!cancelled) setLoaded({ key, actionId: info.actionId, read });
+      if (cancelled) return;
+      setLoaded({ key, actionId: info.actionId, read });
+      if (read.ok) onRead?.(info.actionId, read.handoff);
     });
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [info.actionId, key]);
   // The last result for THIS action stays on screen while a newer one loads, so
   // polling does not flash "Loading"; the buttons are off until it arrives.

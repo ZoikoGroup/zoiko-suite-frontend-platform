@@ -63,9 +63,9 @@ const DEFAULTS = {
   offboardingSeverance:       "http://127.0.0.1:8117",  // offboarding-severance-svc
   workforceCompliance:        "http://127.0.0.1:8118",  // workforce-compliance-svc
   workforceConsole:           "http://127.0.0.1:8193",  // workforce-console-svc
-  // Was 8139, colliding with migrationIntegrity below (which has a real
-  // container running locally; this one doesn't). Reassigned to a free port.
-  performanceReview:          "http://127.0.0.1:8182",  // performance-review-svc
+  // Compose publishes performance-review-svc on 8139. (8182 is
+  // reconciliation-engine-svc there, so this must not point at it.)
+  performanceReview:          "http://127.0.0.1:8139",  // performance-review-svc
 
   // ── BLOCK 6 · Legal, Corporate & Commercial ─────────────────────────────
   contracts:                  "http://127.0.0.1:8119",  // contract-lifecycle-svc
@@ -100,7 +100,7 @@ const DEFAULTS = {
   reconciliationIntel:        "http://127.0.0.1:8137",  // reconciliation-intelligence-svc
   reportingOrchestration:     "http://127.0.0.1:8194",  // reporting-orchestration-svc (compose host port; container 8138)
   decisionSupport:            "http://127.0.0.1:8154",  // decision-support-svc
-  migrationIntegrity:         "http://127.0.0.1:8139",  // migration-integrity-svc
+  migrationIntegrity:         "http://127.0.0.1:8195",  // migration-integrity-svc (compose host port; container 8139, since 8139 is performance-review-svc)
 
   // ── BLOCK 9 · Security & Trust ──────────────────────────────────────────
   mtlsManagement:             "http://127.0.0.1:8140",  // mtls-management-svc

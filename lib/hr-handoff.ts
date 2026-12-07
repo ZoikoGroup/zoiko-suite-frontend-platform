@@ -8,7 +8,7 @@ import type {
   WorkforceHandoff,
   WorkforceHandoffState,
 } from "@/lib/api/workforce";
-import type { RegisterRow } from "@/lib/hr-console";
+import type { ChecklistItem, RegisterRow } from "@/lib/hr-console";
 
 export type HandoffTone = "neutral" | "warning" | "success" | "danger";
 
@@ -97,4 +97,29 @@ export type HandoffStep = "request" | "retry" | "none";
 export function nextHandoffStep(h: WorkforceHandoff | null): HandoffStep {
   if (!h) return "request";
   return h.handoff_state === "REJECTED" ? "retry" : "none";
+}
+
+/**
+ * The "Payroll handoff" line of the readiness checklist, from the handoff the
+ * service actually holds. `handoff` is undefined until it has been read; the
+ * line then stays "not read" rather than guessing. Only a Payroll answer counts
+ * as clear: a pending or missing handoff is never shown as done.
+ */
+export function handoffChecklistItem(
+  row: RegisterRow,
+  handoff: WorkforceHandoff | null | undefined,
+): ChecklistItem {
+  const label = "Payroll handoff";
+  if (!row.registered)
+    return { label, status: "not_read", text: "Not read here" };
+  if (row.state !== "COMPLETED")
+    return { label, status: "not_read", text: "After HR completes it" };
+  if (handoff === undefined)
+    return { label, status: "not_read", text: "Not read here" };
+  const view = describeHandoff(handoff);
+  return {
+    label,
+    status: handoff?.handoff_state === "ACKNOWLEDGED" ? "clear" : "attention",
+    text: view.label,
+  };
 }

@@ -4,6 +4,7 @@ import type { RegisterRow } from "@/lib/hr-console";
 import {
   canOfferHandoff,
   describeHandoff,
+  handoffChecklistItem,
   nextHandoffStep,
   reasonText,
 } from "@/lib/hr-handoff";
@@ -146,5 +147,37 @@ describe("nextHandoffStep", () => {
     expect(nextHandoffStep(handoff({ handoff_state: "ACKNOWLEDGED" }))).toBe(
       "none",
     );
+  });
+});
+
+describe("handoffChecklistItem", () => {
+  it("says not read until the handoff has been read", () => {
+    expect(handoffChecklistItem(row(), undefined).status).toBe("not_read");
+  });
+  it("is not applicable before HR completes the action", () => {
+    const i = handoffChecklistItem(row({ state: "IN_PROGRESS" }), null);
+    expect(i.status).toBe("not_read");
+    expect(i.text).toMatch(/completes/);
+  });
+  it("never shows a missing or pending handoff as clear", () => {
+    expect(handoffChecklistItem(row(), null).status).toBe("attention");
+    expect(handoffChecklistItem(row(), handoff()).status).toBe("attention");
+    expect(
+      handoffChecklistItem(row(), handoff({ handoff_state: "REJECTED" }))
+        .status,
+    ).toBe("attention");
+  });
+  it("is clear only once Payroll acknowledged", () => {
+    const i = handoffChecklistItem(
+      row(),
+      handoff({ handoff_state: "ACKNOWLEDGED" }),
+    );
+    expect(i.status).toBe("clear");
+    expect(i.text).toBe("Acknowledged by Payroll");
+  });
+  it("leaves an unregistered row as not read", () => {
+    expect(
+      handoffChecklistItem(row({ registered: undefined }), undefined).status,
+    ).toBe("not_read");
   });
 });

@@ -639,7 +639,18 @@ export function mergeWithRegister(
         },
         { label: "Registered", value: a.created_at },
       ],
-      checklist: [],
+      // The source record is no longer open, so no alert lines are known; the
+      // Payroll handoff is still a fact the console can read for this action.
+      checklist:
+        (category === "onboarding" || category === "leave") && a.employee_id
+          ? [
+              {
+                label: "Payroll handoff",
+                status: "not_read",
+                text: "Not read here",
+              },
+            ]
+          : [],
       sourceService: a.source_service,
       sourceRef: a.source_ref,
       privacy: a.privacy_class,

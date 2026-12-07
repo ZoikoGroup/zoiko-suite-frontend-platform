@@ -17,6 +17,8 @@ import {
 import { formatDate } from "@/lib/format";
 import { HrActionControls } from "@/components/admin/hr/HrActionControls";
 import { syncRegisterAction } from "@/app/admin/hr/workforce-actions";
+import type { WorkforceHandoff } from "@/lib/api/workforce";
+import { handoffChecklistItem } from "@/lib/hr-handoff";
 
 const PAGE_SIZE = 8;
 
@@ -88,6 +90,10 @@ export function HrActionRegister({
   const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // What the service holds for each handoff the drawer has read.
+  const [handoffs, setHandoffs] = useState<
+    Record<string, WorkforceHandoff | null>
+  >({});
   const [syncing, startSync] = useTransition();
   const [syncNotice, setSyncNotice] = useState<{
     ok: boolean;
@@ -436,20 +442,31 @@ export function HrActionRegister({
               <>
                 <h4 className="mt-5 text-sm font-bold">Readiness checklist</h4>
                 <ul className="mt-2 divide-y divide-slate-100 text-sm dark:divide-slate-800">
-                  {selected.checklist.map((c) => (
-                    <li
-                      key={c.label}
-                      className="flex items-center justify-between py-2"
-                    >
-                      <span>{c.label}</span>
-                      <Badge tone={CHECK_TONE[c.status]}>
-                        <span aria-hidden="true" className="mr-1">
-                          {CHECK_MARK[c.status]}
-                        </span>
-                        {c.text}
-                      </Badge>
-                    </li>
-                  ))}
+                  {selected.checklist
+                    .map((item) =>
+                      item.label === "Payroll handoff"
+                        ? handoffChecklistItem(
+                            selected,
+                            selected.registered
+                              ? handoffs[selected.registered.actionId]
+                              : undefined,
+                          )
+                        : item,
+                    )
+                    .map((c) => (
+                      <li
+                        key={c.label}
+                        className="flex items-center justify-between py-2"
+                      >
+                        <span>{c.label}</span>
+                        <Badge tone={CHECK_TONE[c.status]}>
+                          <span aria-hidden="true" className="mr-1">
+                            {CHECK_MARK[c.status]}
+                          </span>
+                          {c.text}
+                        </Badge>
+                      </li>
+                    ))}
                 </ul>
                 <p className="mt-2 text-xs text-slate-500">
                   A line is never shown as verified from the absence of an
@@ -464,6 +481,9 @@ export function HrActionRegister({
                 key={selected.id}
                 row={selected}
                 principalId={principalId}
+                onHandoffRead={(id, h) =>
+                  setHandoffs((m) => (m[id] === h ? m : { ...m, [id]: h }))
+                }
               />
             ) : (
               <p className="mt-5 rounded-lg bg-slate-50 p-3 text-xs text-slate-600 dark:bg-slate-800/50">

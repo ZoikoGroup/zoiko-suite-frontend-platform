@@ -445,3 +445,24 @@ describe("transition rules mirror the service", () => {
     expect(transitionTakesEvidence("OPEN", "IN_PROGRESS")).toBe(false);
   });
 });
+
+describe("register-only rows", () => {
+  it("carry the payroll handoff line when they name an employee", () => {
+    const a = {
+      action_id: "a1",
+      action_type: "ONBOARDING",
+      source_ref: "gone",
+      source_service: "employee-master-svc",
+      title: "t",
+      employee_id: "e1",
+      legal_entity_id: "E1",
+      action_state: "COMPLETED",
+      overdue: false,
+      created_at: "2026-12-01T00:00:00Z",
+    } as unknown as WorkforceAction;
+    const { rows } = mergeWithRegister([], [a], []);
+    expect(rows[0].checklist.map((c) => c.label)).toEqual(["Payroll handoff"]);
+    const none = mergeWithRegister([], [{ ...a, employee_id: undefined }], []);
+    expect(none.rows[0].checklist).toEqual([]);
+  });
+});

@@ -18,6 +18,7 @@ import {
 } from "@/lib/hr-console";
 import { formatDateTime } from "@/lib/format";
 import { canOfferHandoff } from "@/lib/hr-handoff";
+import type { WorkforceHandoff } from "@/lib/api/workforce";
 import { HrHandoffPanel } from "./HrHandoffPanel";
 
 const MOVE_LABEL: Record<ActionState, string> = {
@@ -47,9 +48,11 @@ type Detail =
 export function HrActionControls({
   row,
   principalId,
+  onHandoffRead,
 }: {
   row: RegisterRow;
   principalId: string;
+  onHandoffRead?: (actionId: string, handoff: WorkforceHandoff | null) => void;
 }) {
   const info = row.registered!;
   // The result is stored with the key it was read for, so a result for an older
@@ -325,7 +328,9 @@ export function HrActionControls({
         )}
       </div>
 
-      {canOfferHandoff(row) && <HrHandoffPanel row={row} />}
+      {canOfferHandoff(row) && (
+        <HrHandoffPanel row={row} onRead={onHandoffRead} />
+      )}
     </div>
   );
 }
