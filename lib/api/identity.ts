@@ -1276,6 +1276,27 @@ export function decidePasswordReset(
   );
 }
 
+/**
+ * Redeem an activation or reset link: POST /v1/account/activate or
+ * /v1/account/password/reset. Pre-session (no caller yet): the token names the
+ * person and their tenant; X-Tenant-Id only scopes the service's per-address
+ * throttle. A refused password answers 400 password_policy, a used or expired
+ * link 400 link_invalid.
+ */
+export function redeemCredentialLink(
+  purpose: "activation" | "reset",
+  token: string,
+  password: string,
+  tenantId: string,
+): Promise<ApiWriteResult<{ principal_id: string; email?: string; status: string }>> {
+  return apiPost<{ principal_id: string; email?: string; status: string }>(
+    "identityContext",
+    purpose === "activation" ? "/v1/account/activate" : "/v1/account/password/reset",
+    { token, password },
+    { extraHeaders: { "X-Tenant-Id": tenantId } },
+  );
+}
+
 export function getPasswordReset(identity: CallerIdentity, requestId: string): Promise<ApiResult<PasswordResetRequest>> {
   return apiGet<PasswordResetRequest>("identityContext", `/v1/password-resets/${encodeURIComponent(requestId)}`, { identity });
 }

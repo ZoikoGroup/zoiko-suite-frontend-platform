@@ -224,6 +224,8 @@ export function TextButton({
 
 type FieldProps = {
   id: string;
+  /** Form field name, for a form posted to a server action. */
+  name?: string;
   label: string;
   icon: ReactNode;
   value: string;
@@ -243,6 +245,7 @@ type FieldProps = {
 
 export function TextField({
   id,
+  name,
   label,
   icon,
   value,
@@ -267,6 +270,7 @@ export function TextField({
         <FieldIcon>{icon}</FieldIcon>
         <input
           id={id}
+          name={name}
           type={type}
           required={required}
           autoFocus={autoFocus}

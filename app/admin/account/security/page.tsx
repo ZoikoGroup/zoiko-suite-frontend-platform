@@ -234,7 +234,7 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
     return (
       <div className="mx-auto max-w-3xl">
         <div className="rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-          <SignInAgain />
+          <SignInAgain returnTo="/admin/account/security" />
         </div>
       </div>
     );
@@ -251,6 +251,19 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
   const passkeys = new Map((passkeysRead.ok ? passkeysRead.data.passkeys : []).map((p) => [p.credential_id, p]));
   const events = eventsRead.ok ? eventsRead.data.items : [];
   const factorsErr = factorsRead.ok ? null : factorsRead.error;
+  // identity-context-svc identifies the caller here by the session envelope
+  // alone, so a 401 means it no longer accepts this session (ended by an
+  // administrator, a password reset or a merge, or expired): say that, not
+  // "Unavailable".
+  if (factorsErr?.status === 401) {
+    return (
+      <div className="mx-auto max-w-3xl">
+        <div className="rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+          <SignInAgain returnTo="/admin/account/security" />
+        </div>
+      </div>
+    );
+  }
 
   const activeKeys = factors.filter((f) => f.type === "WEBAUTHN" && f.status === "ACTIVE").length;
   const app = factors.some((f) => f.type === "TOTP" && f.status === "ACTIVE");

@@ -13,8 +13,18 @@ import { passCodeStep } from "./totp";
 //   puts it back), sets an entity's trading name, and asks to rename its legal
 //   name — which waits for a second person; legal.counsel@ approves it.
 //
-// Needs identity, tenant (registry), access-control and authorization up.
-// Each run adds one E2E workspace and renames one E2E entity.
+// Needs identity, tenant (registry), access-control and authorization up, and
+// jurisdiction-rules-svc (test 1: jurisdiction names are a register read).
+// Each run adds one E2E workspace and renames the E2E entity below.
+//
+// The registry authorizes an entity change at the entity itself, and so is its
+// approval (profile.amend.approve on the entity the request changes). Demo
+// grants cover the demo entities only, so tests 4-5 change one fixed E2E entity
+// on which admin@ holds TENANTS_E2E_ENTITY_MAKER (ENTITY_UPDATE,
+// ENTITY_PROFILE_AMEND) and legal.counsel@ TENANTS_E2E_ENTITY_CHECKER
+// (ENTITY_PROFILE_AMEND_APPROVE): narrow roles from
+// deployments/scripts/seed-demo-rbac.ps1. TENANTS_E2E_ENTITY points the tests
+// at another entity holding the same grants.
 
 test.describe.configure({ mode: "serial", retries: 0 });
 
@@ -23,6 +33,8 @@ const RUN = randomBytes(3).toString("hex").toUpperCase();
 const ADMIN = { email: "admin@zoikosuite.com", password: "Zoiko@Governance1" };
 const LEGAL = { email: "legal.counsel@zoikosuite.com", password: "Zoiko@Legal2026!" };
 const TENANT = "11111111-1111-1111-1111-111111111111";
+// "E2E Jurisdiction Holdings f671dc70" (tenant 1111…), until test 5 first renames it.
+const E2E_ENTITY = process.env.TENANTS_E2E_ENTITY ?? "01a1d3c1-c448-7cea-a5fd-c0d38da43dc2";
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
 const PAGE_ERROR = /This page couldn.t load|server error occurred|Application error|Internal Server Error/i;
 
@@ -131,13 +143,9 @@ test("3. the tenant's time zone is changed and put back", async () => {
 });
 
 test("4. an entity's trading name is set, and its legal name waits for a second person", async () => {
-  await open(admin, `${P}?tab=entities&q=E2E`);
-  const link = admin.getByTestId("te-row").first().locator('a[href*="id=e"]').first();
-  const href = (await link.getAttribute("href")) ?? "";
-  flow.entityId = decodeURIComponent(href).match(UUID)?.[0];
-  expect(flow.entityId, "an E2E entity to change").toBeTruthy();
-
+  flow.entityId = E2E_ENTITY;
   await open(admin, `${P}?id=e:${flow.entityId}`);
+  await expect(admin.getByTestId("te-drawer"), "the E2E entity opens").toContainText(/E2E/);
   await requestChange(admin);
   let dialog = admin.locator("dialog[open]");
   await dialog.locator('input[name="change"][value="trading_name"]').check();

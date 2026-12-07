@@ -6,13 +6,16 @@ import { passCodeStep, submitWithStepUp } from "./totp";
 //
 // People: admin@ (maker; TOTP), legal.counsel@ (second administrator and
 // approver; TOTP), hr.director@ (a person whose session admin@ ends) and
-// procurement@ (the subject of the reset and second-factor checks). Each run
-// adds one AUDIT-E2E service account and one support request.
+// procurement@ (the subject of the reject and second-factor checks). Each run
+// adds one AUDIT-E2E service account, one support request, and two AUDIT-E2E
+// people: one activates from their link, has a password reset approved and
+// completed, and absorbs the other in a merge.
 //
-// Not covered here: approving a password reset and merging duplicates. Both
-// need a link delivered through notification-svc (the reset link; the
-// activation link that makes the throwaway people a merge needs), and the
-// identity → notification-svc delivery is not configured on the local stack.
+// Links: the local stack emails nothing. identity-context-svc keeps the last
+// activation and reset link per person in its development store and, with
+// DEV_CREDENTIAL_LINKS_READABLE (compose default, refused outside
+// local/development), serves it at GET /v1/dev/credential-links/{id}. The spec
+// reads it there and opens it in the console as the person would.
 
 const P = "/admin/identity";
 const IDENTITY = process.env.IDENTITY_URL ?? "http://127.0.0.1:8080";
@@ -25,6 +28,11 @@ const CFO_ID = "55555555-5555-5555-5555-555555555555";
 const PROCUREMENT_ID = "88888888-8888-8888-8888-888888888888";
 const RUN = Date.now().toString(36);
 const SA_NAME = `AUDIT-E2E-SA-${RUN}`;
+// Two people added through the console: A activates, is reset, and survives the merge; B is the duplicate.
+const PERSON_A = { name: `AUDIT-E2E-PERSON-${RUN}`, email: `audit.e2e.a.${RUN}@zoikosuite.com` };
+const PERSON_B = { name: `AUDIT-E2E-DUPLICATE-${RUN}`, email: `audit.e2e.b.${RUN}@zoikosuite.com` };
+const FIRST_PASSWORD = `E2e-Activate-${RUN}-Kq7`; // gitleaks:allow -- throwaway e2e account
+const NEW_PASSWORD = `E2e-Reset-${RUN}-Mz4`; // gitleaks:allow -- throwaway e2e account
 const PAGE_ERROR = /This page couldn.t load|server error occurred|Application error|Internal Server Error/i;
 
 async function signIn(browser: Browser, who: { email: string; password: string }): Promise<Page> {
@@ -105,6 +113,59 @@ async function envelope(who: { email: string; password: string }): Promise<strin
   return ((await resolved.json()) as { envelope_jwt: string }).envelope_jwt;
 }
 
+/** The last link identity-context-svc "sent" a person (local development store), as a console path. */
+async function devLink(principalId: string, purpose: "activation" | "reset"): Promise<string> {
+  const res = await fetch(`${IDENTITY}/v1/dev/credential-links/${encodeURIComponent(principalId)}?purpose=${purpose}`, {
+    headers: { "X-Tenant-Id": TENANT, "X-Request-Id": randomUUID(), "X-Correlation-ID": randomUUID() },
+  });
+  expect(res.status, `the ${purpose} link for ${principalId}: ${await res.clone().text()}`).toBe(200);
+  const { link } = (await res.json()) as { link: string };
+  const url = new URL(link);
+  expect(url.pathname).toBe(purpose === "activation" ? "/activate" : "/reset-password");
+  expect(url.searchParams.get("token")).toBeTruthy();
+  return url.pathname + url.search;
+}
+
+/** Does identity-context-svc accept this email and password? (the first sign-in step) */
+async function signsIn(email: string, password: string): Promise<number> {
+  const res = await fetch(`${IDENTITY}/v1/authenticate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tenant_id: TENANT, email, password, client_id: "zoiko-console", client_secret: "local-dev-console-client-secret" }),
+  });
+  return res.status;
+}
+
+/** Add a person through the console's Add person dialog; returns their principal id. */
+async function addPerson(page: Page, who: { name: string; email: string }): Promise<string> {
+  await open(page, P);
+  await page.getByRole("button", { name: "Add person" }).click();
+  const dialog = page.locator("dialog[open]").first();
+  await dialog.locator("select[name=principal_type]").selectOption("HUMAN");
+  await dialog.locator("input[name=display_name]").fill(who.name);
+  await dialog.locator("input[name=email]").fill(who.email);
+  await dialog.locator('button[type="submit"]').last().click();
+  await expect(dialog).toContainText(/Person added/);
+  const id = ((await dialog.innerText()).match(/Principal\s+([0-9A-Z]{20,})/) ?? [])[1] ?? "";
+  await page.keyboard.press("Escape");
+  expect(id, `${who.email}'s principal id`).not.toBe("");
+  return id;
+}
+
+/** Open a credential link as the person: a fresh browser with nobody signed in. */
+async function openLink(browser: Browser, path: string): Promise<Page> {
+  const page = await (await browser.newContext({ viewport: { width: 1536, height: 1024 } })).newPage();
+  await page.goto(path, { waitUntil: "networkidle" });
+  await expect(page.getByTestId("credential-link-card")).toBeVisible();
+  return page;
+}
+
+async function setPassword(page: Page, password: string, submit: string): Promise<void> {
+  await page.fill("#link-password", password);
+  await page.fill("#link-confirm", password);
+  await page.getByRole("button", { name: submit }).click();
+}
+
 test.describe.configure({ mode: "serial" });
 
 test.describe("Identity Context (live)", () => {
@@ -112,6 +173,8 @@ test.describe("Identity Context (live)", () => {
   let legal: Page;
   let saId = "";
   let supportId = "";
+  let personA = "";
+  let personB = "";
 
   test.beforeAll(async ({ browser }) => {
     admin = await signIn(browser, ADMIN);
@@ -197,6 +260,73 @@ test.describe("Identity Context (live)", () => {
     await expect(legal.locator("main table tbody tr").first()).toContainText(/Rejected/);
   });
 
+  test("a person added by an administrator activates from their link", async ({ browser }) => {
+    personA = await addPerson(admin, PERSON_A);
+    await open(admin, `${P}?q=${encodeURIComponent(PERSON_A.email)}`);
+    await expect(admin.locator("main table tbody tr", { hasText: PERSON_A.name }).first()).not.toContainText("Active");
+
+    const page = await openLink(browser, await devLink(personA, "activation"));
+    await expect(page.locator("h2")).toHaveText("Activate your account");
+    // The service's policy refuses a short password and the page says which rule.
+    await setPassword(page, "Short1a", "Activate account");
+    await expect(page.getByTestId("credential-link-card").getByRole("alert")).toContainText(/Choose another password/);
+    await setPassword(page, FIRST_PASSWORD, "Activate account");
+    await expect(page.getByTestId("credential-link-card").getByRole("status")).toContainText("Your account is active");
+    await expect(page.getByTestId("credential-link-card").getByRole("status")).toContainText(PERSON_A.email);
+
+    // The link works once.
+    await page.goto(await devLink(personA, "activation"), { waitUntil: "networkidle" });
+    await setPassword(page, FIRST_PASSWORD, "Activate account");
+    await expect(page.getByTestId("credential-link-card").getByRole("alert")).toContainText(/expired or was already used/);
+    await page.context().close();
+
+    expect(await signsIn(PERSON_A.email, FIRST_PASSWORD), "the activated person signs in").toBe(200);
+    await open(admin, `${P}?q=${encodeURIComponent(PERSON_A.email)}`);
+    await expect(admin.locator("main table tbody tr", { hasText: PERSON_A.name }).first()).toContainText("Active");
+  });
+
+  test("a password reset approved by a second administrator sends the link, and the person sets a new password", async ({ browser }) => {
+    test.skip(!personA, "the activation test did not run");
+    await openRow(admin, "people", personA);
+    expect(await runDialog(admin, "Request password reset", ADMIN.email)).toMatch(/Submitted for approval|Done/);
+
+    await openRow(legal, "resets", personA, /Awaiting approval/);
+    const approved = await runDialog(legal, "Approve reset", LEGAL.email);
+    expect(approved).toMatch(/Reset approved\. The link has been sent to them\./);
+    await open(legal, `${P}?tab=resets&q=${personA}`);
+    await expect(legal.locator("main table tbody tr").first()).toContainText("Link sent");
+
+    const page = await openLink(browser, await devLink(personA, "reset"));
+    await expect(page.locator("h2")).toHaveText("Choose a new password");
+    // The password they have now is refused (password history).
+    await setPassword(page, FIRST_PASSWORD, "Set new password");
+    await expect(page.getByTestId("credential-link-card").getByRole("alert")).toContainText(/Choose another password/);
+    await setPassword(page, NEW_PASSWORD, "Set new password");
+    await expect(page.getByTestId("credential-link-card").getByRole("status")).toContainText("Password changed");
+    await page.context().close();
+
+    expect(await signsIn(PERSON_A.email, FIRST_PASSWORD), "the old password is refused").toBe(401);
+    expect(await signsIn(PERSON_A.email, NEW_PASSWORD), "the new password signs in").toBe(200);
+    await open(admin, `${P}?tab=resets&q=${personA}`);
+    await expect(admin.locator("main table tbody tr").first()).toContainText("Completed");
+  });
+
+  test("a duplicate is merged into the survivor and retired", async () => {
+    test.skip(!personA, "the activation test did not run");
+    personB = await addPerson(admin, PERSON_B);
+    await openRow(admin, "people", personA);
+    await runDialog(admin, "Merge a duplicate", ADMIN.email, async (d) => {
+      const select = d.locator("select[name=duplicate]");
+      const value = await select.locator("option", { hasText: PERSON_B.email }).getAttribute("value");
+      expect(value, "the duplicate is offered").toContain(personB);
+      await select.selectOption(value!);
+    });
+    await open(admin, `${P}?q=${encodeURIComponent(PERSON_B.email)}`);
+    await expect(admin.locator("main table tbody tr", { hasText: PERSON_B.name }).first()).toContainText(/Disabled|Merged/);
+    await open(admin, `${P}?q=${encodeURIComponent(PERSON_A.email)}`);
+    await expect(admin.locator("main table tbody tr", { hasText: PERSON_A.name }).first()).toContainText("Active");
+  });
+
   test("resetting someone's second factor needs a fresh second factor of your own", async () => {
     await openRow(admin, "people", PROCUREMENT_ID);
     const done = await runDialog(admin, "Reset second factor", ADMIN.email);
@@ -222,11 +352,13 @@ test.describe("Identity Context (live)", () => {
     await expect(admin.locator("main table tbody tr").first()).not.toContainText(/^Active$/);
 
     // Their next request is refused: the console sends them to sign in, or the
-    // services it reads answer that the session has ended.
+    // services it reads answer that the session has ended. Account Security
+    // reads identity-context-svc with their envelope alone, so it needs no
+    // other service up (the dashboard's cards need governance and obligations).
     await expect
       .poll(
         async () => {
-          await hr.goto("/admin", { waitUntil: "networkidle" }).catch(() => {}); // any page that reads a service with their envelope
+          await hr.goto("/admin/account/security", { waitUntil: "networkidle" }).catch(() => {});
           const body = await hr.locator("body").innerText().catch(() => "");
           return /\/login/.test(hr.url()) || /sign in again|session_revoked|no longer accepts this session|did not accept your sign-in|session (has )?ended/i.test(body);
         },
