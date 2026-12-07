@@ -277,9 +277,15 @@ export function refOf(category: ActionCategory, id: string): string {
   return `HR-${CATEGORY_CODE[category]}-${id.replace(/-/g, "").slice(0, 4).toUpperCase()}`;
 }
 
+/**
+ * `blocking` is true for onboarding rows: identity & eligibility is a mandatory
+ * prerequisite there (AT-10, decision D04) and the service refuses to submit or
+ * complete the action while an alert is open. For other rows it is information.
+ */
 function checklistFor(
   employeeId: string,
   alerts: ComplianceAlert[],
+  blocking = false,
 ): ChecklistItem[] {
   const open = alerts.filter(
     (a) =>
@@ -292,7 +298,7 @@ function checklistFor(
       ? {
           label: "Identity & eligibility",
           status: "attention",
-          text: `${open.length} open alert${open.length > 1 ? "s" : ""}`,
+          text: `${open.length} open alert${open.length > 1 ? "s" : ""}${blocking ? ", blocks completion" : ""}`,
         }
       : {
           label: "Identity & eligibility",
@@ -357,7 +363,7 @@ export function buildRegister(input: RegisterInput): RegisterRow[] {
         { label: "Job title", value: e.job_title || "—" },
         { label: "Start date", value: e.hire_date || "—" },
       ],
-      checklist: checklistFor(e.employee_id, alerts),
+      checklist: checklistFor(e.employee_id, alerts, true),
     });
   }
 

@@ -110,6 +110,10 @@ function describeRefusal(error: ApiError): string {
       return "The handoff has already moved on. Reload to see where it stands.";
     case "not_handoff_type":
       return "This kind of action is not handed off to Payroll.";
+    case "prerequisites_unmet":
+      return "A mandatory onboarding prerequisite is not met: this worker has an open work-eligibility alert. Resolve it in Compliance, then try again. Nothing was changed.";
+    case "prerequisites_unavailable":
+      return "The onboarding prerequisites could not be checked, so nothing was changed. Try again shortly.";
     case "no_employee_link":
       return "This action has no employee link, so there is nobody to hand off.";
     case "no_completion_record":

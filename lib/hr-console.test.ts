@@ -247,6 +247,20 @@ describe("buildRegister", () => {
     const withAlert = rows.find((r) => r.id === "11111111-x")!;
     expect(withAlert.checklist[0].status).toBe("attention");
   });
+  it("says an open eligibility alert blocks completion on onboarding rows only (AT-10, D04)", () => {
+    const r = buildRegister({
+      ...input,
+      alerts: [
+        al("n-1", { employee_id: "n" }),
+        al("a-1", { employee_id: "a" }),
+      ],
+    });
+    const onboarding = r.find((x) => x.category === "onboarding")!;
+    expect(onboarding.checklist[0].text).toMatch(/blocks completion/);
+    const leave = r.find((x) => x.category === "leave")!;
+    expect(leave.checklist[0].status).toBe("attention");
+    expect(leave.checklist[0].text).not.toMatch(/blocks completion/);
+  });
   it("sorts overdue first and gives a stable derived reference", () => {
     expect(rows[0].overdue).toBe(true);
     expect(rows.find((r) => r.id === "11111111-x")!.ref).toBe("HR-LVE-1111");
