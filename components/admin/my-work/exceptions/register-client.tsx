@@ -10,6 +10,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition, type FormEvent, type ReactNode, type RefObject } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Eye, MoreHorizontal, SlidersHorizontal, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { uiZoom } from "@/lib/ui-zoom";
 import { SEVERITY_LABEL, toCsv, type Severity, type Stage } from "@/lib/my-work-exceptions";
 import { SEVERITY_CHIP, statusChip } from "./palette";
 
@@ -114,10 +115,12 @@ function RowMenu({ row }: { row: TableRow }) {
         onClick={(e) => {
           e.stopPropagation();
           if (!open) {
-            // Fixed, so the table's own scroller never clips it.
+            // Fixed, so the table's own scroller never clips it. The rect is in screen
+            // pixels; top/right are CSS pixels of the zoomed page (lib/ui-zoom.ts).
+            const z = uiZoom();
             const r = e.currentTarget.getBoundingClientRect();
-            const below = window.innerHeight - r.bottom > 150;
-            setPos({ top: below ? r.bottom + 4 : r.top - 4 - 128, right: window.innerWidth - r.right });
+            const below = window.innerHeight - r.bottom > 150 * z;
+            setPos({ top: below ? (r.bottom + 4) / z : (r.top - 4) / z - 128, right: (window.innerWidth - r.right) / z });
           }
           setOpen(!open);
         }}

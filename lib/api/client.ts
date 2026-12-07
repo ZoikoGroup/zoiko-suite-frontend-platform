@@ -195,8 +195,11 @@ export async function apiGet<T>(
 async function readErrorDetail(response: Response): Promise<{ detail: string; body?: unknown }> {
   return response
     .json()
-    .then((body: { error?: string; field?: string; message?: string; detail?: string; error_code?: string; error_message?: string }) => ({
-      detail: [body.error, body.field, body.message, body.detail, body.error_code, body.error_message]
+    .then((body: { error?: string; code?: string; field?: string; message?: string; detail?: string; error_code?: string; error_message?: string }) => ({
+      // API-2 problem details carry the machine code in `code`, not `error`;
+      // without it every caller matching a code (.includes("access_denied"))
+      // saw only the human detail and fell through to a generic message.
+      detail: [body.error ?? body.code, body.field, body.message, body.detail, body.error_code, body.error_message]
         .filter(Boolean)
         .join(": "),
       // Returned alongside the folded string, not instead of it: a caller that

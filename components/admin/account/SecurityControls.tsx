@@ -37,7 +37,7 @@ function Shell({ open, title, onClose, children }: { open: boolean; title: strin
     <dialog
       ref={ref}
       onClose={onClose}
-      className="w-[min(30rem,calc(100vw-2rem))] rounded-2xl border border-slate-200 bg-white p-0 text-navy-950 shadow-xl backdrop:bg-slate-900/40 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+      className="m-auto w-[min(30rem,calc(100vw/var(--ui-zoom)-2rem))] rounded-2xl border border-slate-200 bg-white p-0 text-navy-950 shadow-xl backdrop:bg-slate-900/40 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
     >
       {open && (
         <div>
