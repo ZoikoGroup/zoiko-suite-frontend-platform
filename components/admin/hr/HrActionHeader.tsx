@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import {
   Plus,
   Calendar,
@@ -20,6 +21,23 @@ const SERVICES = [
   { name: "offboarding-severance-svc", port: "8117", color: "bg-emerald-500" },
   { name: "workforce-compliance-svc", port: "8118", color: "bg-emerald-500" },
 ];
+
+/**
+ * Shared backdrop for the three dialogs. It is rendered on document.body so no
+ * ancestor (a transformed or clipped container, the sticky header) can draw over
+ * it or confine it, and it scrolls: a dialog taller than the window is reached
+ * by scrolling instead of having its top cut off.
+ */
+function ModalBackdrop({ children }: { children: ReactNode }) {
+  return createPortal(
+    <div className="fixed inset-0 z-[60] overflow-y-auto bg-black/40 backdrop-blur-sm animate-in fade-in duration-150">
+      <div className="flex min-h-full items-center justify-center p-4">
+        {children}
+      </div>
+    </div>,
+    document.body,
+  );
+}
 
 function AddEmployeeModal({ onClose }: { onClose: () => void }) {
   const [submitting, setSubmitting] = useState(false);
@@ -65,7 +83,7 @@ function AddEmployeeModal({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4 animate-in fade-in duration-150">
+    <ModalBackdrop>
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900 overflow-hidden">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
           <div className="flex items-center gap-2">
@@ -192,7 +210,7 @@ function AddEmployeeModal({ onClose }: { onClose: () => void }) {
           )}
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -239,7 +257,7 @@ function LeaveRequestModal({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4 animate-in fade-in duration-150">
+    <ModalBackdrop>
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900 overflow-hidden">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
           <div className="flex items-center gap-2">
@@ -361,7 +379,7 @@ function LeaveRequestModal({ onClose }: { onClose: () => void }) {
           )}
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -407,7 +425,7 @@ function OffboardingModal({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4 animate-in fade-in duration-150">
+    <ModalBackdrop>
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900 overflow-hidden">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
           <div className="flex items-center gap-2">
@@ -518,7 +536,7 @@ function OffboardingModal({ onClose }: { onClose: () => void }) {
           )}
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }
 
