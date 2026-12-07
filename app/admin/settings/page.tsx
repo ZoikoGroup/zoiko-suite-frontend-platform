@@ -6,6 +6,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent, Badge, Skele
 import { PageHeader } from "@/components/admin/shared";
 import {
   FeatureFlagForm,
+  RegisterKeyForm,
   FeatureFlagTable,
   ConfigEntryForm,
   ConfigEntryTable,
@@ -91,6 +92,22 @@ export default async function SettingsPage() {
               <ConfigEntryTable />
             </Suspense>
           </div>
+        </CardContent>
+      </Card>
+
+      <Card className="mb-6">
+        <CardHeader>
+          <div>
+            <CardTitle>Register a new feature or setting</CardTitle>
+            <CardDescription>
+              Every feature and setting is declared once — its name, what kind of value it holds and how much it can affect — before
+              anyone can set it. A name that was never registered is refused by the forms above. Registering records who declared it, and
+              the declaration itself is kept as history.
+            </CardDescription>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <RegisterKeyForm />
         </CardContent>
       </Card>
 

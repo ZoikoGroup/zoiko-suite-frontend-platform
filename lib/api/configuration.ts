@@ -10,7 +10,19 @@
 // That distinction is the point of the service, so it is carried all the way
 // through to the UI rather than collapsed into "saved".
 
-import { apiGet, apiPost, type ApiResult, type ApiWriteResult } from "./client";
+import { apiGet, apiPost, type ApiResult, type ApiWriteResult, type Identity } from "./client";
+
+/**
+ * Who is calling. A full session identity carries the signed identity envelope,
+ * which the service verifies; a bare tenant id (the older form, still used by
+ * the /api/v1 proxy) reaches it unverified, and in `require` mode is refused.
+ */
+export type Caller = string | Identity;
+
+function callerIdentity(caller: Caller, principalId?: string): Identity {
+  if (typeof caller === "string") return principalId ? { principalId, tenantId: caller } : { tenantId: caller };
+  return principalId && !caller.principalId ? { ...caller, principalId } : caller;
+}
 
 /** Wire shape. Field names match the Go json tags exactly. */
 export type FeatureFlag = {
@@ -48,8 +60,9 @@ export type UpsertFlagInput = {
   /** Omit for the environment-wide global default. */
   tenantId?: string;
   /** The caller's own verified tenant, forwarded as X-Tenant-Id. Distinct from
-   *  `tenantId`, which is the SCOPE being written and may be absent (global). */
-  callerTenantId: string;
+   *  `tenantId`, which is the SCOPE being written and may be absent (global).
+   *  Pass the full session identity so the envelope travels with the write. */
+  callerTenantId: Caller;
 };
 
 /**
@@ -62,12 +75,12 @@ export type UpsertFlagInput = {
  * header and includes the globals alongside it.
  */
 export async function listFeatureFlags(
-  callerTenantId: string,
+  caller: Caller,
   environment?: string,
 ): Promise<ApiResult<FeatureFlag[]>> {
   const result = await apiGet<FeatureFlag[]>("configuration", "/v1/flags", {
     query: { environment },
-    identity: { tenantId: callerTenantId },
+    identity: callerIdentity(caller),
   });
 
   if (!result.ok) return result;
@@ -85,12 +98,12 @@ export async function listFeatureFlags(
 }
 
 export async function listConfigEntries(
-  callerTenantId: string,
+  caller: Caller,
   environment?: string,
 ): Promise<ApiResult<ConfigEntry[]>> {
   const result = await apiGet<ConfigEntry[]>("configuration", "/v1/config", {
     query: { environment },
-    identity: { tenantId: callerTenantId },
+    identity: callerIdentity(caller),
   });
 
   if (!result.ok) return result;
@@ -126,7 +139,7 @@ export async function upsertFeatureFlag(
         : { rollout_percentage: input.rolloutPercentage }),
       ...(input.tenantId ? { tenant_id: input.tenantId } : {}),
     },
-    { identity: { principalId: input.principalId, tenantId: input.callerTenantId } },
+    { identity: callerIdentity(input.callerTenantId, input.principalId) },
   );
 }
 
@@ -157,8 +170,9 @@ export type UpsertConfigInput = {
   /** Omit for the environment-wide global default. */
   tenantId?: string;
   principalId: string;
-  /** The caller's own verified tenant, forwarded as X-Tenant-Id. */
-  callerTenantId: string;
+  /** The caller's own verified tenant, forwarded as X-Tenant-Id (or the full
+   *  session identity, so the envelope travels with the write). */
+  callerTenantId: Caller;
 };
 
 /**
@@ -181,7 +195,7 @@ export async function upsertConfigEntry(
       created_by_principal_id: input.principalId,
       ...(input.tenantId ? { tenant_id: input.tenantId } : {}),
     },
-    { identity: { principalId: input.principalId, tenantId: input.callerTenantId } },
+    { identity: callerIdentity(input.callerTenantId, input.principalId) },
   );
 }
 
@@ -194,12 +208,12 @@ export async function upsertConfigEntry(
 export async function getConfigEntry(
   key: string,
   environment: string,
-  callerTenantId: string,
+  caller: Caller,
   tenantId?: string,
 ): Promise<ApiResult<ConfigEntry>> {
   return apiGet<ConfigEntry>("configuration", `/v1/config/${encodeURIComponent(key)}`, {
     query: { environment, tenant_id: tenantId },
-    identity: { tenantId: callerTenantId },
+    identity: callerIdentity(caller),
   });
 }
 
@@ -208,14 +222,76 @@ export async function getConfigEntry(
 export async function getFeatureFlag(
   key: string,
   environment: string,
-  callerTenantId: string,
+  caller: Caller,
   tenantId?: string,
 ): Promise<ApiResult<FeatureFlag>> {
   return apiGet<FeatureFlag>("configuration", `/v1/flags/${encodeURIComponent(key)}`, {
     query: { environment, tenant_id: tenantId },
-    identity: { tenantId: callerTenantId },
+    identity: callerIdentity(caller),
   });
 }
+
+// --- Key declarations (config definitions) -----------------------------------
+//
+// Every flag and setting write is gated on a PUBLISHED declaration of its key
+// (type, safety class, scopes, fallback). A write to an undeclared key is
+// refused with key_not_registered. The console declares low-risk keys (S0/S1)
+// itself; S2/S3 keys are material and change only through a change set with an
+// approval reference, which this page does not offer.
+
+export type DefinitionKind = "flag" | "setting";
+
+export type DeclareKeyInput = {
+  key: string;
+  kind: DefinitionKind;
+  /** BOOLEAN for a flag; the setting's own type otherwise. */
+  valueType: string;
+  safetyClass: "S0" | "S1";
+  owner: string;
+  /** Low-risk keys may be set environment-wide and per organisation. */
+  allowedScopes?: string[];
+};
+
+export type ConfigDefinition = {
+  definition_id: string;
+  key: string;
+  value_type: string;
+  safety_class: string;
+  lifecycle?: string;
+  flag_class?: string | null;
+};
+
+/** Declare a key (DRAFT). A flag is declared PERMANENT so it needs no retirement date. */
+export async function createConfigDefinition(input: DeclareKeyInput, identity: Identity): Promise<ApiWriteResult<ConfigDefinition>> {
+  return apiPost<ConfigDefinition>(
+    "configuration",
+    "/v1/config/definitions",
+    {
+      key: input.key,
+      owner: input.owner,
+      value_type: input.kind === "flag" ? "BOOLEAN" : input.valueType,
+      safety_class: input.safetyClass,
+      allowed_scopes: input.allowedScopes ?? ["ENVIRONMENT", "TENANT"],
+      fallback_policy: "SAFE_DEFAULT",
+      sensitivity: "INTERNAL",
+      ...(input.kind === "flag" ? { flag_class: "PERMANENT", default_value: false } : {}),
+    },
+    { identity },
+  );
+}
+
+/** Publish a declared key so writes to it are admitted. */
+export async function publishConfigDefinition(key: string, identity: Identity): Promise<ApiWriteResult<unknown>> {
+  return apiPost<unknown>("configuration", `/v1/config/definitions/${encodeURIComponent(key)}/publish`, { lifecycle: "PUBLISHED" }, { identity });
+}
+
+/** Read a key's declaration (404 key_not_registered when it was never declared). */
+export async function getConfigDefinition(key: string, identity: Identity): Promise<ApiResult<ConfigDefinition>> {
+  return apiGet<ConfigDefinition>("configuration", `/v1/config/definitions/${encodeURIComponent(key)}`, { identity });
+}
+
+/** Value types a low-risk setting may be declared with from the console. */
+export const SETTING_VALUE_TYPES = ["STRING", "INTEGER", "DECIMAL", "BOOLEAN", "STRUCTURED"] as const;
 
 /** Environments the console offers. Free-text in the service. */
 export const ENVIRONMENTS = ["local", "dev", "staging", "prod"] as const;
@@ -452,6 +528,18 @@ export function configValueOneLine(value: unknown): string | undefined {
 
 /** Turn a backend failure into something an operator can act on. */
 export function explainConfigurationError(message: string): string {
+  if (message.includes("key_not_registered")) {
+    return "This name has not been registered yet. Every feature and setting is declared once before it can be set: register it under \u201cRegister a new feature or setting\u201d on this page, then save again.";
+  }
+  if (message.includes("material_key_requires_change") || message.includes("approval_reference_required")) {
+    return "This is a high-risk key (safety class S2 or S3). It changes only through an approved change set, not directly from this page. Nothing was written.";
+  }
+  if (message.includes("value_constraint_failed")) {
+    return "The service refused the value: it does not fit what this name was declared as (for example a setting written as a feature, or a value of the wrong type). Nothing was written.";
+  }
+  if (message.includes("targeting_not_permitted")) {
+    return "This feature carries authority, so it is on or off for everyone in scope \u2014 a partial share is not allowed. Leave the share blank or use 0 or 100.";
+  }
   if (message.includes("rollout_percentage")) {
     return "The share of people who get the feature has to be between 0 and 100.";
   }
