@@ -297,6 +297,42 @@ export function isUuid(value: string): boolean {
 
 // ── Reads ───────────────────────────────────────────────────────────────────
 
+/** Rows per request when reading a paged registry list (the service allows 1–200). */
+const REGISTRY_PAGE = 200;
+/** Upper bound on pages followed, so a cursor that never ends cannot hang a page render. */
+const REGISTRY_MAX_PAGES = 25;
+
+/**
+ * Reads every page of a registry list and returns the rows as one array.
+ *
+ * tenant-entity-registry-svc answers its list routes as `{items, next_cursor}`
+ * (writePaginated). Older builds answered a bare array; both are accepted, so a
+ * caller always gets `T[]` and never iterates the envelope by mistake.
+ */
+export async function readAllPages<T>(path: string, identity: Identity): Promise<ApiResult<T[]>> {
+  const rows: T[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < REGISTRY_MAX_PAGES; page++) {
+    const r = await apiGet<unknown>("tenantRegistry", path, {
+      identity,
+      query: cursor ? { limit: String(REGISTRY_PAGE), cursor } : { limit: String(REGISTRY_PAGE) },
+    });
+    if (!r.ok) return r;
+    if (Array.isArray(r.data)) {
+      rows.push(...(r.data as T[]));
+      break;
+    }
+    const body = r.data as { items?: unknown; next_cursor?: string | null } | null;
+    if (!body || !Array.isArray(body.items)) {
+      return { ok: false, error: { kind: "malformed", message: `${path} answered in an unexpected shape` } };
+    }
+    rows.push(...(body.items as T[]));
+    cursor = body.next_cursor || undefined;
+    if (!cursor) break;
+  }
+  return { ok: true, data: rows };
+}
+
 export function getTenant(tenantId: string, identity: Identity): Promise<ApiResult<Tenant>> {
   return apiGet<Tenant>("tenantRegistry", `/v1/tenants/${tenantId}`, { identity });
 }
@@ -310,7 +346,7 @@ export function getSessionTenant(identity: Identity): Promise<ApiResult<Tenant>>
 }
 
 export function listEntities(tenantId: string, identity: Identity): Promise<ApiResult<LegalEntity[]>> {
-  return apiGet<LegalEntity[]>("tenantRegistry", `/v1/tenants/${tenantId}/entities`, { identity });
+  return readAllPages<LegalEntity>(`/v1/tenants/${tenantId}/entities`, identity);
 }
 
 export function getEntity(entityId: string, identity: Identity): Promise<ApiResult<LegalEntity>> {
@@ -325,22 +361,18 @@ export function listEntityJurisdictions(
   entityId: string,
   identity: Identity,
 ): Promise<ApiResult<EntityJurisdictionAssignment[]>> {
-  return apiGet<EntityJurisdictionAssignment[]>("tenantRegistry", `/v1/entities/${entityId}/jurisdictions`, {
-    identity,
-  });
+  return readAllPages<EntityJurisdictionAssignment>(`/v1/entities/${entityId}/jurisdictions`, identity);
 }
 
 export function listTaxIdentityBundles(
   entityId: string,
   identity: Identity,
 ): Promise<ApiResult<TaxIdentityBundle[]>> {
-  return apiGet<TaxIdentityBundle[]>("tenantRegistry", `/v1/entities/${entityId}/tax-identity-bundles`, {
-    identity,
-  });
+  return readAllPages<TaxIdentityBundle>(`/v1/entities/${entityId}/tax-identity-bundles`, identity);
 }
 
 export function listWorkspaces(tenantId: string, identity: Identity): Promise<ApiResult<Workspace[]>> {
-  return apiGet<Workspace[]>("tenantRegistry", `/v1/tenants/${tenantId}/workspaces`, { identity });
+  return readAllPages<Workspace>(`/v1/tenants/${tenantId}/workspaces`, identity);
 }
 
 export function getWorkspace(workspaceId: string, identity: Identity): Promise<ApiResult<Workspace>> {
@@ -359,11 +391,11 @@ export function listHierarchies(
   entityId: string,
   identity: Identity,
 ): Promise<ApiResult<EntityHierarchy[]>> {
-  return apiGet<EntityHierarchy[]>("tenantRegistry", `/v1/entities/${entityId}/hierarchies`, { identity });
+  return readAllPages<EntityHierarchy>(`/v1/entities/${entityId}/hierarchies`, identity);
 }
 
 export function listResidencyRegions(identity: Identity): Promise<ApiResult<ResidencyRegion[]>> {
-  return apiGet<ResidencyRegion[]>("tenantRegistry", "/v1/residency-regions", { identity });
+  return readAllPages<ResidencyRegion>("/v1/residency-regions", identity);
 }
 
 export function getResidencyRegion(
