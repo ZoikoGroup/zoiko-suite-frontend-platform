@@ -4,16 +4,15 @@
 // moved meanwhile is refused rather than overwritten.
 
 import type { ReactNode } from "react";
-import { Inbox, Upload, MessageSquare, CheckCheck } from "lucide-react";
+import { Inbox } from "lucide-react";
 import { DetailDrawer, DrawerFacts, DrawerNote } from "@/components/admin/console";
 import { Chip, Mono, short, who, type RegisterSpec } from "@/components/admin/authorization/console/register";
 import type { EvidenceRequest, EvidenceRequestStatus } from "@/lib/api/evidence";
 import { formatDate, formatDateTime } from "@/lib/format";
 import type { EvidenceData } from "./data";
 import { EvidenceReadProblem } from "./problem";
-import { RequestCommandDialog, ScanResultDialog } from "./forms";
+import { AcknowledgeDialog, AssigneeDialog, RequestCommandDialog, ScanResultDialog } from "./forms";
 import { BASE, type EvidenceCtx } from "./shared";
-import { viewEvidenceRequest, submitEvidenceResponse, addEvidenceRequestNote, acknowledgeEvidenceResponse } from "@/lib/api/evidence";
 
 const LABEL: Record<EvidenceRequestStatus, { label: string; tone: "success" | "warning" | "danger" | "neutral" | "info" }> = {
   DRAFT: { label: "Draft", tone: "neutral" },
@@ -79,45 +78,11 @@ export function requestsRegister(data: EvidenceData, ctx: EvidenceCtx): Register
         // Assignee actions: view, respond, notes
         actions = (
           <>
-            {r.status === "SENT" && (
-              <button
-                key="view"
-                onClick={async () => {
-                  await viewEvidenceRequest({ identity: { principalId: ctx.me, tenantId: ctx.tenantId }, requestId: r.request_id });
-                  window.location.reload();
-                }}
-                className="flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50 dark:hover:bg-slate-800"
-              >
-                <Inbox className="h-4 w-4" /> Mark as viewed
-              </button>
-            )}
+            {r.status === "SENT" && <AssigneeDialog command="view" id={r.request_id} />}
             {["SENT", "VIEWED", "RESPONSE_RECEIVED", "UNDER_EVALUATION", "CLARIFICATION_REQUIRED"].includes(r.status) && (
               <>
-                <button
-                  key="respond"
-                  onClick={async () => {
-                    // Upload through document-vault-svc first, then submit response
-                    // For now, just submit with a placeholder
-                    await submitEvidenceResponse({ identity: { principalId: ctx.me, tenantId: ctx.tenantId }, requestId: r.request_id, correlationId: `e2e-resp-${Date.now()}` });
-                    window.location.reload();
-                  }}
-                  className="flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50 dark:hover:bg-slate-800"
-                >
-                  <Upload className="h-4 w-4" /> Submit response
-                </button>
-                <button
-                  key="note"
-                  onClick={async () => {
-                    const note = prompt("Add a note:");
-                    if (note) {
-                      await addEvidenceRequestNote({ identity: { principalId: ctx.me, tenantId: ctx.tenantId }, requestId: r.request_id, note });
-                      window.location.reload();
-                    }
-                  }}
-                  className="flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50 dark:hover:bg-slate-800"
-                >
-                  <MessageSquare className="h-4 w-4" /> Add note
-                </button>
+                <AssigneeDialog command="respond" id={r.request_id} />
+                <AssigneeDialog command="note" id={r.request_id} />
               </>
             )}
           </>
@@ -199,16 +164,7 @@ export function requestsRegister(data: EvidenceData, ctx: EvidenceCtx): Register
           {showAcknowledge && (
             <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2.5 text-[12.5px] dark:border-slate-700">
               <span className="text-slate-600 dark:text-slate-300">A response has been received and scanned clean.</span>
-              <button
-                onClick={async () => {
-                  // TODO: get the response_id from the request
-                  // await acknowledgeEvidenceResponse({ identity: { principalId: ctx.me, tenantId: ctx.tenantId }, responseId: "..." });
-                  window.location.reload();
-                }}
-                className="flex items-center gap-2 rounded-lg bg-navy-950 px-3 py-2 text-sm text-white hover:bg-navy-800"
-              >
-                <CheckCheck className="h-4 w-4" /> Acknowledge
-              </button>
+              <AcknowledgeDialog />
             </div>
           )}
           <DrawerNote>The person who submitted the latest response cannot mark it satisfied; someone else reviews it.</DrawerNote>
@@ -218,7 +174,7 @@ export function requestsRegister(data: EvidenceData, ctx: EvidenceCtx): Register
   };
 }
 
-export function myRequestsRegister(data: EvidenceData, ctx: EvidenceCtx): RegisterSpec {
+export function myRequestsRegister(data: EvidenceData, _ctx: EvidenceCtx): RegisterSpec {
   const rows = data.myRequests.rows;
   const byId = new Map(rows.map((r) => [r.request_id, r]));
   return {
@@ -259,41 +215,9 @@ export function myRequestsRegister(data: EvidenceData, ctx: EvidenceCtx): Regist
       if (["SENT", "VIEWED", "RESPONSE_RECEIVED", "UNDER_EVALUATION", "CLARIFICATION_REQUIRED"].includes(r.status)) {
         actions = (
           <>
-            {r.status === "SENT" && (
-              <button
-                key="view"
-                onClick={async () => {
-                  await viewEvidenceRequest({ identity: { principalId: ctx.me, tenantId: ctx.tenantId }, requestId: r.request_id });
-                  window.location.reload();
-                }}
-                className="flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50 dark:hover:bg-slate-800"
-              >
-                <Inbox className="h-4 w-4" /> Mark as viewed
-              </button>
-            )}
-            <button
-              key="respond"
-              onClick={async () => {
-                await submitEvidenceResponse({ identity: { principalId: ctx.me, tenantId: ctx.tenantId }, requestId: r.request_id, correlationId: `e2e-resp-${Date.now()}` });
-                window.location.reload();
-              }}
-              className="flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50 dark:hover:bg-slate-800"
-            >
-              <Upload className="h-4 w-4" /> Submit response
-            </button>
-            <button
-              key="note"
-              onClick={async () => {
-                const note = prompt("Add a note:");
-                if (note) {
-                  await addEvidenceRequestNote({ identity: { principalId: ctx.me, tenantId: ctx.tenantId }, requestId: r.request_id, note });
-                  window.location.reload();
-                }
-              }}
-              className="flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50 dark:hover:bg-slate-800"
-            >
-              <MessageSquare className="h-4 w-4" /> Add note
-            </button>
+            {r.status === "SENT" && <AssigneeDialog command="view" id={r.request_id} />}
+            <AssigneeDialog command="respond" id={r.request_id} />
+            <AssigneeDialog command="note" id={r.request_id} />
           </>
         );
       }

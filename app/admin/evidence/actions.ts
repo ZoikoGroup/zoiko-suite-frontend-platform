@@ -25,6 +25,10 @@ import {
   commandEvidenceRequest,
   createEvidenceRequest,
   createEvidenceRequirement,
+  acknowledgeEvidenceResponse,
+  addEvidenceRequestNote,
+  submitEvidenceResponse,
+  viewEvidenceRequest,
   evaluateEvidence,
   explainEvidenceError,
   explainEvidenceOutcome,
@@ -347,4 +351,66 @@ export async function scanResultAction(_prev: EvidenceResult, fd: FormData): Pro
     status: "done",
     message: outcome === "CLEAN" ? "Recorded as clean. The request can now be marked satisfied by a reviewer." : "Recorded as quarantined. The request keeps its status.",
   };
+}
+
+/**
+ * The assignee's side of an evidence request: record that it was opened, send
+ * a response (with the document-vault reference of the artifact), or add a
+ * note. These used to be onClick handlers in a server component, which React
+ * refuses to render, so the "My evidence requests" drawer could not open.
+ */
+// These dialogs refresh the page when they close (refreshOnClose). Refreshing
+// here instead would re-render the drawer at once and unmount a dialog whose
+// button the new status no longer offers (Mark as viewed), taking its result
+// with it.
+export async function assigneeCommandAction(_prev: EvidenceResult, fd: FormData): Promise<EvidenceResult> {
+  const identity = await requireIdentity();
+  if (!identity) return EXPIRED;
+  const command = text(fd, "command");
+  const requestId = text(fd, "id");
+  if (!requestId) return bad("Nothing was selected.");
+  if (command === "view") {
+    const r = await viewEvidenceRequest({ identity, requestId });
+    if (!r.ok) return fail(r.error);
+    return { status: "done", message: "Marked as viewed. The person who asked can see you have opened it." };
+  }
+  if (command === "respond") {
+    const documentId = text(fd, "artifact_document_id");
+    const r = await submitEvidenceResponse({
+      identity,
+      requestId,
+      correlationId: `evidence-pbc-respond-${crypto.randomUUID().slice(0, 8)}`,
+      artifactDocumentId: documentId || undefined,
+    });
+    if (!r.ok) return fail(r.error);
+    return {
+      status: "done",
+      message: documentId
+        ? "Response sent with the document attached. It is scanned before anyone can mark the request satisfied."
+        : "Response sent without a document. The person who asked will review it.",
+      details: [
+        { label: "Response", value: r.data.response_id },
+        { label: "Version", value: `v${r.data.version}` },
+      ],
+    };
+  }
+  if (command === "note") {
+    const note = text(fd, "note");
+    if (!note) return bad("Write the note first.");
+    const r = await addEvidenceRequestNote({ identity, requestId, note });
+    if (!r.ok) return fail(r.error);
+    return { status: "done", message: "Note added. Everyone on the request can read it." };
+  }
+  return bad("Unknown action.");
+}
+
+/** Manager: acknowledge a response that was received and scanned clean. */
+export async function acknowledgeResponseAction(_prev: EvidenceResult, fd: FormData): Promise<EvidenceResult> {
+  const identity = await requireIdentity();
+  if (!identity) return EXPIRED;
+  const responseId = text(fd, "response_id");
+  if (!responseId) return bad("Give the response ID (it is in the response's notice and in the request's history).");
+  const r = await acknowledgeEvidenceResponse({ identity, responseId });
+  if (!r.ok) return fail(r.error);
+  return { status: "done", message: "Receipt acknowledged." };
 }
