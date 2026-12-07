@@ -618,6 +618,7 @@ export async function checkAccessAction(_prev: AuthzResult, fd: FormData): Promi
     identity, principalId, legalEntityId, actionType,
     resourceOwnerPrincipalId: text(fd, "resource_owner_principal_id") || undefined,
     attributes,
+    breakGlassSessionId: text(fd, "break_glass_session_id") || undefined,
   });
   if (!result.ok) return fail(result.error);
   const d = result.data;

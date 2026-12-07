@@ -24,6 +24,7 @@
 // list_admin_test.go's TestListRoleAssignments_TenantComesFromHeaderNotQuery.
 
 import { apiGet, apiPost, type ApiResult, type ApiWriteResult, type Identity } from "./client";
+import { REQUEST_TIMEOUT_MS } from "./config";
 
 const SERVICE = "authorization" as const;
 
@@ -147,8 +148,14 @@ export async function listRoleAssignments(
       include_usage: options.includeUsage ? "true" : undefined,
       limit: options.limit,
     },
+    // Usage is the last granted decision per assignment, worked out over the
+    // whole decision log; on a large log it takes longer than an ordinary read.
+    ...(options.includeUsage ? { timeoutMs: Math.max(USAGE_READ_TIMEOUT_MS, REQUEST_TIMEOUT_MS) } : {}),
   });
 }
+
+/** Time limit for the assignments read with usage (see listRoleAssignments). */
+const USAGE_READ_TIMEOUT_MS = 45_000;
 
 export async function listSoDRules(identity: Identity): Promise<ApiResult<SoDRule[]>> {
   return apiGet<SoDRule[]>(SERVICE, "/v1/admin/sod-rules", { identity });
@@ -924,6 +931,12 @@ export type AuthorizeInput = {
    * otherwise a caller could evade one by leaving a field out.
    */
   attributes?: Record<string, string>;
+  /**
+   * An approved break-glass session to decide under. The service elevates a
+   * decision only when the caller names the session (ZS-IAM-001 §14), and only
+   * for the actions the session was approved for, while it is Active.
+   */
+  breakGlassSessionId?: string;
 };
 
 /**
@@ -955,6 +968,7 @@ export async function authorize(
       ...(input.attributes && Object.keys(input.attributes).length > 0
         ? { attributes: input.attributes }
         : {}),
+      ...(input.breakGlassSessionId ? { break_glass_session_id: input.breakGlassSessionId } : {}),
       // No tenant_id in the body, on purpose. The header wins and a body that
       // disagrees with it is refused, so sending it can only ever cause a
       // refusal — and the body field exists solely as a fallback for callers
