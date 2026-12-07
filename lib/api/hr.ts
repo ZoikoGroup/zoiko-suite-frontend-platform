@@ -855,3 +855,41 @@ export async function transitionHrCase(
     { identity },
   );
 }
+
+// ─── 9. Leave decision preview (reads only) ─────────────────────────────────
+
+/** One leave request, with its type and hours. */
+export async function getLeaveRequest(
+  requestId: string,
+  identity?: Identity,
+): Promise<ApiResult<LeaveRequest & { leave_type_name?: string }>> {
+  return apiGet<LeaveRequest & { leave_type_name?: string }>(
+    "leaveAbsence",
+    `/v1/leave/requests/${encodeURIComponent(requestId)}`,
+    { identity },
+  );
+}
+
+export type LeaveBalance = {
+  leave_type_id: string;
+  leave_type_name?: string;
+  allocated_hours: number;
+  used_hours: number;
+  pending_hours: number;
+  available_hours: number;
+};
+
+/** An employee's balances per leave type. The service answers a bare array. */
+export async function getLeaveBalances(
+  employeeId: string,
+  identity?: Identity,
+): Promise<ApiResult<LeaveBalance[]>> {
+  const res = await apiGet<LeaveBalance[] | { balances?: LeaveBalance[] }>(
+    "leaveAbsence",
+    `/v1/leave/balances/employee/${encodeURIComponent(employeeId)}`,
+    { identity },
+  );
+  if (!res.ok) return res;
+  const list = Array.isArray(res.data) ? res.data : (res.data.balances ?? []);
+  return { ok: true, data: list };
+}

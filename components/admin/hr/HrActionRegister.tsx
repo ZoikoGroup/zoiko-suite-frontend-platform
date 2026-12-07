@@ -11,13 +11,15 @@ import {
   filterRegister,
   type ActionCategory,
   type ActionState,
-  type ChecklistStatus,
   type RegisterRow,
 } from "@/lib/hr-console";
 import { formatDate } from "@/lib/format";
 import { HrActionControls } from "@/components/admin/hr/HrActionControls";
 import { syncRegisterAction } from "@/app/admin/hr/workforce-actions";
 import type { WorkforceHandoff } from "@/lib/api/workforce";
+import { CHECK_MARK, CHECK_TONE } from "@/components/admin/hr/checklist-style";
+import { HrLeavePreview } from "@/components/admin/hr/HrLeavePreview";
+import { canPreviewLeave } from "@/lib/hr-leave-preview";
 import { handoffChecklistItem } from "@/lib/hr-handoff";
 
 const PAGE_SIZE = 8;
@@ -32,17 +34,6 @@ const STATE_TONE: Record<
   BLOCKED: "danger",
   COMPLETED: "success",
   CANCELLED: "neutral",
-};
-
-const CHECK_TONE: Record<ChecklistStatus, "warning" | "success" | "neutral"> = {
-  attention: "warning",
-  clear: "success",
-  not_read: "neutral",
-};
-const CHECK_MARK: Record<ChecklistStatus, string> = {
-  attention: "▲",
-  clear: "✓",
-  not_read: "–",
 };
 
 const CATEGORY_TABS: { key: ActionCategory | "all"; label: string }[] = [
@@ -474,6 +465,13 @@ export function HrActionRegister({
                   console yet.
                 </p>
               </>
+            )}
+
+            {canPreviewLeave(selected) && (
+              <HrLeavePreview
+                key={selected.sourceRef}
+                requestId={selected.sourceRef}
+              />
             )}
 
             {selected.registered ? (

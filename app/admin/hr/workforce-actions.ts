@@ -8,6 +8,8 @@ import {
   type SessionIdentity,
 } from "@/lib/auth";
 import {
+  getLeaveBalances,
+  getLeaveRequest,
   listEmployees,
   listHrCases,
   listLeaveRequests,
@@ -31,8 +33,10 @@ import {
   type WorkforceState,
 } from "@/lib/api/workforce";
 import type { ApiError } from "@/lib/api/client";
+import { previewLeave } from "@/lib/hr-leave-preview";
 import {
   buildRegister,
+  type ChecklistItem,
   mergeWithRegister,
   registrationBody,
   transitionNeedsReason,
@@ -415,5 +419,42 @@ export async function retryHandoffAction(input: {
     message: res.data.replayed
       ? "Already sent again: this request had been recorded."
       : `Sent to Payroll again (attempt ${res.data.handoff.attempts}).`,
+  };
+}
+
+// ── Leave decision preview (reads only) ──────────────────────────────────────
+
+export type LeavePreviewRead =
+  { ok: true; lines: ChecklistItem[] } | { ok: false; message: string };
+
+/**
+ * What leave-absence-svc holds about one pending leave request, as preview
+ * lines. It reads and decides nothing. A balance that cannot be read becomes a
+ * "not read" line, never a zero; a request that cannot be read is an error.
+ */
+export async function loadLeavePreviewAction(
+  requestId: string,
+): Promise<LeavePreviewRead> {
+  const identity = await identityOrNull();
+  if (!identity) return { ok: false, message: EXPIRED.message };
+  if (!requestId) return { ok: false, message: "No leave request given." };
+  const req = await getLeaveRequest(requestId, identity);
+  if (!req.ok)
+    return {
+      ok: false,
+      message:
+        "The leave request could not be read, so nothing can be previewed.",
+    };
+  const balances = await getLeaveBalances(req.data.employee_id, identity);
+  return {
+    ok: true,
+    lines: previewLeave(
+      req.data,
+      balances.ok
+        ? balances.data
+        : balances.error.status === 403
+          ? "forbidden"
+          : undefined,
+    ),
   };
 }
