@@ -110,6 +110,7 @@ function AddPersonDialog() {
       title="Add a person or workload"
       description="A person starts invited and activates from their link; a workload starts active with no password."
       action={identityCommand}
+      refreshOnClose
       hidden={{ command: "create", idempotency_key: crypto.randomUUID() }}
       submitLabel="Add"
     >

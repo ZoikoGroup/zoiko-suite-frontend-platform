@@ -242,6 +242,7 @@ function PersonDrawer({
               title={`Reset ${p.display_name}'s second factor`}
               description="Removes every authenticator they hold. They must enrol again before any privileged action. Needs your own fresh second factor."
               action={identityCommand}
+              refreshOnClose
               hidden={{ command: "mfa_reset", id: p.principal_id }}
               submitLabel="Reset second factor"
               reasons="end"
@@ -265,6 +266,7 @@ function PersonDrawer({
             title={`Request a password reset for ${p.display_name}`}
             description="A second administrator must approve it before the reset link is sent."
             action={identityCommand}
+            refreshOnClose
             hidden={{ command: "reset_request", id: p.principal_id }}
             submitLabel="Request reset"
             reasons="change"
@@ -276,6 +278,7 @@ function PersonDrawer({
           title={`Suspend ${p.display_name}`}
           description="Every session they hold ends now, and authorization refuses them everywhere until access is restored."
           action={identityCommand}
+          refreshOnClose
           hidden={{ command: "status", id: p.principal_id, to: "SUSPENDED", expected_version: p.record_version }}
           submitLabel="Suspend"
           reasons="end"
@@ -290,6 +293,7 @@ function PersonDrawer({
         title={`Restore ${p.display_name}`}
         description="They can sign in again. Their roles are as they were."
         action={identityCommand}
+        refreshOnClose
         hidden={{ command: "status", id: p.principal_id, to: "ACTIVE", expected_version: p.record_version }}
         submitLabel="Restore"
         reasons="restore"
@@ -328,6 +332,7 @@ function MergeDialog({ survivor, candidates, me }: { survivor: PrincipalDetail; 
       title={`Merge a duplicate into ${survivor.display_name}`}
       description="The duplicate is retired: its sessions end, its external identities move here, and its ID resolves to this record for good. This cannot be undone. Needs your own fresh second factor."
       action={identityCommand}
+      refreshOnClose
       hidden={{ command: "merge", id: survivor.principal_id }}
       submitLabel="Merge"
       reasons="end"
@@ -409,6 +414,7 @@ function SessionDrawer({ s, ctx, close }: { s: SessionSummary; ctx: Ctx; close: 
             title="End this session"
             description="The envelope stops verifying at every relying service within the revocation window."
             action={identityCommand}
+            refreshOnClose
             hidden={{ command: "end_session", id: s.session_context_id }}
             submitLabel="End session"
             reasons="end"
@@ -529,7 +535,7 @@ export function supportRegister(data: IdentityData, ctx: Ctx): RegisterSpec {
     return {
       id: s.support_context_id,
       idLabel: short(s.support_context_id),
-      search: `${s.ticket_ref} ${s.justification} ${s.support_principal_id} ${s.subject_principal_id ?? ""}`,
+      search: `${s.support_context_id} ${s.ticket_ref} ${s.justification} ${s.support_principal_id} ${s.subject_principal_id ?? ""}`,
       facets: { state: st },
       cells: [
         <TwoLine key="o" primary={names.get(s.support_principal_id) || short(s.support_principal_id)} secondary="support operator" />,
@@ -574,6 +580,7 @@ function SupportDrawer({ s, ctx, close, names }: { s: SupportRow; ctx: Ctx; clos
         title="Approve this support access"
         description="The operator may act in this tenant for the requested window, starting now."
         action={identityCommand}
+        refreshOnClose
         hidden={{ command: "support_approve", id: s.support_context_id, expected_version: s.record_version }}
         submitLabel="Approve"
         reasons="approve"
@@ -590,7 +597,8 @@ function SupportDrawer({ s, ctx, close, names }: { s: SupportRow; ctx: Ctx; clos
           tone="danger"
           title="Revoke this support access"
           action={identityCommand}
-          hidden={{ command: "support_revoke", id: s.support_context_id }}
+          refreshOnClose
+          hidden={{ command: "support_revoke", id: s.support_context_id, expected_version: s.record_version }}
           submitLabel="Revoke"
           reasons="end"
         />
@@ -705,6 +713,7 @@ function ResetDrawer({ r, ctx, close, who }: { r: PasswordResetRequest; ctx: Ctx
           title={`Approve the password reset for ${who(r.principal_id)}`}
           description="Once approved, the reset link is sent to them. Needs your own fresh second factor."
           action={identityCommand}
+          refreshOnClose
           hidden={{ command: "reset_decide", id: r.request_id, decision: "APPROVE" }}
           submitLabel="Approve"
           reasons="approve"
@@ -715,6 +724,7 @@ function ResetDrawer({ r, ctx, close, who }: { r: PasswordResetRequest; ctx: Ctx
           title={`Reject the password reset for ${who(r.principal_id)}`}
           description="No link is sent. The requester can raise a new request."
           action={identityCommand}
+          refreshOnClose
           hidden={{ command: "reset_decide", id: r.request_id, decision: "REJECT" }}
           submitLabel="Reject"
           reasons="reject"

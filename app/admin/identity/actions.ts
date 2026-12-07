@@ -10,7 +10,6 @@
 // dialog renders both pages.
 
 import { cookies } from "next/headers";
-import { refresh } from "next/cache";
 import { SESSION_COOKIE, decodeSession, toIdentity, type SessionIdentity } from "@/lib/auth";
 import type { ApiError } from "@/lib/api/client";
 import {
@@ -68,6 +67,10 @@ function fail(error: ApiError): AuthzResult {
 
 const EXPIRED: AuthzResult = { status: "signin", message: "Your session has ended. Sign in again." };
 
+// No refresh() here: every dialog that calls this refreshes the page when it
+// closes (refreshOnClose). Refreshing from the action re-rendered the drawer at
+// once, and a command the new state no longer offers (End session once the
+// session ended, Suspend once suspended) unmounted with its result unseen.
 export async function identityCommand(_prev: AuthzResult, fd: FormData): Promise<AuthzResult> {
   const me = await caller();
   if (!me) return EXPIRED;
@@ -89,7 +92,6 @@ export async function identityCommand(_prev: AuthzResult, fd: FormData): Promise
         text(fd, "idempotency_key") || undefined,
       );
       if (!r.ok) return fail(r.error);
-      refresh();
       return {
         status: "done",
         message: type === "HUMAN" ? "Person added. They activate their account from the link." : "Workload added and active.",
@@ -105,7 +107,6 @@ export async function identityCommand(_prev: AuthzResult, fd: FormData): Promise
       if (!Number.isInteger(version) || version < 1) return { status: "error", message: "Reload the page: this record has no version." };
       const r = await setPrincipalStatus(me, id, to, reason, version);
       if (!r.ok) return fail(r.error);
-      refresh();
       return {
         status: "done",
         message: to === "ACTIVE" ? "Access restored." : "Access stopped. Every session this principal held has ended.",
@@ -115,7 +116,6 @@ export async function identityCommand(_prev: AuthzResult, fd: FormData): Promise
       if (!reason) return { status: "error", message: "Choose a reason." };
       const r = await requestPasswordReset(me, id, reason);
       if (!r.ok) return fail(r.error);
-      refresh();
       return {
         status: "pending",
         message: "Reset requested. A second administrator must approve it before the link is sent.",
@@ -127,7 +127,6 @@ export async function identityCommand(_prev: AuthzResult, fd: FormData): Promise
       if (!reason) return { status: "error", message: "Choose a reason." };
       const r = await decidePasswordReset(me, id, decision, reason);
       if (!r.ok) return fail(r.error);
-      refresh();
       if (decision === "REJECT") return { status: "done", message: "Reset rejected. No link was sent." };
       return r.data.status === "ISSUED"
         ? { status: "done", message: "Reset approved. The link has been sent to them." }
@@ -138,7 +137,6 @@ export async function identityCommand(_prev: AuthzResult, fd: FormData): Promise
       if (!code) return { status: "error", message: "Choose a reason." };
       const r = await resetPrincipalMfa(me, id, code, text(fd, "reason_note") || "Second factor reset from the Identity Context console");
       if (!r.ok) return fail(r.error);
-      refresh();
       return { status: "done", message: "Second factor removed. They enrol a new one at next sign-in." };
     }
     case "merge": {
@@ -149,7 +147,6 @@ export async function identityCommand(_prev: AuthzResult, fd: FormData): Promise
       if (!Number.isInteger(dupVersion) || dupVersion < 1) return { status: "error", message: "Reload the page: the duplicate has no version." };
       const r = await mergeSubjects(me, id, duplicate, reason, dupVersion);
       if (!r.ok) return fail(r.error);
-      refresh();
       return {
         status: "done",
         message: "Merged. The duplicate is retired, its sessions ended, and its ID now resolves to this record.",
@@ -169,27 +166,27 @@ export async function identityCommand(_prev: AuthzResult, fd: FormData): Promise
         correlationId: crypto.randomUUID(),
       });
       if (!r.ok) return fail(r.error);
-      refresh();
       return { status: "done", message: "Session ended. Relying services refuse it within the revocation window." };
     }
     case "support_approve": {
       if (!Number.isInteger(version) || version < 1) return { status: "error", message: "Reload the page: this request has no version." };
       const r = await approveSupportContext(me, id, version);
       if (!r.ok) return fail(r.error);
-      refresh();
       return { status: "done", message: "Support access approved. Its time window starts now." };
     }
     case "support_revoke": {
       if (!reason) return { status: "error", message: "Choose a reason." };
+      if (!Number.isInteger(version) || version < 1) return { status: "error", message: "Reload the page: this access has no version." };
       const r = await revokeSupportContext({
         supportContextId: id,
         reason,
         callerTenantId: me.tenantId,
         callerPrincipalId: me.principalId,
         callerLegalEntityId: me.legalEntityId,
+        identity: me,
+        version,
       });
       if (!r.ok) return fail(r.error);
-      refresh();
       return { status: "done", message: "Support access revoked." };
     }
     default:

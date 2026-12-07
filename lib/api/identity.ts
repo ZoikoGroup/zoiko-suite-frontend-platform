@@ -745,6 +745,10 @@ export async function revokeSupportContext(input: {
   /** The caller's legal entity — X-Legal-Entity-Id, mandatory on writes. */
   callerLegalEntityId?: string;
   callerPrincipalId: string;
+  /** The caller's full session identity (with its envelope). Preferred over the bare ids above. */
+  identity?: Identity;
+  /** The record version on screen: the service refuses a change without If-Match (428). */
+  version?: number;
 }): Promise<ApiWriteResult<null>> {
   return apiDelete<null>(
     "identityContext",
@@ -752,11 +756,12 @@ export async function revokeSupportContext(input: {
     {
       data: { reason: input.reason, correlation_id: input.correlationId },
       correlationId: input.correlationId,
-      identity: {
+      identity: input.identity ?? {
         tenantId: input.callerTenantId,
         principalId: input.callerPrincipalId,
         legalEntityId: input.callerLegalEntityId,
       },
+      ...(input.version && input.version > 0 ? { ifMatch: versionTag(input.version) } : {}),
     },
   );
 }
