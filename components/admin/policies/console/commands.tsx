@@ -7,7 +7,7 @@
 // someone else has moved since the page was read. policy-svc decides every
 // refusal (maker–checker, permissions, certification); the forms only explain.
 
-import { useActionState, type ReactNode } from "react";
+import { createContext, useActionState, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui";
 import { ResultBanner, type BannerTone } from "@/components/admin/shared/ResultBanner";
 import { FIELD, HINT, LABEL, OPTIONAL } from "@/components/admin/shared/form";
@@ -48,6 +48,44 @@ function Hidden({ values }: { values: Record<string, string | number | undefined
   );
 }
 
+type Reported = { testId: string; state: CommandState };
+type GroupApi = { report: (r: Reported) => void; mount: (testId: string) => () => void };
+const GroupContext = createContext<GroupApi | null>(null);
+
+/**
+ * Holds a version's commands and the last result any of them produced.
+ *
+ * A command's own action refreshes the page, and the version's new status
+ * usually removes that very command (Submit for review is gone once the
+ * version is in review; Emergency suspend once it is suspended). The command
+ * then unmounted with its result, so the person never saw what happened. The
+ * group stays mounted across the refresh and shows the last result itself,
+ * under the same test id, whenever its command is no longer on screen.
+ */
+function CommandGroup({ children }: { children: ReactNode }) {
+  const [last, setLast] = useState<Reported | null>(null);
+  const [mounted, setMounted] = useState<ReadonlySet<string>>(new Set());
+  const report = useCallback((r: Reported) => setLast(r), []);
+  const mount = useCallback((testId: string) => {
+    setMounted((m) => new Set(m).add(testId));
+    return () =>
+      setMounted((m) => {
+        const next = new Set(m);
+        next.delete(testId);
+        return next;
+      });
+  }, []);
+  // Stable, so the commands' mount effects do not re-run on every render of the group.
+  const api = useMemo<GroupApi>(() => ({ report, mount }), [report, mount]);
+  const orphan = last && last.state.status !== "idle" && !mounted.has(last.testId) ? last : null;
+  return (
+    <GroupContext.Provider value={api}>
+      {orphan && <ResultBanner tone={TONE[orphan.state.status]} message={orphan.state.message} testId={`${orphan.testId}-result`} className="w-full" />}
+      {children ? <div className="mt-2 flex flex-wrap items-start gap-2">{children}</div> : null}
+    </GroupContext.Provider>
+  );
+}
+
 /**
  * One command: hidden values, optional fields, one button, its own result.
  * With `fields`, the command opens as a disclosure so the drawer stays short.
@@ -71,7 +109,20 @@ function Command({
   hint?: string;
   testId: string;
 }) {
-  const [state, run, pending] = useActionState<CommandState, FormData>(action, IDLE_COMMAND);
+  const group = useContext(GroupContext);
+  // The result is handed to the group from inside the action, not from an
+  // effect: the refresh the action triggers arrives in the same commit, and a
+  // command its new status removes unmounts before any effect of it runs.
+  const reportingAction = useCallback(
+    async (previous: CommandState, formData: FormData): Promise<CommandState> => {
+      const result = await action(previous, formData);
+      group?.report({ testId, state: result });
+      return result;
+    },
+    [action, group, testId],
+  );
+  const [state, run, pending] = useActionState<CommandState, FormData>(reportingAction, IDLE_COMMAND);
+  useEffect(() => group?.mount(testId), [group, testId]);
   const form = (
     <form action={run} className="space-y-2" data-testid={testId}>
       <Hidden values={hidden} />
@@ -211,8 +262,7 @@ export function VersionCommands({ v, viewer, certifiable }: { v: VersionFacts; v
         fields={<ReasonFields id={`${id}-ret`} codes={RETIRE_REASONS} />} />,
     );
   }
-  if (!items.length) return null;
-  return <div className="mt-2 flex flex-wrap items-start gap-2">{items}</div>;
+  return <CommandGroup>{items.length ? items : null}</CommandGroup>;
 }
 
 const EMERGENCY_REASONS: [string, string][] = [
@@ -297,8 +347,7 @@ export function AccountingVersionCommands({ v, viewer }: { v: AccountingFacts; v
         fields={<ReasonFields id={`${id}-rev`} codes={REVIEW_REASONS} outcome />} />,
     );
   }
-  if (!items.length) return null;
-  return <div className="mt-2 flex flex-wrap items-start gap-2">{items}</div>;
+  return <CommandGroup>{items.length ? items : null}</CommandGroup>;
 }
 
 export function RunSuiteForm({ versionId, versionNumber }: { versionId: string; versionNumber?: number }) {
