@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { passCodeStep } from "./totp";
 
@@ -119,6 +120,58 @@ function trailingNumber(t: string): number {
 }
 
 /** Open the RA_E2E role created by this run in the details card. */
+/**
+ * Three throwaway people (ids derived from the run's stamp, so a restarted
+ * worker finds the same ones) who hold this run's blank role. The access
+ * review of that role then has three items for legal.counsel@ to decide, and
+ * a REVOKE decision only ever removes a grant this run made.
+ */
+const REVIEW_SUBJECTS = [0, 1, 2].map((i) => {
+  const h = createHash("sha256").update(`ra-e2e-${STAMP}-${i}`).digest("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+});
+
+/** Grant this run's blank role to `subject` on the Authorization console's Grant role dialog. */
+async function grantBlankRole(page: Page, subject: string) {
+  await page.goto(`/admin/authorization?tab=grants&q=${subject}`, { waitUntil: "networkidle" });
+  if ((await page.locator("table a").count()) > 0) return; // granted by an earlier attempt of this run
+  await page.getByRole("button", { name: "Grant role", exact: true }).first().click();
+  const d = dialog(page);
+  await d.locator("#principal_id").fill(subject);
+  const roleId = await d.locator("#role_id option", { hasText: `${BLANK_CODE} —` }).first().getAttribute("value");
+  expect(roleId, `${BLANK_CODE} is offered by the Grant role dialog`).toMatch(/^[0-9a-f-]{36}$/);
+  await d.locator("#role_id").selectOption(roleId!);
+  // The role is company-scoped: the grant names the demo entity the review covers.
+  await d.locator("#scope").selectOption("entity");
+  await d.locator("#legal_entity_id").fill("22222222-2222-2222-2222-222222222222");
+  await d.locator('button[type="submit"]').click();
+  await expect(d.locator("p", { hasText: /^(Done|Submitted for approval)$/ }), await d.innerText()).toBeVisible({ timeout: 60_000 });
+  await d.getByRole("button", { name: "Close" }).first().click();
+}
+
+/** Revoke whatever grant `subject` still holds (clean-up). */
+async function revokeGrantsOf(page: Page, subject: string) {
+  await page.goto(`/admin/authorization?tab=grants&q=${subject}`, { waitUntil: "networkidle" });
+  const link = await page.locator("table a").first().getAttribute("href").catch(() => null);
+  if (!link) return;
+  const id = new URL(link, "http://x").searchParams.get("id");
+  await page.goto(`/admin/authorization?tab=grants&q=${subject}&id=${id}`, { waitUntil: "networkidle" });
+  const aside = page.locator("aside").filter({ has: page.locator("p", { hasText: "Grant details" }) }).first();
+  const revoke = aside.getByRole("button", { name: "Revoke", exact: true });
+  if ((await revoke.count()) === 0) return; // already revoked by the review
+  await revoke.first().click();
+  const d = dialog(page);
+  const codes = await d.locator("#reason_code option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value).filter(Boolean));
+  await d.locator("#reason_code").selectOption(codes[0]);
+  if (await d.locator("#reason_note").count()) await d.locator("#reason_note").fill("RA e2e clean-up");
+  await d.locator('button[type="submit"]').click();
+  await expect(async () => {
+    const gone = (await d.count()) === 0;
+    const done = (await d.locator("p", { hasText: /^Done$/ }).count()) > 0;
+    expect(gone || done).toBe(true);
+  }).toPass({ timeout: 60_000 });
+}
+
 async function openTestRole(page: Page, search = BLANK_CODE) {
   await open(page, `?q=${encodeURIComponent(search)}`);
   const row = page.getByTestId("ra-row").filter({ hasText: search }).first();
@@ -494,7 +547,10 @@ test("Propose change: retire, reactivate, and remove a permission set", async ({
 });
 
 test("Start a review of one role", async ({ page }) => {
+  test.setTimeout(600_000);
   await signIn(page, "admin");
+  // Three people hold the role, so the review has three items to decide.
+  for (const subject of REVIEW_SUBJECTS) await grantBlankRole(page, subject);
   await openTestRole(page);
   const id = new URL(page.url()).searchParams.get("id")!;
   await open(page, `?tab=reviews&id=${id}`);
@@ -570,7 +626,10 @@ test("a person without role-management rights sees plain refusals, not errors", 
 });
 
 test("clean-up: the RA_E2E roles of this run are retired", async ({ page }) => {
+  test.setTimeout(600_000);
   await signIn(page, "admin");
+  // The grants the review did not remove (kept, escalated) go first.
+  for (const subject of REVIEW_SUBJECTS) await revokeGrantsOf(page, subject);
   for (const q of [BLANK_CODE, TEMPLATED]) {
     await open(page, `?q=${encodeURIComponent(q)}`);
     if ((await page.getByTestId("ra-row").filter({ hasText: q }).count()) === 0) continue; // an earlier step did not create it
