@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
+import { passCodeStep } from "./totp";
 
 // Request → Governance Log → Workflows & Approvals, through the console only
 // (25 Nov 2026, decision capture DL-2 / DL-7).
@@ -72,6 +73,7 @@ async function signIn(page: Page, who: { email: string; password: string }): Pro
   await page.fill("#email", who.email);
   await page.fill("#password", who.password);
   await page.click('button[type="submit"]');
+  await passCodeStep(page, who.email);
   await page.waitForURL(/\/admin(\/|\?|$)/, { timeout: 60_000, waitUntil: "commit" });
 }
 

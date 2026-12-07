@@ -1,6 +1,7 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { channelHealth, groupMessages, kpisOf, rowsFor, shortRef, tabCounts, TABS } from "../../../lib/notification-inbox";
 import type { Notification, NotificationPreferences } from "../../../lib/api/notifications";
+import { passCodeStep } from "./totp";
 
 // /admin/notifications — Notifications & Communications — against the live
 // stack: identity-context-svc, tenant-svc, access-control-svc,
@@ -43,6 +44,7 @@ async function signIn(browser: Browser, who: Who): Promise<Page> {
   await page.fill("#email", PEOPLE[who].email);
   await page.fill("#password", PEOPLE[who].password);
   await page.click('button[type="submit"]');
+  await passCodeStep(page, PEOPLE[who].email);
   await page.waitForURL(/\/admin(\/|\?|$)/, { timeout: 60_000, waitUntil: "commit" });
   return page;
 }

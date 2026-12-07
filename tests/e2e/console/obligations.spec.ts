@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { passCodeStep } from "./totp";
 
 // /admin/obligations — the Obligations console — against the live stack:
 // identity-context-svc, the authorization chain, obligations-svc (000018),
@@ -25,6 +26,7 @@ async function signIn(browser: Browser): Promise<Page> {
   await page.fill("#email", ADMIN.email);
   await page.fill("#password", ADMIN.password);
   await page.click('button[type="submit"]');
+  await passCodeStep(page, ADMIN.email);
   await page.waitForURL(/\/admin(\/|\?|$)/, { timeout: 60_000, waitUntil: "commit" });
   return page;
 }
@@ -80,8 +82,11 @@ test.describe("Obligations console (live)", () => {
     await expect(chips).toHaveCount(Math.min(overdue, 10));
     for (const t of await chips.allInnerTexts()) expect(t.trim()).toBe("Overdue");
 
+    // Awaiting Review lists every open row with a pending review. A row that is
+    // also past due keeps its Overdue chip (overdue outranks review, as the
+    // model test pins), so the chip there is one of the two.
     await open(page, `${P}?tab=review&drawer=closed`);
-    for (const t of await page.locator('[data-testid="ob-table"] tbody tr td:nth-child(8)').allInnerTexts()) expect(t.trim()).toBe("Awaiting Review");
+    for (const t of await page.locator('[data-testid="ob-table"] tbody tr td:nth-child(8)').allInnerTexts()) expect(["Awaiting Review", "Overdue"]).toContain(t.trim());
 
     await open(page, `${P}?tab=archived&drawer=closed`);
     for (const t of await page.locator('[data-testid="ob-table"] tbody tr td:nth-child(8)').allInnerTexts()) expect(t.trim()).toBe("Closed");

@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
+import { passCodeStep } from "./totp";
 
 // Tenants & Entities (live): the registry's writes through the console.
 //
@@ -37,6 +38,7 @@ async function signIn(browser: Browser, who: { email: string; password: string }
   await page.fill("#email", who.email);
   await page.fill("#password", who.password);
   await page.click('button[type="submit"]');
+  await passCodeStep(page, who.email);
   await page.waitForURL(/\/admin(\/|\?|$)/, { timeout: 60_000, waitUntil: "commit" });
   return page;
 }

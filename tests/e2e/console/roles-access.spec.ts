@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { passCodeStep } from "./totp";
 
 // Roles & Access (/admin/access-control), live: every read, figure, link,
 // filter, export and command of the page against the real services. Signs in
@@ -33,6 +34,7 @@ async function signIn(page: Page, who: keyof typeof USERS) {
   await page.fill("#email", email);
   await page.fill("#password", password);
   await page.click('button[type="submit"]');
+  await passCodeStep(page, email);
   await page.waitForURL(/\/admin(\/|\?|$)/, { timeout: 90_000, waitUntil: "commit" });
 }
 
