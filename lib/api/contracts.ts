@@ -143,21 +143,54 @@ export type ListContractsInput = {
   legalEntityId?: string;
 };
 
-/** List contracts for the caller's tenant, newest first. */
-export async function listContracts(
-  input: ListContractsInput,
-): Promise<ApiResult<Contract[]>> {
-  const result = await apiGet<ContractListEnvelope>("contracts", "/v1/contracts", {
-    query: { legal_entity_id: input.legalEntityId },
+/** Page size used when reading every contract; the service caps pages at 200. */
+const CONTRACT_PAGE_SIZE = 200;
+
+export type ContractFilters = {
+  status?: ContractStatus[];
+  signatureStatus?: SignatureStatus[];
+  contractType?: ContractType;
+  /** Matches title or counterparty name. */
+  q?: string;
+  /** Contracts (not final) whose effective_to falls within the next N days. */
+  renewalWithinDays?: number;
+  hasOpenDeviations?: boolean;
+};
+
+export type ListContractsPageInput = ListContractsInput &
+  ContractFilters & { limit?: number; offset?: number };
+
+export type ContractPage = { contracts: Contract[]; total: number; limit: number; offset: number };
+
+type ContractPageEnvelope = {
+  contracts: Contract[] | null;
+  total: number;
+  limit?: number;
+  offset?: number;
+};
+
+/** One filtered page. `total` is the number matching the filters, not the page size. */
+export async function listContractsPage(
+  input: ListContractsPageInput,
+): Promise<ApiResult<ContractPage>> {
+  const result = await apiGet<ContractPageEnvelope>("contracts", "/v1/contracts", {
+    query: {
+      legal_entity_id: input.legalEntityId,
+      status: input.status?.join(","),
+      signature_status: input.signatureStatus?.join(","),
+      contract_type: input.contractType,
+      q: input.q,
+      renewal_within_days: input.renewalWithinDays,
+      has_open_deviations: input.hasOpenDeviations ? "true" : undefined,
+      limit: input.limit,
+      offset: input.offset,
+    },
     identity: input.identity,
   });
-
   if (!result.ok) return result;
 
   const contracts = result.data?.contracts;
-  if (contracts == null) return { ok: true, data: [] };
-
-  if (!Array.isArray(contracts)) {
+  if (contracts != null && !Array.isArray(contracts)) {
     return {
       ok: false,
       error: {
@@ -166,14 +199,61 @@ export async function listContracts(
       },
     };
   }
+  return {
+    ok: true,
+    data: {
+      contracts: contracts ?? [],
+      total: result.data?.total ?? contracts?.length ?? 0,
+      limit: result.data?.limit ?? input.limit ?? 0,
+      offset: result.data?.offset ?? input.offset ?? 0,
+    },
+  };
+}
 
-  // The service already orders by created_at DESC. Repeated here so the
-  // register's ordering is a property of this module rather than an assumption
-  // about the service.
-  const sorted = [...contracts].sort(
-    (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
-  );
-  return { ok: true, data: sorted };
+/** List every contract for the caller's tenant, newest first. The service pages
+ *  its list, so this reads all pages; pass filters to narrow it. */
+export async function listContracts(
+  input: ListContractsInput & ContractFilters,
+): Promise<ApiResult<Contract[]>> {
+  const all: Contract[] = [];
+  for (let offset = 0; ; offset += CONTRACT_PAGE_SIZE) {
+    const page = await listContractsPage({ ...input, limit: CONTRACT_PAGE_SIZE, offset });
+    if (!page.ok) return page;
+    all.push(...page.data.contracts);
+    if (page.data.contracts.length < CONTRACT_PAGE_SIZE || all.length >= page.data.total) break;
+  }
+  // The service orders by created_at DESC. Repeated here so the register's
+  // ordering is a property of this module rather than an assumption about it.
+  all.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  return { ok: true, data: all };
+}
+
+/** Aggregate behind the Legal & Contracts KPI tiles. */
+export type ContractSummary = {
+  total: number;
+  by_status: Partial<Record<ContractStatus, number>>;
+  by_signature_status: Partial<Record<SignatureStatus, number>>;
+  awaiting_review: number;
+  pending_signatures: number;
+  renewals_due: number;
+  renewal_window_days: number;
+  with_open_deviations: number;
+  /** Contracts past effective_to that nothing has marked EXPIRED yet. */
+  expired_not_marked: number;
+  as_of: string;
+};
+
+export async function getContractSummary(
+  identity: TenantIdentity,
+  options?: { legalEntityId?: string; renewalWindowDays?: number },
+): Promise<ApiResult<ContractSummary>> {
+  return apiGet<ContractSummary>("contracts", "/v1/contracts/summary", {
+    query: {
+      legal_entity_id: options?.legalEntityId,
+      renewal_window_days: options?.renewalWindowDays,
+    },
+    identity,
+  });
 }
 
 /** Fetch one contract. 404 both for an unknown id and for another tenant's. */

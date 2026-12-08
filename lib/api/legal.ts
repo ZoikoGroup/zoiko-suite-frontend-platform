@@ -49,21 +49,33 @@ export type { Contract, ContractStatus, ContractType } from "./contracts";
 
 type ContractsResponse = { contracts: Contract[]; total: number };
 
+// The service pages its list (default 50), so read every page.
+const CONTRACT_PAGE_SIZE = 200;
+
 export async function listContracts(
   identity?: Identity,
   options?: { legalEntityId?: string }
 ): Promise<ApiResult<Contract[]>> {
   const base = contractLifecycleUrl();
-  const url = new URL(`${base}/v1/contracts`);
-  if (options?.legalEntityId) url.searchParams.set("legal_entity_id", options.legalEntityId);
+  const all: Contract[] = [];
+  for (let offset = 0; ; offset += CONTRACT_PAGE_SIZE) {
+    const url = new URL(`${base}/v1/contracts`);
+    if (options?.legalEntityId) url.searchParams.set("legal_entity_id", options.legalEntityId);
+    url.searchParams.set("limit", String(CONTRACT_PAGE_SIZE));
+    url.searchParams.set("offset", String(offset));
 
-  return fetchDomainService<ContractsResponse | Contract[], Contract[]>(
-    url.toString(),
-    base,
-    "contract-lifecycle-svc",
-    identity,
-    (body) => (Array.isArray(body) ? body : body.contracts ?? []),
-  );
+    const page = await fetchDomainService<ContractsResponse | Contract[], Contract[]>(
+      url.toString(),
+      base,
+      "contract-lifecycle-svc",
+      identity,
+      (body) => (Array.isArray(body) ? body : body.contracts ?? []),
+    );
+    if (!page.ok) return page;
+    all.push(...page.data);
+    if (page.data.length < CONTRACT_PAGE_SIZE) break;
+  }
+  return { ok: true, data: all };
 }
 
 // ─── 2. Clause & Template ────────────────────────────────────────────────────
