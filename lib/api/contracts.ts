@@ -503,18 +503,25 @@ export type ExecutionCheckCode =
   | "contract_approved"
   | "signature_sent"
   | "deviations_cleared"
-  | "signatory_authority";
+  | "signatory_authority"
+  | "signature_completed";
 
 export type ExecutionCheck = {
   code: ExecutionCheckCode;
   status: CheckStatus;
   detail?: string;
+  /**
+   * Reported but never blocks execution. `signature_completed` is advisory until
+   * the service is configured to require a completed e-signature envelope (there
+   * is no e-signature provider yet, so none can complete).
+   */
+  advisory?: boolean;
 };
 
 export type ExecutionReadiness = {
   contract_id: string;
   signatory_principal_id?: string;
-  /** True only when every check is PASS. */
+  /** True when every non-advisory check is PASS. */
   ready: boolean;
   checks: ExecutionCheck[];
 };
@@ -530,11 +537,16 @@ export async function getExecutionReadiness(
   contractId: string,
   identity: WriteIdentity,
   signatoryPrincipalId?: string,
+  /** sha256 of the executed document; must match the sealed completion evidence. */
+  documentHash?: string,
 ): Promise<ApiResult<ExecutionReadiness>> {
   return apiGet<ExecutionReadiness>(
     "contracts",
     `/v1/contracts/${encodeURIComponent(contractId)}/execution-readiness`,
-    { identity, query: { signatory_principal_id: signatoryPrincipalId } },
+    {
+      identity,
+      query: { signatory_principal_id: signatoryPrincipalId, document_hash: documentHash },
+    },
   );
 }
 
