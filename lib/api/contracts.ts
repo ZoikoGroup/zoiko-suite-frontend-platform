@@ -95,6 +95,8 @@ export type Contract = {
   signature_sent_at?: string | null;
   executed_at?: string | null;
   signed_by?: string | null;
+  /** The authenticated principal who recorded the execution (signed_by is the evidence). */
+  execution_recorded_by?: string | null;
   effective_at?: string | null;
   amended_at?: string | null;
   amended_by?: string | null;

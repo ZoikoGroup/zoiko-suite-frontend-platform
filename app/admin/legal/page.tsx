@@ -19,7 +19,6 @@ import {
 } from "@/components/ui";
 import { PageHeader } from "@/components/admin/shared";
 import {
-  ContractRegisterPanel,
   DraftContractForm,
   ContractLifecyclePanel,
   ClausesAndTemplatesPanel,
@@ -31,6 +30,8 @@ import {
   LegalProcessTimeline,
 } from "@/components/admin/legal";
 import { DOMAINS } from "@/lib/constants";
+import { LegalWorkspace } from "@/components/admin/legal/workspace/LegalWorkspace";
+import type { SearchParams } from "@/components/admin/legal/workspace/params";
 import { loadJurisdictionOptions } from "@/components/admin/tax/jurisdiction-options";
 
 export const metadata: Metadata = { title: "Legal & Contracts Governance | Zoiko Suite" };
@@ -100,30 +101,33 @@ function PanelSkeleton({ rows = 3 }: { rows?: number }) {
   );
 }
 
-function RegisterSkeleton() {
+function WorkspaceSkeleton() {
   return (
-    <div className="space-y-5">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {Array.from({ length: 4 }).map((_, i) => (
-          <Skeleton key={i} className="h-16 rounded-lg" />
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        {Array.from({ length: 5 }).map((_, i) => (
+          <Skeleton key={i} className="h-28 rounded-xl" />
         ))}
       </div>
-      <div className="space-y-2">
-        {Array.from({ length: 4 }).map((_, i) => (
-          <Skeleton key={i} className="h-12 w-full rounded-lg" />
-        ))}
-      </div>
+      <Skeleton className="h-64 w-full rounded-xl" />
     </div>
   );
 }
 
-export default async function LegalPage() {
+export default async function LegalPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  const params = await searchParams;
   const jurisdictions = await loadJurisdictionOptions();
   return (
     <div>
       <PageHeader title={DOMAIN.label} description={DOMAIN.purpose} />
 
-      <Card className="mb-6">
+      <div className="mb-6">
+        <Suspense fallback={<WorkspaceSkeleton />}>
+          <LegalWorkspace searchParams={params} />
+        </Suspense>
+      </div>
+
+      <Card id="new-contract" className="mb-6">
         <CardHeader>
           <div>
             <CardTitle>Draft a contract</CardTitle>
@@ -136,25 +140,6 @@ export default async function LegalPage() {
         </CardHeader>
         <CardContent>
           <DraftContractForm />
-        </CardContent>
-      </Card>
-
-      <Card className="mb-6">
-        <CardHeader>
-          <div>
-            <CardTitle>Contract register</CardTitle>
-            <CardDescription>
-              Every agreement for this tenant. Revising the terms appends an immutable version
-              and bumps the version number — it never overwrites history, and it does not change
-              the contract&apos;s status. Open a contract to move it through its lifecycle.
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {/* Its own boundary so a slow backend can't hold up the draft form. */}
-          <Suspense fallback={<RegisterSkeleton />}>
-            <ContractRegisterPanel />
-          </Suspense>
         </CardContent>
       </Card>
 
@@ -177,11 +162,12 @@ export default async function LegalPage() {
               />
               <span>
                 <strong className="font-medium text-slate-800 dark:text-slate-100">
-                  Execution is caller-asserted.
+                  The signature itself is caller-asserted.
                 </strong>{" "}
-                No e-signature adapter feeds contract-lifecycle-svc yet, so &ldquo;Record
-                execution&rdquo; trusts the signatory named on the form. The signature status moves
-                to COMPLETED because someone said so, not because a signing provider confirmed it.
+                Recording execution now checks approval, cleared deviations and the named
+                signatory&apos;s authority, but no e-signature provider is connected yet, so nothing
+                confirms the document was actually signed. The signature status moves to COMPLETED
+                because someone said so.
               </span>
             </li>
           </ul>
