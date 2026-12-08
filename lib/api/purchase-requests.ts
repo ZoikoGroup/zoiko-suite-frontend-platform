@@ -138,11 +138,93 @@ function unwrapRequest(raw: unknown): PurchaseRequest {
   return (envelope?.request ?? raw) as PurchaseRequest;
 }
 
+export type BudgetDecision = "NOT_CHECKED" | "NOT_REQUIRED" | "ALLOWED" | "BLOCKED";
+
 export type ListRequestsInput = {
   identity: Identity & { tenantId: string };
   legalEntityId?: string;
   status?: RequestStatus;
+  /** Match any of these (sent comma-separated); combined with `status` if both are given. */
+  statuses?: RequestStatus[];
+  budgetDecision?: BudgetDecision;
+  requestedBy?: string;
+  /** Matches description, supplier, cost centre, project or budget ref. */
+  q?: string;
+  /** Paging is opt-in: with no limit the service returns every match. Max 200. */
+  limit?: number;
+  offset?: number;
 };
+
+function listQuery(input: ListRequestsInput) {
+  const statuses = [...(input.statuses ?? []), ...(input.status ? [input.status] : [])];
+  return {
+    tenant_id: input.identity.tenantId,
+    legal_entity_id: input.legalEntityId,
+    status: statuses.length ? [...new Set(statuses)].join(",") : undefined,
+    budget_decision: input.budgetDecision,
+    requested_by: input.requestedBy,
+    q: input.q,
+    limit: input.limit,
+    offset: input.offset,
+  };
+}
+
+/** One page of requests and the number matching the filters (X-Total-Count). */
+export async function listPurchaseRequestsPage(
+  input: ListRequestsInput,
+): Promise<ApiResult<{ requests: PurchaseRequest[]; total: number }>> {
+  let total: number | undefined;
+  const result = await apiGet<PurchaseRequest[] | null>("purchaseRequest", "/v1/purchase-requests", {
+    query: listQuery(input),
+    identity: input.identity,
+    onHeaders: (h) => {
+      const n = Number(h.get("X-Total-Count"));
+      if (Number.isFinite(n) && h.get("X-Total-Count") !== null) total = n;
+    },
+  });
+  if (!result.ok) return result;
+  const list = result.data ?? [];
+  if (!Array.isArray(list)) {
+    return { ok: false, error: { kind: "malformed", message: "purchase-request-svc returned a non-array request list" } };
+  }
+  return { ok: true, data: { requests: list, total: total ?? list.length } };
+}
+
+/** Aggregate behind the Purchase Requests tiles. */
+export type PurchaseRequestSummary = {
+  total: number;
+  by_status: Partial<Record<RequestStatus, number>>;
+  draft: number;
+  pending_approval: number;
+  /** APPROVED and not yet converted to a purchase order. */
+  approved_awaiting_conversion: number;
+  /** DRAFT or PENDING_APPROVAL requests whose budget check came back BLOCKED. */
+  budget_blocked: number;
+  budget_not_checked: number;
+  /** Pending requests needing an independent approver (single threshold, currency not considered). */
+  pending_above_threshold: number;
+  approval_threshold: number;
+  pending_value_by_currency: Record<string, number>;
+  /** Age only: the service has no SLA model, so there is no "at risk" count. */
+  oldest_pending_submitted_at?: string;
+  expiring_soon: number;
+  expiry_window_days: number;
+  as_of: string;
+};
+
+export async function getPurchaseRequestSummary(
+  identity: Identity & { tenantId: string },
+  options?: { legalEntityId?: string; expiryWindowDays?: number },
+): Promise<ApiResult<PurchaseRequestSummary>> {
+  return apiGet<PurchaseRequestSummary>("purchaseRequest", "/v1/purchase-requests/summary", {
+    query: {
+      tenant_id: identity.tenantId,
+      legal_entity_id: options?.legalEntityId,
+      expiry_window_days: options?.expiryWindowDays,
+    },
+    identity,
+  });
+}
 
 /**
  * List purchase requests for the caller's tenant, newest first.
@@ -160,11 +242,7 @@ export async function listPurchaseRequests(
     "purchaseRequest",
     "/v1/purchase-requests",
     {
-      query: {
-        tenant_id: input.identity.tenantId,
-        legal_entity_id: input.legalEntityId,
-        status: input.status,
-      },
+      query: listQuery(input),
       identity: input.identity,
     },
   );
