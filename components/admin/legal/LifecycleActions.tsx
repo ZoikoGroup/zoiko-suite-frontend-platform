@@ -259,6 +259,21 @@ export function LifecycleActions({ contract }: { contract: Contract }) {
         <form action={executeAction} className={PANEL_WRAP}>
           {idField}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <label htmlFor="signatory_principal_id" className={LABEL}>
+                Signing for this entity
+              </label>
+              {/* The execution gate checks this principal holds CONTRACT_SIGN and is
+                  within their authority limit for the contract value. */}
+              <PickList
+                id="signatory_principal_id"
+                name="signatory_principal_id"
+                kind="principals"
+                required
+                className={FIELD}
+                empty="No active principal in this tenant's directory."
+              />
+            </div>
             <div>
               <label htmlFor="signed_by" className={LABEL}>
                 Signed by

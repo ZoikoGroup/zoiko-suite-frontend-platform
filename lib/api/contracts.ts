@@ -346,17 +346,27 @@ export async function sendContractForSignature(
 export type RecordExecutionInput = {
   contractId: string;
   identity: WriteIdentity;
-  /** Required by the service. */
+  /** Signing evidence: the name on the instrument. Required by the service. */
   signedBy: string;
+  /**
+   * The platform principal signing for this entity. Required: the execution gate
+   * checks they hold CONTRACT_SIGN and are within their authority limit for the
+   * contract value, and refuses without them (400 signatory_required).
+   */
+  signatoryPrincipalId: string;
   documentVaultId?: string;
 };
 
 /**
  * APPROVED + signature SENT → EFFECTIVE, signature COMPLETED.
  *
- * 409 if the signature request was never sent. Execution is caller-asserted:
- * no e-signature adapter feeds this service yet, so the signatory named here is
- * what the record will say.
+ * 409 if the signature request was never sent. Then the execution gate judges
+ * every other condition: 422 `execution_blocked` when a check is refused (an open
+ * deviation, a signatory over their limit), 503 `execution_gate_unavailable` when
+ * a check could not be made. Read getExecutionReadiness() first to see which.
+ * Execution is still caller-asserted as to the signature itself: no e-signature
+ * adapter feeds this service yet, so the evidence named here is what the record
+ * will say.
  */
 export async function recordContractExecution(
   input: RecordExecutionInput,
@@ -366,8 +376,142 @@ export async function recordContractExecution(
     `/v1/contracts/${encodeURIComponent(input.contractId)}/record-execution`,
     {
       signed_by: input.signedBy,
+      signatory_principal_id: input.signatoryPrincipalId,
       ...(input.documentVaultId ? { document_vault_id: input.documentVaultId } : {}),
     },
+    { identity: input.identity },
+  );
+}
+
+// ─── Execution gate and deviations ───────────────────────────────────────────
+
+export type CheckStatus = "PASS" | "BLOCKED" | "UNAVAILABLE" | "NOT_EVALUATED";
+
+/** The gate's check codes, as contract-lifecycle-svc names them (domain/gate.go). */
+export type ExecutionCheckCode =
+  | "contract_approved"
+  | "signature_sent"
+  | "deviations_cleared"
+  | "signatory_authority";
+
+export type ExecutionCheck = {
+  code: ExecutionCheckCode;
+  status: CheckStatus;
+  detail?: string;
+};
+
+export type ExecutionReadiness = {
+  contract_id: string;
+  signatory_principal_id?: string;
+  /** True only when every check is PASS. */
+  ready: boolean;
+  checks: ExecutionCheck[];
+};
+
+/**
+ * Every execution-gate check for one contract, without changing anything. Pass
+ * the intended signatory to have their signing authority checked; without one
+ * that check reads NOT_EVALUATED and the contract is not ready.
+ *
+ * Asking about a signatory makes authorization-svc record a decision about them.
+ */
+export async function getExecutionReadiness(
+  contractId: string,
+  identity: WriteIdentity,
+  signatoryPrincipalId?: string,
+): Promise<ApiResult<ExecutionReadiness>> {
+  return apiGet<ExecutionReadiness>(
+    "contracts",
+    `/v1/contracts/${encodeURIComponent(contractId)}/execution-readiness`,
+    { identity, query: { signatory_principal_id: signatoryPrincipalId } },
+  );
+}
+
+export type DeviationStatus = "OPEN" | "CLEARED" | "REJECTED" | "WITHDRAWN";
+export type DeviationRisk = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+
+/** A departure from standard clause language raised against one contract. */
+export type ContractDeviation = {
+  deviation_id: string;
+  contract_id: string;
+  tenant_id: string;
+  legal_entity_id: string;
+  clause_id?: string;
+  deviation_rule_id?: string;
+  description: string;
+  risk_level: DeviationRisk;
+  status: DeviationStatus;
+  raised_by: string;
+  raised_at: string;
+  decided_by?: string;
+  decided_at?: string;
+  decision_note?: string;
+};
+
+/** OPEN and REJECTED deviations block execution; CLEARED and WITHDRAWN do not. */
+export function deviationBlocksExecution(status: DeviationStatus): boolean {
+  return status !== "CLEARED" && status !== "WITHDRAWN";
+}
+
+export async function listContractDeviations(
+  contractId: string,
+  identity: WriteIdentity,
+): Promise<ApiResult<ContractDeviation[]>> {
+  const res = await apiGet<{ deviations: ContractDeviation[] | null }>(
+    "contracts",
+    `/v1/contracts/${encodeURIComponent(contractId)}/deviations`,
+    { identity },
+  );
+  if (!res.ok) return res;
+  return { ok: true, data: res.data.deviations ?? [] };
+}
+
+export type RaiseDeviationInput = {
+  contractId: string;
+  identity: WriteIdentity;
+  description: string;
+  /** Defaults to MEDIUM at the service. */
+  riskLevel?: DeviationRisk;
+  /** Opaque references into clause-template-svc; the service does not validate them. */
+  clauseId?: string;
+  deviationRuleId?: string;
+};
+
+/** Raise a deviation. Only against a DRAFT, REVIEW or APPROVED contract (409 otherwise). */
+export async function raiseContractDeviation(
+  input: RaiseDeviationInput,
+): Promise<ApiWriteResult<ContractDeviation>> {
+  return apiPost<ContractDeviation>(
+    "contracts",
+    `/v1/contracts/${encodeURIComponent(input.contractId)}/deviations`,
+    {
+      description: input.description,
+      ...(input.riskLevel ? { risk_level: input.riskLevel } : {}),
+      ...(input.clauseId ? { clause_id: input.clauseId } : {}),
+      ...(input.deviationRuleId ? { deviation_rule_id: input.deviationRuleId } : {}),
+      raised_by: input.identity.principalId,
+    },
+    { identity: input.identity },
+  );
+}
+
+/**
+ * clear / reject need CONTRACT_DEVIATION_CLEAR and a principal other than the one
+ * who raised it (403). withdraw is the raiser's own act, from OPEN or REJECTED.
+ */
+export type DeviationDecision = "clear" | "reject" | "withdraw";
+
+export async function decideContractDeviation(input: {
+  contractId: string;
+  deviationId: string;
+  decision: DeviationDecision;
+  identity: WriteIdentity;
+  note?: string;
+}): Promise<ApiWriteResult<ContractDeviation>> {
+  return apiPost<ContractDeviation>(
+    "contracts",
+    `/v1/contracts/${encodeURIComponent(input.contractId)}/deviations/${encodeURIComponent(input.deviationId)}/${input.decision}`,
+    { ...(input.note ? { note: input.note } : {}), decided_by: input.identity.principalId },
     { identity: input.identity },
   );
 }
@@ -590,6 +734,33 @@ export function explainContractError(message: string): string {
   }
   if (text.includes("signed_by is required")) {
     return "Name the signatory to record execution.";
+  }
+  if (text.includes("signatory_principal_id is required") || text.includes("signatory_required")) {
+    return "Choose the principal signing for this entity. Execution is refused without a signatory whose authority can be checked.";
+  }
+  if (text.includes("one or more gate checks did not pass") || text.includes("execution_blocked")) {
+    return "Execution is blocked. Open the readiness checks to see which condition is not met: an open deviation, or a signatory outside their signing authority.";
+  }
+  if (text.includes("execution gate could not be evaluated") || text.includes("execution_gate_unavailable")) {
+    return "The execution gate could not confirm the signatory's authority, so execution was refused rather than allowed unchecked. Try again shortly.";
+  }
+  if (text.includes("has deviations that are not cleared")) {
+    return "This contract has deviations that are still open or rejected. Clear them, or have their raiser withdraw them, before execution.";
+  }
+  if (text.includes("may not clear or reject a deviation they raised")) {
+    return "You raised this deviation, so you cannot clear or reject it. Someone else has to decide it.";
+  }
+  if (text.includes("only the principal who raised a deviation may withdraw it")) {
+    return "Only the person who raised a deviation can withdraw it.";
+  }
+  if (text.includes("deviation is not in a status this decision can act on")) {
+    return "That deviation has already been decided, or is not in a state this decision applies to. Reload to see where it is now.";
+  }
+  if (text.includes("deviations can only be raised against")) {
+    return "Deviations can only be raised before a contract is executed.";
+  }
+  if (text.includes("deviation not found")) {
+    return "That deviation no longer exists.";
   }
   if (text.includes("new_effective_to")) {
     return "A renewal needs the new end date.";
