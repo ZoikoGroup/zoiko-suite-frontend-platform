@@ -75,9 +75,9 @@ const DEFAULTS = {
   corporateActions:           "http://127.0.0.1:8123",  // corporate-actions-svc
   counterparty:               "http://127.0.0.1:8124",  // counterparty-management-svc
   purchaseRequest:            "http://127.0.0.1:8100",  // purchase-request-svc
-  purchaseOrder:              "http://127.0.0.1:8150",  // purchase-order-svc
+  purchaseOrder:              "http://127.0.0.1:8129",  // purchase-order-svc (compose publishes 8129; 8150 is source-authority-svc)
   spendControls:              "http://127.0.0.1:8131",  // spend-controls-svc
-  vendorDueDiligence:         "http://127.0.0.1:8132",  // vendor-due-diligence-svc
+  vendorDueDiligence:         "http://127.0.0.1:8135",  // vendor-due-diligence-svc (compose publishes 8135; 8132 is compliance-status-svc)
   procurementWorkflow:        "http://127.0.0.1:8134",  // procurement-workflow-svc
 
   // ── BLOCK 7 · Tax & Compliance ──────────────────────────────────────────
@@ -85,7 +85,7 @@ const DEFAULTS = {
   taxDetermination:           "http://127.0.0.1:8126",  // tax-determination-svc
   vatGst:                     "http://127.0.0.1:8127",  // vat-gst-svc
   corporateTax:               "http://127.0.0.1:8128",  // corporate-tax-svc
-  withholdingTax:             "http://127.0.0.1:8129",  // withholding-tax-svc
+  withholdingTax:             "http://127.0.0.1:8202",  // withholding-tax-svc (compose host 8202 -> container 8129; host 8129 is purchase-order-svc)
   filingPreparation:          "http://127.0.0.1:8130",  // filing-preparation-svc
   evidence:                   "http://127.0.0.1:8130",  // evidence-requirements-svc (same host)
   evidenceManifest:           "http://127.0.0.1:8095",  // evidence-manifest-svc
