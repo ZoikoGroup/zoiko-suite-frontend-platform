@@ -192,24 +192,129 @@ export type Obligation = {
   updated_at: string;
 };
 
-type ObligationsResponse = { obligations: Obligation[]; total: number };
+type ObligationsResponse = { obligations: Obligation[] | null; total: number; limit?: number; offset?: number };
 
-export async function listObligations(
-  identity?: Identity,
-  options?: { legalEntityId?: string; status?: ObligationStatus; sourceType?: string }
-): Promise<ApiResult<Obligation[]>> {
+export type ObligationFilters = {
+  legalEntityId?: string;
+  /** One status, or several (sent comma-separated). */
+  status?: ObligationStatus | ObligationStatus[];
+  sourceType?: "CONTRACT" | "CLAUSE";
+  /** The contract (or clause) the obligation was extracted from. */
+  sourceId?: string;
+  riskLevel?: RiskLevel;
+  /** "YYYY-MM-DD", inclusive. */
+  dueBefore?: string;
+  dueAfter?: string;
+  /** Past due and not in a final status. */
+  overdue?: boolean;
+  /** Not in a final status. */
+  open?: boolean;
+};
+
+const OBLIGATION_PAGE_SIZE = 200;
+
+function obligationUrl(base: string, path: string, f: ObligationFilters, extra?: Record<string, string>): string {
+  const url = new URL(`${base}${path}`);
+  const set = (k: string, v: string | undefined) => {
+    if (v) url.searchParams.set(k, v);
+  };
+  set("legal_entity_id", f.legalEntityId);
+  set("status", Array.isArray(f.status) ? f.status.join(",") : f.status);
+  set("source_type", f.sourceType);
+  set("source_id", f.sourceId);
+  set("risk_level", f.riskLevel);
+  set("due_before", f.dueBefore);
+  set("due_after", f.dueAfter);
+  if (f.overdue) url.searchParams.set("overdue", "true");
+  if (f.open) url.searchParams.set("open", "true");
+  for (const [k, v] of Object.entries(extra ?? {})) url.searchParams.set(k, v);
+  return url.toString();
+}
+
+export type ObligationPage = { obligations: Obligation[]; total: number };
+
+/** One filtered page, soonest due first. `total` is the number matching the filters. */
+export async function listObligationsPage(
+  identity: Identity | undefined,
+  filters: ObligationFilters & { limit?: number; offset?: number },
+): Promise<ApiResult<ObligationPage>> {
   const base = obligationTrackingUrl();
-  const url = new URL(`${base}/v1/obligations`);
-  if (options?.legalEntityId) url.searchParams.set("legal_entity_id", options.legalEntityId);
-  if (options?.status) url.searchParams.set("status", options.status);
-  if (options?.sourceType) url.searchParams.set("source_type", options.sourceType);
-
-  return fetchDomainService<ObligationsResponse, Obligation[]>(
-    url.toString(),
+  const extra: Record<string, string> = {};
+  if (filters.limit !== undefined) extra.limit = String(filters.limit);
+  if (filters.offset !== undefined) extra.offset = String(filters.offset);
+  return fetchDomainService<ObligationsResponse, ObligationPage>(
+    obligationUrl(base, "/v1/obligations", filters, extra),
     base,
     "obligation-tracking-svc",
     identity,
-    (d) => d.obligations ?? [],
+    (d) => ({ obligations: d.obligations ?? [], total: d.total ?? d.obligations?.length ?? 0 }),
+  );
+}
+
+/** Every obligation matching the filters. The service pages its list, so this reads all pages. */
+export async function listObligations(
+  identity?: Identity,
+  options?: ObligationFilters,
+): Promise<ApiResult<Obligation[]>> {
+  const all: Obligation[] = [];
+  for (let offset = 0; ; offset += OBLIGATION_PAGE_SIZE) {
+    const page = await listObligationsPage(identity, { ...options, limit: OBLIGATION_PAGE_SIZE, offset });
+    if (!page.ok) return page;
+    all.push(...page.data.obligations);
+    if (page.data.obligations.length < OBLIGATION_PAGE_SIZE || all.length >= page.data.total) break;
+  }
+  return { ok: true, data: all };
+}
+
+/** Aggregate behind the obligations tiles. Counts other than total/by_status cover open obligations only. */
+export type ObligationSummary = {
+  total: number;
+  by_status: Partial<Record<ObligationStatus, number>>;
+  open: number;
+  overdue: number;
+  due_soon: number;
+  due_window_days: number;
+  open_by_risk: Partial<Record<RiskLevel, number>>;
+  awaiting_validation: number;
+  as_of: string;
+};
+
+export async function getObligationSummary(
+  identity: Identity | undefined,
+  options?: { legalEntityId?: string; sourceId?: string; dueWindowDays?: number },
+): Promise<ApiResult<ObligationSummary>> {
+  const base = obligationTrackingUrl();
+  const url = new URL(`${base}/v1/obligations/summary`);
+  if (options?.legalEntityId) url.searchParams.set("legal_entity_id", options.legalEntityId);
+  if (options?.sourceId) url.searchParams.set("source_id", options.sourceId);
+  if (options?.dueWindowDays) url.searchParams.set("due_window_days", String(options.dueWindowDays));
+  return fetchDomainService<ObligationSummary, ObligationSummary>(
+    url.toString(), base, "obligation-tracking-svc", identity, (d) => d,
+  );
+}
+
+/** One source's (usually one contract's) obligation position. */
+export type ObligationRollupRow = {
+  source_type: string;
+  source_id: string;
+  total: number;
+  open: number;
+  overdue: number;
+  next_due_date?: string;
+  highest_open_risk?: RiskLevel;
+};
+
+/** One row per source, most overdue and highest risk first. Pass sourceType "CONTRACT" for the per-contract view. */
+export async function getObligationRollup(
+  identity: Identity | undefined,
+  options?: { legalEntityId?: string; sourceType?: "CONTRACT" | "CLAUSE" },
+): Promise<ApiResult<ObligationRollupRow[]>> {
+  const base = obligationTrackingUrl();
+  const url = new URL(`${base}/v1/obligations/rollup`);
+  if (options?.legalEntityId) url.searchParams.set("legal_entity_id", options.legalEntityId);
+  if (options?.sourceType) url.searchParams.set("source_type", options.sourceType);
+  return fetchDomainService<{ rollup: ObligationRollupRow[] | null }, ObligationRollupRow[]>(
+    url.toString(), base, "obligation-tracking-svc", identity, (d) => d.rollup ?? [],
   );
 }
 
