@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { csv, open, signIn } from "./kit";
 
 // Domain Health (/admin/overview/domain-health), live: every service's /readyz
-// is probed at render, history and alerts come from Prometheus (:9090,
+// is probed at render, history comes from Prometheus (:9090,
 // zoiko-prometheus). A stopped service reads Unavailable — that is the page
 // working, so the checks compare the page with itself and with the export,
 // never with a fixed number. Writes nothing.
@@ -22,28 +22,38 @@ async function shown(page: Page): Promise<{ shown: number; of: number }> {
   return { shown: Number(m[1]), of: Number(m[2]) };
 }
 
-test("the page probes live and reads Prometheus history and alerts", async ({ page }) => {
+test("the page probes live and reads Prometheus history", async ({ page }) => {
   await signIn(page, "admin");
   await open(page, PAGE);
   await expect(page.getByRole("heading", { name: "Domain Health", level: 1 })).toBeVisible();
-  await expect(page.getByText("Live health data is connected")).toBeVisible();
-  for (const label of ["Domains monitored", "Operational", "Degraded", "Unavailable", "Active incidents"]) {
+  // The banner appears only when Prometheus history or alerts could not be read.
+  await expect(page.getByText("Availability history is not connected")).toHaveCount(0);
+  for (const label of ["Domains monitored", "Domains operational", "Domains degraded", "Services not available"]) {
     await expect(page.getByText(label, { exact: true }).first()).toBeVisible();
   }
+  await expect(page.getByText("Active incidents", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Domain status registry")).toBeVisible();
-  // The services this stack runs answer ready.
-  await expect(page.locator("main")).not.toContainText("Prometheus offline");
 });
 
-test("each health KPI opens exactly the domains it counts", async ({ page }) => {
+test("Services not available agrees with the running count on the same render", async ({ page }) => {
   await signIn(page, "admin");
   await open(page, PAGE);
-  for (const [label, status] of [["Operational", "operational"], ["Degraded", "degraded"], ["Unavailable", "unavailable"]] as const) {
+  const [running, probed] = (await page.getByText(/Running:\s*\d+\/\d+ services/).first().innerText()).match(/(\d+)\/(\d+)/)!.slice(1).map(Number);
+  const tile = page.locator("div").filter({ has: page.getByText("Services not available", { exact: true }) }).last();
+  const text = await tile.innerText();
+  if (running === probed) expect(text).toContain("All running");
+  else expect(text).toMatch(new RegExp(`\\b${probed - running}/${probed}\\b`));
+});
+
+test("each domain KPI opens exactly the domains it counts", async ({ page }) => {
+  await signIn(page, "admin");
+  await open(page, PAGE);
+  for (const [label, status] of [["Domains operational", "operational"], ["Domains degraded", "degraded"]] as const) {
     await open(page, PAGE);
     const n = await kpi(page, label);
     await open(page, `${PAGE}?status=${status}&domains=all`);
     if (n === 0) {
-      await expect(page.getByText(`No domain is ${label.toLowerCase()} right now.`)).toBeVisible();
+      await expect(page.getByText(`No domain is ${status} right now.`)).toBeVisible();
     } else {
       const s = await shown(page);
       expect(s.of, `${label} rows`).toBe(n);
@@ -51,7 +61,7 @@ test("each health KPI opens exactly the domains it counts", async ({ page }) => 
   }
 });
 
-test("selecting a domain inspects its services; the filter, period and diagnostics controls work", async ({ page }) => {
+test("selecting a domain inspects its services; the filter and period controls work", async ({ page }) => {
   await signIn(page, "admin");
   await open(page, PAGE);
 
@@ -69,10 +79,6 @@ test("selecting a domain inspects its services; the filter, period and diagnosti
   await period.selectOption(other);
   await page.waitForURL(new RegExp(`range=${other}`));
   await expect(page.getByRole("heading", { name: "Domain Health", level: 1 })).toBeVisible();
-
-  await page.getByRole("link", { name: "Integration diagnostics" }).click();
-  await page.waitForURL(/diag=1/);
-  await expect(page.getByRole("link", { name: "Hide diagnostics" })).toBeVisible();
 });
 
 test("Export gives every probe as CSV and Create incident gives a brief to download", async ({ page }) => {

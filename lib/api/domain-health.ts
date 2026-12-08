@@ -160,16 +160,6 @@ export const SHORT_LABEL: Record<string, string> = {
   "commercial-plane": "Commercial Plane",
 };
 
-/** The domain a service belongs to (its first listing), for alert owners. */
-export function domainOfService(service: string): { key: string; label: string; short: string } | null {
-  for (const domain of BUSINESS_DOMAINS) {
-    if ((DOMAIN_DEPENDENCIES[domain.key] ?? []).some((dep) => dep.service === service)) {
-      return { key: domain.key, label: domain.label, short: SHORT_LABEL[domain.key] ?? domain.label };
-    }
-  }
-  return null;
-}
-
 /** The reader's name for a service the brief lists, or the service name itself. */
 export function serviceDisplayName(service: string): string {
   for (const deps of Object.values(DOMAIN_DEPENDENCIES)) {

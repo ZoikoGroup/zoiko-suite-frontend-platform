@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import Link from "next/link";
-import { ArrowRight, CheckCircle2, CircleAlert, ExternalLink, Filter, MoreHorizontal, XCircle } from "lucide-react";
+import { ArrowRight, CheckCircle2, CircleAlert, Filter, MoreHorizontal, XCircle } from "lucide-react";
 import { Badge, Card } from "@/components/ui";
 import { FilterSelect } from "@/components/admin/console/FilterSelect";
 import { cn } from "@/lib/utils";
@@ -181,7 +181,7 @@ function probeCaption(p: Probe): string {
   }
 }
 
-export function DependencyInspector({ q, domain }: { q: HealthQuery; domain?: DomainReading }) {
+export function DependencyInspector({ domain }: { domain?: DomainReading }) {
   if (!domain) {
     return (
       <Card className="flex h-full flex-col items-center justify-center p-5 text-[12.5px] text-slate-500 dark:text-slate-400">
@@ -252,16 +252,8 @@ export function DependencyInspector({ q, domain }: { q: HealthQuery; domain?: Do
         ))}
       </ul>
 
-      <div className="mt-4 grid grid-cols-2 gap-3">
+      <div className="mt-4 grid grid-cols-1">
         <RetryChecks />
-        <Link
-          href={href(q, { incident: domain.key, domain: domain.key })}
-          scroll={false}
-          className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-gold-500 px-4 text-[13px] font-semibold text-white shadow-sm shadow-gold-600/20 transition-colors hover:bg-gold-600"
-        >
-          <ExternalLink className="h-4 w-4" />
-          Open incident
-        </Link>
       </div>
     </Card>
   );

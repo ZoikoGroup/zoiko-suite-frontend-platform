@@ -25,8 +25,9 @@ const DEFAULTS = {
   // They were moved to 8181/8180 to dodge reconciliationIntel (8137) and
   // complianceRiskScoring (8136) further down — but nothing listens on
   // 8180/8181, so both Domain 1 pages read "unreachable" against a backend
-  // that was up. The two Domain 8 defaults still share these ports; whichever
-  // of a pair is not running locally needs its ZOIKO_*_URL override.
+  // that was up. Since 8 Dec 2026 the two Domain 8 defaults use the host ports
+  // the backend compose publishes for them (8177, 8193), so no pair shares a
+  // port (lib/api/domain-health.test.ts).
   accessControl:              "http://127.0.0.1:8137",  // access-control-svc
   delegatedAuthority:         "http://127.0.0.1:8136",  // delegated-authority-svc
   documentVault:              "http://127.0.0.1:8094",  // document-vault-svc
@@ -85,18 +86,21 @@ const DEFAULTS = {
   vatGst:                     "http://127.0.0.1:8127",  // vat-gst-svc
   corporateTax:               "http://127.0.0.1:8128",  // corporate-tax-svc
   withholdingTax:             "http://127.0.0.1:8129",  // withholding-tax-svc
-  filingPreparation:          "http://127.0.0.1:8130",  // filing-preparation-svc
+  // 8176 is what the backend compose publishes; 8130 is evidence-requirements-svc's.
+  filingPreparation:          "http://127.0.0.1:8176",  // filing-preparation-svc
   evidence:                   "http://127.0.0.1:8130",  // evidence-requirements-svc (same host)
   evidenceManifest:           "http://127.0.0.1:8095",  // evidence-manifest-svc
   filingTracker:              "http://127.0.0.1:8151",  // filing-tracker-svc
   complianceStatus:           "http://127.0.0.1:8152",  // compliance-status-svc
-  exceptionEscalation:        "http://127.0.0.1:8133",  // exception-escalation-svc
+  // Host 8205 -> container 8133 in the backend compose; host 8133 is notification-svc's.
+  exceptionEscalation:        "http://127.0.0.1:8205",  // exception-escalation-svc
 
   // ── BLOCK 8 · Intelligence & Reporting ──────────────────────────────────
   anomalyDetection:           "http://127.0.0.1:8153",  // anomaly-detection-svc
   forecasting:                "http://127.0.0.1:8135",  // forecasting-svc
-  complianceRiskScoring:      "http://127.0.0.1:8136",  // compliance-risk-scoring-svc
-  reconciliationIntel:        "http://127.0.0.1:8137",  // reconciliation-intelligence-svc
+  complianceRiskScoring:      "http://127.0.0.1:8177",  // compliance-risk-scoring-svc
+  // Host 8193 -> container 8137 in the backend compose; host 8137 is access-control-svc's.
+  reconciliationIntel:        "http://127.0.0.1:8193",  // reconciliation-intelligence-svc
   reportingOrchestration:     "http://127.0.0.1:8138",  // reporting-orchestration-svc
   decisionSupport:            "http://127.0.0.1:8154",  // decision-support-svc
   migrationIntegrity:         "http://127.0.0.1:8139",  // migration-integrity-svc
@@ -121,7 +125,7 @@ const DEFAULTS = {
   // ── Integration & Intelligence Aliases ──────────────────────────────────
   connectivityApiBridge:      "http://127.0.0.1:8144",  // connectivity-api-bridge-svc
   esignatureIntegration:      "http://127.0.0.1:8148",  // esignature-integration-svc
-  reconciliationIntelligence: "http://127.0.0.1:8137",  // reconciliation-intelligence-svc
+  reconciliationIntelligence: "http://127.0.0.1:8193",  // reconciliation-intelligence-svc
 
   // ── Additional Domain Services ──────────────────────────────────────────
   // jurisdiction-rules-svc, notification-svc, search-indexer-svc and

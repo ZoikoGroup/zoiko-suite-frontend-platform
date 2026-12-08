@@ -9,20 +9,12 @@ export const BASE = "/admin/overview/domain-health";
 export type HealthQuery = {
   /** History window for the timeline. */
   range: HistoryRange;
-  /** "all" shows every scraped service in the timeline, not the least available eight. */
-  rows?: "all";
   /** Registry filter. */
   status?: DomainState;
   /** "all" lists every domain in the registry, not the first eight. */
   domains?: "all";
   /** The domain open in the inspector. */
   domain?: string;
-  /** "all" lists every active alert. */
-  alerts?: "all";
-  /** A domain key: the incident form is open, filled in for that domain. */
-  incident?: string;
-  /** "1" shows the probe and Prometheus diagnostics under the banner. */
-  diag?: "1";
 };
 
 const STATES: readonly DomainState[] = ["operational", "degraded", "unavailable", "unmonitored"];
@@ -35,13 +27,9 @@ export function queryOf(sp: Record<string, string | string[] | undefined>): Heal
   const status = one("status");
   return {
     range: historyRangeOf(one("range")),
-    rows: one("rows") === "all" ? "all" : undefined,
     status: STATES.includes(status as DomainState) ? (status as DomainState) : undefined,
     domains: one("domains") === "all" ? "all" : undefined,
     domain: one("domain"),
-    alerts: one("alerts") === "all" ? "all" : undefined,
-    incident: one("incident"),
-    diag: one("diag") === "1" ? "1" : undefined,
   };
 }
 

@@ -163,10 +163,13 @@ type Alerts = {
   }[];
 };
 
-/** page → P1 (someone now), ticket → P2 (someone soon), anything else → P3 (review). */
+/**
+ * page → P1 (someone now), ticket → P2 (someone soon), anything else → P3 (review).
+ * The rules file also says critical, warning and warn for the first two.
+ */
 export function priorityOf(severity: string): AlertPriority {
   if (severity === "page" || severity === "critical") return "P1";
-  if (severity === "ticket" || severity === "warning") return "P2";
+  if (severity === "ticket" || severity === "warning" || severity === "warn") return "P2";
   return "P3";
 }
 
