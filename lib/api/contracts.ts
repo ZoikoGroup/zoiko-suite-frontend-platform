@@ -106,6 +106,14 @@ export type Contract = {
   currency: string;
   total_value: number;
   document_vault_id?: string | null;
+  /** Governing-law code, e.g. "GB" or "US-DE". */
+  jurisdiction?: string;
+  /** clause-template-svc template the contract was drafted from. */
+  template_id?: string;
+  /** sha256 hex of the executed document; caller-supplied evidence, not re-verified. */
+  document_hash?: string | null;
+  auto_renew: boolean;
+  renewal_notice_days?: number | null;
   governance_decision_id?: string | null;
   created_by: string;
   created_at: string;
@@ -150,6 +158,8 @@ export type ContractFilters = {
   status?: ContractStatus[];
   signatureStatus?: SignatureStatus[];
   contractType?: ContractType;
+  /** Exact governing-law code, case-insensitive. */
+  jurisdiction?: string;
   /** Matches title or counterparty name. */
   q?: string;
   /** Contracts (not final) whose effective_to falls within the next N days. */
@@ -179,6 +189,7 @@ export async function listContractsPage(
       status: input.status?.join(","),
       signature_status: input.signatureStatus?.join(","),
       contract_type: input.contractType,
+      jurisdiction: input.jurisdiction,
       q: input.q,
       renewal_within_days: input.renewalWithinDays,
       has_open_deviations: input.hasOpenDeviations ? "true" : undefined,
@@ -307,6 +318,11 @@ export type DraftContractInput = {
   effectiveTo?: string;
   currency: string;
   totalValue: number;
+  jurisdiction?: string;
+  templateId?: string;
+  autoRenew?: boolean;
+  /** 0-730. */
+  renewalNoticeDays?: number;
 };
 
 /** Create a contract in DRAFT at version 1, signature NOT_REQUESTED. */
@@ -327,6 +343,10 @@ export async function draftContract(
       ...(input.effectiveTo ? { effective_to: input.effectiveTo } : {}),
       currency: input.currency,
       total_value: input.totalValue,
+      ...(input.jurisdiction ? { jurisdiction: input.jurisdiction } : {}),
+      ...(input.templateId ? { template_id: input.templateId } : {}),
+      ...(input.autoRenew ? { auto_renew: true } : {}),
+      ...(input.renewalNoticeDays !== undefined ? { renewal_notice_days: input.renewalNoticeDays } : {}),
       created_by: input.identity.principalId,
     },
     { identity: input.identity },
@@ -341,6 +361,10 @@ export type ReviseContractInput = {
   effectiveTo?: string;
   currency?: string;
   totalValue?: number;
+  jurisdiction?: string;
+  templateId?: string;
+  autoRenew?: boolean;
+  renewalNoticeDays?: number;
   /** Stored on the appended version row — the audit record for the change. */
   changeSummary: string;
 };
@@ -363,6 +387,10 @@ export async function reviseContract(
       ...(input.effectiveTo ? { effective_to: input.effectiveTo } : {}),
       ...(input.currency ? { currency: input.currency } : {}),
       ...(input.totalValue !== undefined ? { total_value: input.totalValue } : {}),
+      ...(input.jurisdiction ? { jurisdiction: input.jurisdiction } : {}),
+      ...(input.templateId ? { template_id: input.templateId } : {}),
+      ...(input.autoRenew !== undefined ? { auto_renew: input.autoRenew } : {}),
+      ...(input.renewalNoticeDays !== undefined ? { renewal_notice_days: input.renewalNoticeDays } : {}),
       change_summary: input.changeSummary,
       updated_by: input.identity.principalId,
     },
@@ -435,6 +463,8 @@ export type RecordExecutionInput = {
    */
   signatoryPrincipalId: string;
   documentVaultId?: string;
+  /** sha256 of the executed document (64 hex, optional "sha256:" prefix). Needs documentVaultId. */
+  documentHash?: string;
 };
 
 /**
@@ -458,6 +488,7 @@ export async function recordContractExecution(
       signed_by: input.signedBy,
       signatory_principal_id: input.signatoryPrincipalId,
       ...(input.documentVaultId ? { document_vault_id: input.documentVaultId } : {}),
+      ...(input.documentHash ? { document_hash: input.documentHash } : {}),
     },
     { identity: input.identity },
   );
@@ -783,6 +814,18 @@ export function explainContractError(message: string): string {
   }
   if (text.includes("governance decision log unavailable")) {
     return "The governance decision log could not be reached, so the approval was refused rather than allowed unchecked. Try again shortly.";
+  }
+  if (text.includes("jurisdiction must be")) {
+    return "Jurisdiction must be a short code such as GB or US-DE (letters, digits, '-' or '_').";
+  }
+  if (text.includes("renewal_notice_days must be")) {
+    return "Renewal notice must be between 0 and 730 days.";
+  }
+  if (text.includes("document_hash requires document_vault_id")) {
+    return "A document hash can only be recorded together with the document's vault ID.";
+  }
+  if (text.includes("document_hash must be")) {
+    return "The document hash must be a sha256 digest: 64 hexadecimal characters.";
   }
   if (text.includes("signature has not been sent")) {
     return "Execution can only be recorded after the contract has been sent for signature.";
