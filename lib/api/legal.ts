@@ -51,12 +51,11 @@ type ContractsResponse = { contracts: Contract[]; total: number };
 
 export async function listContracts(
   identity?: Identity,
-  options?: { legalEntityId?: string; status?: ContractStatus }
+  options?: { legalEntityId?: string }
 ): Promise<ApiResult<Contract[]>> {
   const base = contractLifecycleUrl();
   const url = new URL(`${base}/v1/contracts`);
   if (options?.legalEntityId) url.searchParams.set("legal_entity_id", options.legalEntityId);
-  if (options?.status) url.searchParams.set("status", options.status);
 
   return fetchDomainService<ContractsResponse | Contract[], Contract[]>(
     url.toString(),
@@ -127,7 +126,8 @@ export async function listTemplates(identity?: Identity): Promise<ApiResult<Cont
 
 // ─── 3. Obligation Tracking ──────────────────────────────────────────────────
 
-export type ObligationType = "CONTRACTUAL" | "REGULATORY" | "STATUTORY" | "INTERNAL_POLICY";
+/** obligation-tracking-svc only accepts CONTRACTUAL; it answers 400 for anything else. */
+export type ObligationType = "CONTRACTUAL";
 /** obligation-tracking-svc's lifecycle (domain/types.go). */
 export type ObligationStatus =
   | "CANDIDATE" | "PLANNED" | "ACTIVE" | "DUE" | "IN_PROGRESS"
@@ -147,9 +147,32 @@ export type Obligation = {
   status: ObligationStatus;
   due_date: string;
   assigned_to?: string;
-  fulfilled_at?: string;
-  fulfilled_by?: string;
-  fulfillment_note?: string;
+  source_clause_id?: string;
+  trigger_description?: string;
+  calculation_method?: string;
+  extracted_by_ai?: boolean;
+  // Lifecycle stamps the service sets (domain/types.go). Each pair is present
+  // only once the obligation has passed through that state.
+  validated_at?: string;
+  validated_by?: string;
+  scheduled_at?: string;
+  scheduled_by?: string;
+  due_marked_at?: string;
+  due_marked_by?: string;
+  in_progress_at?: string;
+  in_progress_by?: string;
+  satisfied_at?: string;
+  satisfied_by?: string;
+  waived_at?: string;
+  waived_by?: string;
+  waiver_authority_reference?: string;
+  breached_at?: string;
+  breached_by?: string;
+  breach_note?: string;
+  disputed_at?: string;
+  disputed_by?: string;
+  dispute_reason?: string;
+  superseded_by?: string;
   effective_from: string;
   effective_to?: string;
   created_by: string;
@@ -264,17 +287,47 @@ export type QuorumEvidence = {
 type MeetingsResponse = { meetings: BoardMeeting[]; total: number };
 type ResolutionsResponse = { resolutions: BoardResolution[]; total: number };
 
+// board-resolutions-svc pages its lists: limit 1..500, default 100, and `total`
+// is the size of the page, not a count of all rows. Without paging the registers
+// silently stop at 100, so read pages until one comes back short.
+const BOARD_PAGE_SIZE = 500;
+const BOARD_MAX_PAGES = 20;
+
+async function fetchAllBoardPages<T>(
+  buildUrl: (limit: number, offset: number) => string,
+  base: string,
+  identity: Identity | undefined,
+  pick: (d: unknown) => T[],
+): Promise<ApiResult<T[]>> {
+  const all: T[] = [];
+  for (let page = 0; page < BOARD_MAX_PAGES; page++) {
+    const res = await fetchDomainService<unknown, T[]>(
+      buildUrl(BOARD_PAGE_SIZE, page * BOARD_PAGE_SIZE),
+      base,
+      "board-resolutions-svc",
+      identity,
+      pick,
+    );
+    if (!res.ok) return res;
+    all.push(...res.data);
+    if (res.data.length < BOARD_PAGE_SIZE) break;
+  }
+  return { ok: true, data: all };
+}
+
 export async function listBoardMeetings(identity?: Identity, legalEntityId?: string): Promise<ApiResult<BoardMeeting[]>> {
   const base = boardResolutionsUrl();
-  const url = new URL(`${base}/v1/meetings`);
-  if (legalEntityId) url.searchParams.set("legal_entity_id", legalEntityId);
-
-  return fetchDomainService<MeetingsResponse, BoardMeeting[]>(
-    url.toString(),
+  return fetchAllBoardPages<BoardMeeting>(
+    (limit, offset) => {
+      const url = new URL(`${base}/v1/meetings`);
+      if (legalEntityId) url.searchParams.set("legal_entity_id", legalEntityId);
+      url.searchParams.set("limit", String(limit));
+      url.searchParams.set("offset", String(offset));
+      return url.toString();
+    },
     base,
-    "board-resolutions-svc",
     identity,
-    (d) => d.meetings ?? [],
+    (d) => (d as MeetingsResponse).meetings ?? [],
   );
 }
 
@@ -283,17 +336,19 @@ export async function listBoardResolutions(
   options?: { legalEntityId?: string; meetingId?: string; status?: ResolutionStatus }
 ): Promise<ApiResult<BoardResolution[]>> {
   const base = boardResolutionsUrl();
-  const url = new URL(`${base}/v1/resolutions`);
-  if (options?.legalEntityId) url.searchParams.set("legal_entity_id", options.legalEntityId);
-  if (options?.meetingId) url.searchParams.set("meeting_id", options.meetingId);
-  if (options?.status) url.searchParams.set("status", options.status);
-
-  return fetchDomainService<ResolutionsResponse, BoardResolution[]>(
-    url.toString(),
+  return fetchAllBoardPages<BoardResolution>(
+    (limit, offset) => {
+      const url = new URL(`${base}/v1/resolutions`);
+      if (options?.legalEntityId) url.searchParams.set("legal_entity_id", options.legalEntityId);
+      if (options?.meetingId) url.searchParams.set("meeting_id", options.meetingId);
+      if (options?.status) url.searchParams.set("status", options.status);
+      url.searchParams.set("limit", String(limit));
+      url.searchParams.set("offset", String(offset));
+      return url.toString();
+    },
     base,
-    "board-resolutions-svc",
     identity,
-    (d) => d.resolutions ?? [],
+    (d) => (d as ResolutionsResponse).resolutions ?? [],
   );
 }
 
@@ -350,7 +405,7 @@ export async function createBoardResolution(
   }, { identity: input.identity });
 }
 
-type BoardWriteIdentity = Identity & { principalId: string; tenantId: string };
+type BoardWriteIdentity = Identity & { principalId: string; tenantId: string; legalEntityId: string };
 
 const resolutionPath = (id: string, suffix = "") =>
   `/v1/resolutions/${encodeURIComponent(id)}${suffix}`;
@@ -1400,29 +1455,9 @@ export async function updateCounterpartyComplianceStatus(
 
 // ─── Write Operations ────────────────────────────────────────────────────────
 
-export type CreateContractInput = {
-  title: string;
-  contract_type: ContractType;
-  counterparty_id: string;
-  counterparty_name: string;
-  currency: string;
-  total_value: number;
-  effective_from: string;
-  status?: ContractStatus;
-  description?: string;
-};
-
-export async function createContract(
-  body: CreateContractInput,
-  identity?: Identity,
-): Promise<ApiResult<Contract>> {
-  const base = contractLifecycleUrl();
-  const url = `${base}/v1/contracts`;
-  return fetchDomainServicePost<{ contract?: Contract } | Contract, Contract>(
-    url, base, "contract-lifecycle-svc", body, identity,
-    (d) => (d as { contract?: Contract }).contract ?? (d as Contract),
-  );
-}
+// createContract lived here and was removed: it sent no legal_entity_id or
+// created_by, which contract-lifecycle-svc requires, and nothing called it. New
+// contracts go through draftContract() in contracts.ts.
 
 /** clause-template-svc CreateClauseRequest; legal entity and author come from the session. */
 export type CreateClauseInput = {

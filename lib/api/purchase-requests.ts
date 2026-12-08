@@ -257,7 +257,7 @@ export async function createPurchaseRequest(
   return { ...res, data: unwrapRequest(res.data) };
 }
 
-type RequestWriteIdentity = Identity & { principalId: string; tenantId: string };
+type RequestWriteIdentity = Identity & { principalId: string; tenantId: string; legalEntityId: string };
 
 const requestPath = (id: string, suffix = "") =>
   `/v1/purchase-requests/${encodeURIComponent(id)}${suffix}`;

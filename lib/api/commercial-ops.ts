@@ -1,6 +1,6 @@
 // Server-side API clients for Commercial Ops domain microservices:
 // - purchase-request-svc     (:8100)
-// - purchase-order-svc       (:8139) — was documented as 8112/8129; corrected to match runner
+// - purchase-order-svc       (:8129) — compose publishes 8129 (8139 is performance-review-svc)
 // - invoice-approval-svc     (:8107)
 // - spend-controls-svc       (:8131)
 // - vendor-due-diligence-svc (:8135)
@@ -15,8 +15,8 @@ import { listPurchaseOrders as listVerifiedPurchaseOrders } from "./purchase-ord
 
 // ─── 1. Purchase Orders ──────────────────────────────────────────────────────
 
-// The service only has two statuses — ISSUED and CLOSED. The other three were
-// never reachable; they came from the same imagined API as the field names below.
+// purchase-order-svc has seven states (DRAFT … CLOSED); see PurchaseOrderStatus in
+// purchase-orders.ts. Field names below follow the service, not an imagined API.
 export type { PurchaseOrderStatus } from "./purchase-orders";
 import type { PurchaseOrderStatus } from "./purchase-orders";
 
@@ -81,8 +81,8 @@ export async function listPurchaseOrders(identity?: Identity): Promise<ApiResult
       total_amount: po.total_amount,
       currency: po.currency_code,
       status: po.po_status,
-      created_by: po.issued_by_principal_id,
-      created_at: po.issued_at,
+      created_by: po.issued_by_principal_id ?? "",
+      created_at: po.issued_at ?? po.created_at,
     })),
   };
 }
@@ -229,7 +229,7 @@ export type ProcurementCase = {
 };
 
 type CaseIdentity = Identity & { tenantId: string };
-type CaseWriteIdentity = Identity & { tenantId: string; principalId: string };
+type CaseWriteIdentity = Identity & { tenantId: string; principalId: string; legalEntityId: string };
 
 const casePath = (id = "", suffix = "") =>
   `/v1/procurement-cases${id ? `/${encodeURIComponent(id)}` : ""}${suffix}`;

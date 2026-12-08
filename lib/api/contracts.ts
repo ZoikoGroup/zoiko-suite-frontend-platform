@@ -134,7 +134,8 @@ type ContractListEnvelope = { contracts: Contract[] | null; total: number };
 type VersionListEnvelope = { versions: ContractVersion[] | null; total: number };
 
 export type TenantIdentity = Identity & { tenantId: string };
-export type WriteIdentity = Identity & { principalId: string; tenantId: string };
+/** Every write needs X-Legal-Entity-Id (the services reject it with 400 envelope_incomplete). */
+export type WriteIdentity = Identity & { principalId: string; tenantId: string; legalEntityId: string };
 
 export type ListContractsInput = {
   identity: TenantIdentity;
