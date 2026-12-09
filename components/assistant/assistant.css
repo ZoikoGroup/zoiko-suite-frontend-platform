@@ -100,6 +100,12 @@
 
 /* Colour roles, light theme (the widget's own; see data-za-theme). */
 [data-za-root] {
+  /* The widget keeps its designed size: the page-wide 75% interface scale
+     (--ui-zoom in app/globals.css) would otherwise shrink the launcher to
+     48 px and the jump pill to 33 px, below the 44 px target the assistant
+     guarantees. Counter-zoom restores 1:1 screen pixels; viewport units
+     inside the widget therefore need no --ui-zoom division. */
+  zoom: calc(1 / var(--ui-zoom, 1));
   --za-surface: #ffffff;
   --za-surface-muted: #f1f6f9;         /* menus, history, stop button */
   --za-header-bg: #f6f9fb;             /* header and composer bands */

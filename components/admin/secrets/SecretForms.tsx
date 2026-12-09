@@ -365,19 +365,12 @@ export function BrokerForm() {
           />
         </div>
         <ScopeField id="broker_scope" />
-        <div className="sm:col-span-3">
-          <label htmlFor="requested_by" className={LABEL}>
-            Requesting principal{" "}
-            <span className={OPTIONAL}>(blank = you; must appear in allowed_workload_ids)</span>
-          </label>
-          <input
-            id="requested_by"
-            name="requested_by"
-            className={`${FIELD} font-mono text-xs`}
-            autoComplete="off"
-          />
-        </div>
       </div>
+
+      <p data-testid="broker-for-you" className="text-xs text-slate-500 dark:text-slate-400">
+        The lease is issued to you, the signed-in user, so you must be on the secret&apos;s allow
+        list. A workload gets its own lease by calling the vault with its own identity.
+      </p>
 
       <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" loading={pending} size="sm">

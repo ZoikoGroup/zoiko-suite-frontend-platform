@@ -362,7 +362,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
   // ── Secret Vault ───────────────────────────────────────────────────────────
   if (endpoint === "secrets/leases") {
     const tenantId = identity.tenantId;
-    const res = await listLeases(tenantId);
+    const res = await listLeases(identity);
     if (!res.ok) return readFailed(res.error);
     return NextResponse.json({ leases: res.data });
   }
@@ -371,13 +371,14 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
     const res = await listApplicableSecretPolicyVersions({
       secretClass: "DATABASE_CREDENTIAL",
       callerTenantId: tenantId,
+      caller: identity,
     });
     if (!res.ok) return readFailed(res.error);
     return NextResponse.json({ policies: res.data });
   }
   if (endpoint === "secrets/audit") {
     const tenantId = identity.tenantId;
-    const res = await listSecretAudit(tenantId);
+    const res = await listSecretAudit(identity);
     if (!res.ok) return readFailed(res.error);
     return NextResponse.json({ audit_events: res.data });
   }

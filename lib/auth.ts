@@ -175,6 +175,30 @@ export type SessionPayload = {
    * without IDENTITY_CONSOLE_CLIENT_SECRET.
    */
   refreshToken?: string;
+
+  /**
+   * Why a session came from the local account list instead of from
+   * identity-context-svc (it then has no envelope, and every service that
+   * verifies identity answers 401):
+   *
+   * - `identity_unreachable`: an outage sign-in. proxy.ts ends it as soon as
+   *   the identity service answers again, so the reader signs in properly
+   *   rather than carrying a half-working session for the cookie's 8 hours.
+   * - `not_in_identity`: the service answered but does not know the account.
+   *   Kept, or the reader would be sent back to /login on every page.
+   *
+   * Absent on sessions made before this field existed; proxy.ts treats an
+   * envelope-less session without it as an outage sign-in.
+   */
+  localSignIn?: "identity_unreachable" | "not_in_identity";
+
+  /**
+   * Signed in through Firebase Authentication (lib/firebase), on deployments
+   * without the identity stack. No envelope; proxy.ts re-checks every few
+   * minutes that the Firebase account is still allowed (firebaseUid).
+   */
+  authProvider?: "firebase";
+  firebaseUid?: string;
 } & SessionIdentity;
 
 export function findUserByCredentials(email: string, password: string): GovernedUserAccount | null {

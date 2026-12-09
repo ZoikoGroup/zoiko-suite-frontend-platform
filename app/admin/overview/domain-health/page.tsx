@@ -1,10 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Activity, CheckCircle2, ServerCrash, Server } from "lucide-react";
-import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, StatCard } from "@/components/ui";
-import { PageHeader } from "@/components/admin/shared";
-import { DOMAINS, type DomainStatus } from "@/lib/constants";
-import { DOMAIN_SERVICES, getDomainHealth } from "@/lib/api/health";
+import { Clock, Download, Plus } from "lucide-react";
+import { Breadcrumbs } from "@/components/admin/shared/Breadcrumbs";
+import { FilterSelect } from "@/components/admin/console/FilterSelect";
+import { readDomainHealth } from "@/lib/api/domain-health";
+import { HISTORY_RANGES, activeAlerts, availabilityHistory } from "@/lib/api/prometheus";
+import { Diagnostics, HealthKpis, SourceBanner } from "@/components/admin/overview/health/overview";
+import { AvailabilityTimeline } from "@/components/admin/overview/health/timeline";
+import { IncidentsPanel } from "@/components/admin/overview/health/incidents";
+import { DependencyInspector, DomainRegistry, selectedDomain } from "@/components/admin/overview/health/registry";
+import { IncidentPanel } from "@/components/admin/overview/health/incident";
+import { BASE, carried, href, queryOf, utcTime } from "@/components/admin/overview/health/state";
 
 export const metadata: Metadata = {
   title: "Domain Health | Zoiko Suite",
@@ -14,95 +20,94 @@ export const metadata: Metadata = {
 // after it went down.
 export const dynamic = "force-dynamic";
 
-const STATUS: Record<DomainStatus, { label: string; tone: "success" | "warning" | "danger" }> = {
-  operational: { label: "Operational", tone: "success" },
-  attention: { label: "Needs attention", tone: "warning" },
-  "action-required": { label: "Action required", tone: "danger" },
-};
+export default async function DomainHealthPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const q = queryOf(await searchParams);
 
-export default async function DomainHealthPage() {
-  const health = await getDomainHealth();
-  const checkedAt = new Date();
+  // Readiness is probed live; history and alerts are Prometheus's. Each part
+  // that cannot be read says so where it would have been shown.
+  const [{ domains, checkedAt }, history, alerts] = await Promise.all([
+    readDomainHealth(),
+    availabilityHistory(q.range),
+    activeAlerts(),
+  ]);
 
-  const domains = DOMAINS.map((d) => ({ domain: d, health: health[d.key], services: DOMAIN_SERVICES[d.key] ?? [] }));
-  const total = domains.reduce((n, d) => n + d.health.total, 0);
-  const ready = domains.reduce((n, d) => n + d.health.ready, 0);
-  const notReady = total - ready;
+  const selected = selectedDomain(q, domains);
+  const incidentDomain = q.incident ? (domains.find((d) => d.key === q.incident) ?? selected) : undefined;
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Domain Health"
-        description="Readiness of every domain's services, probed live on /readyz each time this page loads."
-      />
+    <div className="space-y-4">
+      <header className="mb-2 animate-fade-up">
+        <Breadcrumbs />
+        <div className="mt-2 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0">
+            <h1 className="text-[28px] font-bold leading-tight tracking-tight text-navy-950 sm:text-[30px] dark:text-white">Domain Health</h1>
+            <p className="mt-1.5 text-[14px] text-slate-500 dark:text-slate-400">
+              Monitor cross-domain availability, critical dependencies, incidents, and recovery readiness.
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2.5 lg:pt-1">
+            <form action={BASE} method="get">
+              {carried(q, ["range"]).map(([k, v]) => (
+                <input key={k} type="hidden" name={k} value={v} />
+              ))}
+              <FilterSelect
+                name="range"
+                defaultValue={q.range}
+                aria-label="Period"
+                icon={<Clock className="h-4 w-4" />}
+                options={Object.entries(HISTORY_RANGES).map(([k, r]) => [k, r.label] as const)}
+                selectClassName="h-[38px] min-w-[10.5rem] text-[14px] font-semibold text-navy-950 dark:text-slate-100"
+              />
+            </form>
+            <a
+              href={`${BASE}/export`}
+              className="inline-flex h-[38px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-[14px] font-semibold text-navy-950 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+              title="Every domain's service probes as CSV, probed again at download"
+            >
+              <Download className="h-4 w-4" />
+              Export
+            </a>
+            <Link
+              href={href(q, { incident: q.incident ? undefined : (selected?.key ?? domains[0]?.key) })}
+              scroll={false}
+              className="inline-flex h-[38px] items-center gap-2 rounded-lg bg-gold-500 px-4 text-[14px] font-semibold text-white shadow-sm shadow-gold-600/25 transition-colors hover:bg-gold-600"
+            >
+              <Plus className="h-4 w-4" />
+              Create incident
+            </Link>
+          </div>
+        </div>
+      </header>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <StatCard label="Services ready" value={`${ready} / ${total}`} icon={Server} tone="emerald" helper="Answered /readyz with 2xx" />
-        <StatCard label="Services not ready" value={notReady} icon={ServerCrash} tone={notReady > 0 ? "rose" : "navy"} helper="Not ready, or did not answer within 1.5s" />
-        <StatCard
-          label="Domains fully operational"
-          value={`${domains.filter((d) => d.health.status === "operational").length} / ${domains.length}`}
-          icon={Activity}
-          tone="violet"
-          helper={`Checked ${checkedAt.toISOString().replace("T", " ").slice(0, 19)} UTC`}
-        />
+      <SourceBanner q={q} checkedAt={checkedAt} historyError={history.ok ? null : history.error} alertsError={alerts.ok ? null : alerts.error} />
+      {q.diag && <Diagnostics domains={domains} history={history} alerts={alerts} />}
+
+      {incidentDomain && <IncidentPanel q={q} domains={domains} domain={incidentDomain} alerts={alerts} checkedAt={checkedAt} />}
+
+      <HealthKpis q={q} domains={domains} alerts={alerts} />
+
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.58fr)_minmax(0,1fr)]">
+        <AvailabilityTimeline q={q} history={history} />
+        <IncidentsPanel q={q} alerts={alerts} />
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {domains.map(({ domain, health: h, services }) => {
-          const status = STATUS[h.status];
-          const down = new Set(h.down);
-          return (
-            <Card key={domain.key}>
-              <CardHeader>
-                <div>
-                  <CardTitle>
-                    <Link href={domain.href} className="hover:underline">
-                      {domain.label}
-                    </Link>
-                  </CardTitle>
-                  <CardDescription>
-                    {h.ready} of {h.total} services ready
-                  </CardDescription>
-                </div>
-                <Badge tone={status.tone} dot>
-                  {status.label}
-                </Badge>
-              </CardHeader>
-              <CardContent>
-                {services.length === 0 ? (
-                  <p className="text-sm text-slate-500 dark:text-slate-400">No service is mapped to this domain yet.</p>
-                ) : (
-                  <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                    {services.map((s) => {
-                      const isDown = down.has(s.name);
-                      return (
-                        <li
-                          key={s.name}
-                          className="flex items-center justify-between gap-2 rounded-md border border-slate-200 px-2.5 py-1.5 text-xs dark:border-slate-800"
-                        >
-                          <span className="truncate font-mono text-slate-700 dark:text-slate-300">{s.name}</span>
-                          {isDown ? (
-                            <span className="inline-flex shrink-0 items-center gap-1 text-rose-600 dark:text-rose-400">
-                              <ServerCrash className="h-3.5 w-3.5" aria-hidden="true" />
-                              Not ready
-                            </span>
-                          ) : (
-                            <span className="inline-flex shrink-0 items-center gap-1 text-emerald-600 dark:text-emerald-400">
-                              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                              Ready
-                            </span>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </CardContent>
-            </Card>
-          );
-        })}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.48fr)_minmax(0,1fr)]">
+        <DomainRegistry q={q} domains={domains} selected={selected?.key} />
+        {/* As tall as the registry beside it; a long dependency list scrolls inside. */}
+        <div className="relative min-h-[26rem]">
+          <div className="xl:absolute xl:inset-0">
+            <DependencyInspector q={q} domain={selected} />
+          </div>
+        </div>
       </div>
+
+      <p className="pt-1 text-right text-[11.5px] text-slate-500 dark:text-slate-400">
+        ZoikoSuite • Domain Health • readiness probed live at {utcTime(checkedAt)} • history and alerts from Prometheus
+      </p>
     </div>
   );
 }

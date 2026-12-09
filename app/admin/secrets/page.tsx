@@ -1,539 +1,280 @@
+// Identity, Scope & Foundation → Secret Vault, laid out on the user's mock
+// (2048×1751 = a 1536 window at the 0.75 ui-zoom, built 1:1 CSS px): header
+// with three commands, five 144px KPI cards, three 325px panels (516/550/568fr),
+// the register card (55px tabs, 72px toolbar, 44px head, 54px rows, pager)
+// beside the 415px details card, and three "how it is kept safe" cards.
+//
+// Everything is live with the reader's own session
+// (components/admin/secrets/console/data.ts) and computed in
+// lib/secret-vault-console.ts, so every figure is counted from rows its link
+// opens; a read that failed is named under "Partial data" and its figures show
+// "—". State is in the URL (?tab, ?q, ?env, ?type, ?scope, ?outcome, ?page,
+// ?rows, ?id, ?pane). Changes go through short dialogs; the vault decides.
+// Every other vault tool is on /admin/secrets/tools ("Access policies").
+
 import type { Metadata } from "next";
-import { Suspense } from "react";
+import Link from "next/link";
+import type { ReactNode } from "react";
+import { redirect } from "next/navigation";
+import { ChevronRight, CircleAlert, Download, Lock, RefreshCcw, ShieldCheck, Timer } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { currentSession } from "@/lib/authz-inbox";
 import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  CardContent,
-  Skeleton,
-} from "@/components/ui";
-import { PageHeader, LookupById } from "@/components/admin/shared";
-import { FIELD, LABEL, OPTIONAL } from "@/components/admin/shared/form";
-import {
-  LeasePanel,
-  AuditPanel,
-  ApplicableSecretPolicyPanel,
-  SecretVersionHistoryPanel,
-  RegisterSecretPolicyForm,
-  CreateSecretVersionForm,
-  ActivateSecretVersionForm,
-  PutMaterialForm,
-  BrokerForm,
-  RevokeLeaseForm,
-  RotateSecretForm,
-} from "@/components/admin/secrets";
-import { SECRET_CLASSES, AUDIT_EVENT_TYPES } from "@/lib/api/secret-vault";
-import { lookupLease } from "./actions";
+  PAGE_SIZES,
+  chartOf,
+  href,
+  isFiltered,
+  kpisOf,
+  pageOf,
+  paneOf,
+  postureOf,
+  requestRows,
+  secretRows,
+  sizeOf,
+  tabCounts,
+  tabOf,
+  type Query,
+} from "@/lib/secret-vault-console";
+import { principalLabel } from "@/lib/directory";
+import { loadVault } from "@/components/admin/secrets/console/data";
+import { VaultKpis } from "@/components/admin/secrets/console/kpis";
+import { EventsPanel, PathwayPanel, PosturePanel } from "@/components/admin/secrets/console/panels";
+import { Pager, RegisterTabs, RequestTable, SecretTable, Toolbar, type PagerModel } from "@/components/admin/secrets/console/register";
+import { DetailCard } from "@/components/admin/secrets/console/drawer";
+import { RegisterSecretButton } from "@/components/admin/secrets/console/actions-client";
+import { pageList } from "@/components/admin/delegations/console/register";
+import { CARD, INK, LINK, MUTED, OUTLINE } from "@/components/admin/delegations/console/palette";
 
-export const metadata: Metadata = { title: "Secret Vault" };
+export const metadata: Metadata = { title: "Secret Vault | Zoiko Suite" };
 
-type PageProps = { searchParams: Promise<Record<string, string | string[] | undefined>> };
+const SAFE = [
+  {
+    icon: Lock,
+    title: "Values hidden by design",
+    body: "Only names, dates and lease records are shown. Secret values never reach this page, the browser, logs or the audit report.",
+  },
+  {
+    icon: Timer,
+    title: "Short-lived access only",
+    body: "A workload must be on a secret's allow list. It gets a lease that ends on its own, and anyone with the right role can end it early.",
+  },
+  {
+    icon: RefreshCcw,
+    title: "Governed rotation & recovery",
+    body: "Rotating gives the secret a new value and ends every live lease. Emergency access needs a recorded exception and a second person.",
+  },
+];
 
-type Scope = "global" | "tenant" | "entity";
+export default async function SecretVaultPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const current = await currentSession();
+  if (!current) redirect("/login");
+  const { identity } = current;
 
-function one(value: string | string[] | undefined): string | undefined {
-  const first = Array.isArray(value) ? value[0] : value;
-  return first?.trim() ? first.trim() : undefined;
-}
+  const params = await searchParams;
+  const query: Query = Object.fromEntries(Object.entries(params).map(([k, v]) => [k, Array.isArray(v) ? v[0] : v]));
+  const tab = tabOf(query);
+  query.tab = tab === "all" ? undefined : tab;
 
-/**
- * A page size, or undefined to let the panel default.
- *
- * Capped at 199, one below the service's own 200 ceiling: both paged panels ask
- * for `limit + 1` rows to detect a next page, and a request for 201 would be
- * silently clamped to 200 — making a full page look like the last one.
- */
-function pageSize(value: string | string[] | undefined): number | undefined {
-  const raw = one(value);
-  if (!raw) return undefined;
-  const n = Number.parseInt(raw, 10);
-  if (!Number.isFinite(n) || n < 1) return undefined;
-  return Math.min(n, 199);
-}
+  const { input, model, problems } = await loadVault(identity);
+  const counts = tabCounts(model);
+  const names = principalLabel;
 
-/** A non-negative row offset, or undefined for the first page. */
-function rowOffset(value: string | string[] | undefined): number | undefined {
-  const raw = one(value);
-  if (!raw) return undefined;
-  const n = Number.parseInt(raw, 10);
-  return Number.isFinite(n) && n > 0 ? n : undefined;
-}
+  const secrets = tab === "requests" ? [] : secretRows(model, query, names);
+  const requests = tab === "requests" ? requestRows(model, query, names) : [];
+  const total = tab === "requests" ? requests.length : secrets.length;
+  const size = sizeOf(query);
+  const pages = Math.max(1, Math.ceil(total / size));
+  const page = Math.min(pageOf(query), pages);
+  const from = (page - 1) * size;
 
-function TableSkeleton({ rows = 4 }: { rows?: number }) {
-  return (
-    <div className="space-y-2">
-      {Array.from({ length: rows }).map((_, i) => (
-        <Skeleton key={i} className="h-12 w-full rounded-lg" />
-      ))}
+  // The open secret: ?id=<policy id>; else the first row of the view; ?id=none closes it.
+  const firstId = tab === "requests" ? (requests.slice(from).find((r) => r.secretId)?.secretId ?? undefined) : secrets[from]?.id;
+  const picked = query.id === "none" ? null : (model.byId.get(query.id ?? firstId ?? "") ?? null);
+  const pane = paneOf(query);
+  const closeHref = href(query, { id: "none", pane: undefined });
+  // The pathway panel follows the open secret; with none open, the most urgent one.
+  const focus = picked ?? model.secrets[0] ?? null;
+  const focusRequests = focus ? model.requests.filter((r) => r.path === focus.path) : [];
+
+  const at = (p: number) => href(query, { page: String(p) });
+  const pager: PagerModel | null =
+    total === 0
+      ? null
+      : {
+          from: from + 1,
+          to: Math.min(total, from + size),
+          total,
+          noun: tab === "requests" ? "requests" : "secrets",
+          page,
+          pages: pageList(page, pages).map((n) => (n === "gap" ? { n } : { n, href: at(n) })),
+          prevHref: page > 1 ? at(page - 1) : null,
+          nextHref: page < pages ? at(page + 1) : null,
+          size,
+          sizes: PAGE_SIZES.map((n) => ({ n, href: href(query, { rows: String(n), page: undefined }) })),
+        };
+
+  // Empty states, in plain words.
+  const emptyBox = (body: ReactNode) => (
+    <div className={cn("px-6 py-14 text-center text-[12.5px]", MUTED)} data-testid="sv-empty">
+      {body}
     </div>
   );
-}
+  let empty: ReactNode;
+  if (input.versions === null && tab !== "requests") empty = emptyBox("The vault could not be read, so there is nothing to list. The reason is under “Partial data” above.");
+  else if (tab === "requests" && input.audit === null) empty = emptyBox("The access audit log could not be read, so requests cannot be listed.");
+  else if (isFiltered(query))
+    empty = emptyBox(
+      <>
+        Nothing matches this search or these filters.{" "}
+        <Link href={href({ tab: query.tab, rows: query.rows })} scroll={false} className={cn("font-medium", LINK)}>
+          Clear them
+        </Link>
+      </>,
+    );
+  else if (tab === "requests") empty = emptyBox("No access request in the last 30 days.");
+  else if (tab === "all") empty = emptyBox("No secret has a switched-on access rule yet. Add one with “Register secret”.");
+  else if (tab === "overdue") empty = emptyBox("Nothing is past its rotation target.");
+  else if (tab === "due") empty = emptyBox("Nothing reaches its rotation target in the next 14 days.");
+  else if (tab === "locked") empty = emptyBox("No secret is locked: every one has at least one workload on its allow list.");
+  else empty = emptyBox("No secret is fully healthy right now.");
 
-const SUBMIT_BUTTON =
-  "h-9 shrink-0 rounded-lg bg-navy-900 px-3 text-sm font-medium text-white shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:bg-navy-800 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy-500 focus-visible:ring-offset-2 dark:bg-navy-600 dark:hover:bg-navy-500 dark:focus-visible:ring-offset-slate-900";
+  const view =
+    tab === "requests" ? (
+      <RequestTable rows={requests.slice(from, from + size)} query={query} selected={picked?.id} now={input.now} empty={empty} />
+    ) : (
+      <SecretTable rows={secrets.slice(from, from + size)} query={query} selected={picked?.id} empty={empty} />
+    );
 
-export default async function SecretsPage({ searchParams }: PageProps) {
-  const params = await searchParams;
-
-  const requestedClass = one(params.secret_class);
-  const secretClass = (SECRET_CLASSES as readonly string[]).includes(requestedClass ?? "")
-    ? (requestedClass as string)
-    : "INTEGRATION_TOKEN";
-
-  const requestedScope = one(params.scope);
-  const scope: Scope =
-    requestedScope === "global" || requestedScope === "entity" || requestedScope === "tenant"
-      ? requestedScope
-      : "tenant";
-
-  const historyPolicyId = one(params.history_policy_id);
-
-  // from/to are passed through as typed, not date-picked: the service wants
-  // RFC3339 and answers 400 on anything else, and surfacing that 400 is more
-  // useful than a picker that can only produce a valid date.
-  const auditFilters = {
-    principal: one(params.audit_principal),
-    secretPath: one(params.audit_path),
-    eventType: one(params.audit_event),
-    from: one(params.audit_from),
-    to: one(params.audit_to),
-    limit: pageSize(params.audit_limit),
-    offset: rowOffset(params.audit_offset),
-  };
-
-  const leaseFilters = {
-    principal: one(params.lease_principal),
-    secretClass: one(params.lease_class),
-    tenantId: one(params.lease_tenant),
-    from: one(params.lease_from),
-    to: one(params.lease_to),
-    limit: pageSize(params.lease_limit),
-    offset: rowOffset(params.lease_offset),
-  };
+  const drawer = picked ? (
+    <DetailCard
+      s={picked}
+      query={{ ...query, id: query.id ?? firstId }}
+      pane={pane}
+      closeHref={closeHref}
+      events={input.audit ? input.audit.filter((e) => e.secret_path === picked.path) : null}
+      rotations={input.rotations ? input.rotations.filter((e) => e.secret_path === picked.path) : null}
+      requests={input.audit ? model.requests.filter((r) => r.path === picked.path) : null}
+      now={input.now}
+      keys={{ access: crypto.randomUUID(), rotate: crypto.randomUUID() }}
+    />
+  ) : null;
 
   return (
-    <div>
-      <PageHeader
-        title="Secret Vault"
-        description="The policy-gated broker in front of secret material. This service holds policy, lease, and audit metadata — never a secret value. Material lives behind a vault backend and is reachable only as a short-lived lease."
-      />
+    <div className="@container" data-testid="sv-page">
+      {/* Breadcrumb + data scope */}
+      <div className="flex min-h-[24px] items-center justify-between gap-3">
+        <p className="flex items-center gap-[8px] text-[12.5px] leading-[16px]">
+          <span className={MUTED}>Identity, Scope &amp; Foundation</span>
+          <ChevronRight className="h-[12px] w-[12px] text-[#9aa2ad]" aria-hidden />
+          <span className={cn("font-semibold", INK)}>Secret Vault</span>
+        </p>
+        <div className="flex items-center gap-2">
+          {problems.length > 0 && (
+            <details className="relative" data-testid="sv-problems">
+              <summary className="flex h-[26px] cursor-pointer list-none items-center gap-1 rounded-full bg-amber-50 px-3 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/30 [&::-webkit-details-marker]:hidden">
+                <CircleAlert aria-hidden className="h-3.5 w-3.5" /> Partial data
+              </summary>
+              <div className="absolute right-0 top-[calc(100%+6px)] z-40 w-[380px] rounded-xl border border-amber-200 bg-white p-3 text-[12px] leading-relaxed text-slate-700 shadow-xl dark:border-amber-500/30 dark:bg-slate-900 dark:text-slate-200">
+                <p className="mb-1 font-semibold text-amber-800 dark:text-amber-200">Some figures could not be read:</p>
+                <ul className="list-disc space-y-1 pl-4">
+                  {problems.map((p) => (
+                    <li key={p}>{p}</li>
+                  ))}
+                </ul>
+              </div>
+            </details>
+          )}
+          <span
+            data-testid="sv-scope"
+            title="Read live from secret-vault-integration-svc with your own access. Leases and the audit log are limited to your tenant."
+            className="hidden h-[26px] shrink-0 items-center rounded-full border border-[#ecd9b4] bg-[#fdf8ee] px-[12px] text-[10.5px] font-bold uppercase tracking-[0.08em] text-[#9a6a1c] @min-[40rem]:inline-flex dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
+          >
+            {input.versions === null ? "Vault unavailable" : "Live data · your tenant"}
+          </span>
+        </div>
+      </div>
 
-      <Card className="mb-6 border-navy-200 dark:border-navy-500/30">
-        <CardHeader>
-          <div>
-            <CardTitle>How access actually works</CardTitle>
-            <CardDescription>
-              Four steps, and skipping the fourth is the usual reason a correctly-configured
-              secret still cannot be brokered
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <ol className="space-y-2.5 text-sm text-slate-600 dark:text-slate-300">
-            {[
-              "Register the path. Immutable, and grants nothing on its own.",
-              "Add a version saying which workloads may broker it, and for how long a lease may live. Created DRAFT.",
-              "Activate the version. Until this, the path is invisible to the broker.",
-              "Seed the material into the vault backend. Without it, policy passes and the vault call fails — which reads as an outage rather than as unprovisioned config.",
-            ].map((step, index) => (
-              <li key={step} className="flex gap-3">
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-navy-100 text-[11px] font-semibold text-navy-800 dark:bg-navy-500/20 dark:text-navy-200">
-                  {index + 1}
-                </span>
-                <span>{step}</span>
-              </li>
-            ))}
-          </ol>
-          <p className="mt-4 border-t border-slate-100 pt-4 text-sm leading-relaxed text-slate-600 dark:border-slate-800 dark:text-slate-300">
-            <strong className="font-medium text-slate-800 dark:text-slate-100">
-              Deny by absence.
-            </strong>{" "}
-            If no version is active for a path and scope, the broker refuses outright rather than
-            handing the question back to the caller. An unconfigured secret is an inaccessible
-            one — so a 404 from the broker means &ldquo;no policy&rdquo;, and only a 403 means
-            &ldquo;policy said no&rdquo;. The two are kept apart everywhere below.{" "}
-            <strong className="font-medium text-slate-800 dark:text-slate-100">
-              Two different things authorize here.
-            </strong>{" "}
-            Registering, versioning, activating, seeding, revoking, and rotating each require a
-            named <code className="font-mono text-xs">SECRET_*</code> action on your principal,
-            checked against authorization-svc — so a 403 on any of those is about{" "}
-            <em>your</em> grants. The broker route is the exception: it carries no action
-            requirement, because the version&apos;s allowed-workload list is its authorization. A
-            403 from the broker is about the requesting workload, not about you.
-          </p>
-        </CardContent>
-      </Card>
+      {/* Title + commands */}
+      <header className="mt-[14px] flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <div className="min-w-0">
+          <h1 className={cn("text-[36px] font-bold leading-[44px] tracking-[-0.03em]", INK)}>Secret Vault</h1>
+          <p className={cn("mt-[6px] text-[14px] leading-[20px]", MUTED)}>Keep credentials, keys and service secrets safe: only named workloads get short-lived access, and every secret is rotated on time.</p>
+        </div>
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-[12px] @min-[64rem]:mt-[8px] @min-[64rem]:shrink-0">
+          <Link
+            href="/admin/secrets/tools"
+            title="Every vault tool: rules per type, rule versions, storing values, leases, the full audit log."
+            className={cn("inline-flex h-[44px] items-center justify-center gap-[8px] rounded-[8px] px-[16px] text-[13px] font-semibold", OUTLINE)}
+            data-testid="sv-policies"
+          >
+            <ShieldCheck className="h-[15px] w-[15px]" aria-hidden /> Access policies
+          </Link>
+          <a
+            href="/admin/secrets/export"
+            title="Download the last 30 days of the access audit log as CSV. It holds no secret values."
+            className={cn("inline-flex h-[44px] items-center justify-center gap-[8px] rounded-[8px] px-[16px] text-[13px] font-semibold", OUTLINE)}
+            data-testid="sv-audit-report"
+          >
+            <Download className="h-[15px] w-[15px]" aria-hidden /> Audit report
+          </a>
+          <RegisterSecretButton />
+        </div>
+      </header>
 
-      <Card className="mb-6">
-        <CardHeader>
-          <div>
-            <CardTitle>Active secret policies</CardTitle>
-            <CardDescription>
-              What the broker would resolve, per class and scope. Most-specific first.
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-5">
-          <form className="flex flex-col gap-3 sm:flex-row sm:items-end">
-            <div className="sm:w-72">
-              <label htmlFor="secret_class" className={LABEL}>
-                Secret class
-              </label>
-              <select
-                id="secret_class"
-                name="secret_class"
-                defaultValue={secretClass}
-                className={FIELD}
-              >
-                {SECRET_CLASSES.map((cls) => (
-                  <option key={cls} value={cls}>
-                    {cls}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="sm:w-56">
-              <label htmlFor="scope" className={LABEL}>
-                Scope
-              </label>
-              <select id="scope" name="scope" defaultValue={scope} className={FIELD}>
-                <option value="global">Global only</option>
-                <option value="tenant">This tenant</option>
-                <option value="entity">This legal entity</option>
-              </select>
-            </div>
-            <button type="submit" className={SUBMIT_BUTTON}>
-              Read policy set
-            </button>
-          </form>
+      {/* KPI row */}
+      <div className="mt-[22px]">
+        <VaultKpis k={kpisOf(input, model)} />
+      </div>
 
-          <div className="border-t border-slate-100 pt-5 dark:border-slate-800">
-            <Suspense key={`${secretClass}:${scope}`} fallback={<TableSkeleton rows={3} />}>
-              <ApplicableSecretPolicyPanel secretClass={secretClass} scope={scope} />
-            </Suspense>
-          </div>
-        </CardContent>
-      </Card>
+      {/* Panels */}
+      <div className="mt-[18px] grid grid-cols-1 gap-[16px] @min-[64rem]:grid-cols-2 @min-[90rem]:grid-cols-[minmax(0,516fr)_minmax(0,550fr)_minmax(0,568fr)]">
+        <EventsPanel days={chartOf(input)} />
+        <PosturePanel rows={postureOf(input, model)} />
+        <PathwayPanel
+          secret={focus}
+          query={query}
+          requests={input.audit ? focusRequests.length : null}
+          refused={input.audit ? focusRequests.filter((r) => r.outcome === "refused").length : null}
+        />
+      </div>
 
-      <Card className="mb-6">
-        <CardHeader>
-          <div>
-            <CardTitle>Version history</CardTitle>
-            <CardDescription>
-              Every version of one policy. The fastest way to see whether a version was created but
-              never activated.
-            </CardDescription>
+      {/* Register + details */}
+      <div className={cn("mt-[18px] grid grid-cols-1 gap-[17px]", drawer && "@min-[90rem]:grid-cols-[minmax(0,1fr)_415px]")}>
+        <section aria-label="Secrets register" className={cn(CARD, "flex min-w-0 flex-col overflow-hidden @min-[90rem]:min-h-[867px]")}>
+          <RegisterTabs query={query} tab={tab} counts={counts} />
+          <Toolbar query={query} tab={tab} />
+          {view}
+          {pager && <Pager m={pager} />}
+        </section>
+        {drawer && (
+          <div className="relative min-h-[640px]">
+            <div className="@min-[90rem]:absolute @min-[90rem]:inset-0">{drawer}</div>
           </div>
-        </CardHeader>
-        <CardContent className="space-y-5">
-          <form className="flex flex-col gap-3 sm:flex-row sm:items-end">
-            <input type="hidden" name="secret_class" value={secretClass} />
-            <input type="hidden" name="scope" value={scope} />
-            <div className="flex-1">
-              <label htmlFor="history_policy_id" className={LABEL}>
-                Secret policy ID
-              </label>
-              <input
-                id="history_policy_id"
-                name="history_policy_id"
-                defaultValue={historyPolicyId ?? ""}
-                className={`${FIELD} font-mono text-xs`}
-                autoComplete="off"
-              />
-            </div>
-            <button type="submit" className={SUBMIT_BUTTON}>
-              Read history
-            </button>
-          </form>
+        )}
+      </div>
+      {query.id && query.id !== "none" && !picked && (
+        <p role="status" className={cn("mt-3 text-[12px]", MUTED)}>
+          That secret is not in the register you can see.{" "}
+          <Link href={closeHref} scroll={false} className={LINK}>
+            Dismiss
+          </Link>
+        </p>
+      )}
 
-          <div className="border-t border-slate-100 pt-5 dark:border-slate-800">
-            <Suspense key={historyPolicyId ?? "none"} fallback={<TableSkeleton rows={3} />}>
-              <SecretVersionHistoryPanel secretPolicyId={historyPolicyId} />
-            </Suspense>
-          </div>
-        </CardContent>
-      </Card>
-
-      <Card className="mb-6">
-        <CardHeader>
-          <div>
-            <CardTitle>Request access</CardTitle>
-            <CardDescription>
-              The core path. Resolves the active version for a secret path, checks the requesting
-              principal against its allowed workloads, and either issues a lease or refuses.
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <BrokerForm />
-        </CardContent>
-      </Card>
-
-      <Card className="mb-6">
-        <CardHeader>
-          <div>
-            <CardTitle>Issued leases</CardTitle>
-            <CardDescription>
-              Grants only — a refused request never becomes a lease, and appears in the audit log
-              instead.
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          <form className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:items-end lg:grid-cols-6">
-            <div>
-              <label htmlFor="lease_class" className={LABEL}>
-                Secret class
-              </label>
-              <select
-                id="lease_class"
-                name="lease_class"
-                defaultValue={leaseFilters.secretClass ?? ""}
-                className={FIELD}
-              >
-                <option value="">All</option>
-                {SECRET_CLASSES.map((cls) => (
-                  <option key={cls} value={cls}>
-                    {cls}
-                  </option>
-                ))}
-              </select>
+      {/* How it is kept safe */}
+      <div className="mt-[18px] grid grid-cols-1 gap-[16px] @min-[64rem]:grid-cols-3">
+        {SAFE.map((c) => {
+          const Icon = c.icon;
+          return (
+            <div key={c.title} className={cn(CARD, "px-[20px] py-[17px]")}>
+              <p className={cn("flex items-center gap-[10px] text-[13.5px] font-semibold", INK)}>
+                <Icon className="h-[15px] w-[15px] text-[#b98222] dark:text-amber-300" aria-hidden /> {c.title}
+              </p>
+              <p className={cn("mt-[7px] text-[12px] leading-[18px]", MUTED)}>{c.body}</p>
             </div>
-            <div>
-              <label htmlFor="lease_principal" className={LABEL}>
-                Principal <span className={OPTIONAL}>(exact)</span>
-              </label>
-              <input
-                id="lease_principal"
-                name="lease_principal"
-                defaultValue={leaseFilters.principal ?? ""}
-                className={`${FIELD} font-mono text-xs`}
-                autoComplete="off"
-              />
-            </div>
-            <div>
-              <label htmlFor="lease_tenant" className={LABEL}>
-                Tenant <span className={OPTIONAL}>(exact)</span>
-              </label>
-              <input
-                id="lease_tenant"
-                name="lease_tenant"
-                defaultValue={leaseFilters.tenantId ?? ""}
-                className={`${FIELD} font-mono text-xs`}
-                autoComplete="off"
-              />
-            </div>
-            <div>
-              <label htmlFor="lease_from" className={LABEL}>
-                From <span className={OPTIONAL}>(RFC3339)</span>
-              </label>
-              <input
-                id="lease_from"
-                name="lease_from"
-                defaultValue={leaseFilters.from ?? ""}
-                placeholder="2026-08-01T00:00:00Z"
-                className={`${FIELD} font-mono text-xs`}
-                autoComplete="off"
-              />
-            </div>
-            <div>
-              <label htmlFor="lease_to" className={LABEL}>
-                To <span className={OPTIONAL}>(RFC3339)</span>
-              </label>
-              <input
-                id="lease_to"
-                name="lease_to"
-                defaultValue={leaseFilters.to ?? ""}
-                placeholder="2026-08-31T23:59:59Z"
-                className={`${FIELD} font-mono text-xs`}
-                autoComplete="off"
-              />
-            </div>
-            <div>
-              <label htmlFor="lease_limit" className={LABEL}>
-                Per page <span className={OPTIONAL}>(1–199)</span>
-              </label>
-              <input
-                id="lease_limit"
-                name="lease_limit"
-                type="number"
-                min="1"
-                max="199"
-                defaultValue={leaseFilters.limit ?? 50}
-                className={FIELD}
-              />
-            </div>
-            <button type="submit" className={`${SUBMIT_BUTTON} lg:col-start-6`}>
-              Filter leases
-            </button>
-          </form>
-
-          <Suspense key={JSON.stringify(leaseFilters)} fallback={<TableSkeleton />}>
-            <LeasePanel filters={leaseFilters} params={params} />
-          </Suspense>
-          <div className="grid grid-cols-1 gap-6 border-t border-slate-100 pt-5 lg:grid-cols-2 dark:border-slate-800">
-            <LookupById
-              action={lookupLease}
-              inputName="lease_id"
-              label="Read one lease"
-              placeholder="lease-…"
-              hint="Full record, including revoked_at — which is what actually says whether access was withdrawn."
-            />
-            <RevokeLeaseForm />
-          </div>
-        </CardContent>
-      </Card>
-
-      <Card className="mb-6">
-        <CardHeader>
-          <div>
-            <CardTitle>Access audit log</CardTitle>
-            <CardDescription>
-              Append-only. Every request, grant, denial, revocation, and rotation — denials
-              included, which is what makes it evidence rather than a success log.
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-5">
-          <form className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:items-end lg:grid-cols-6">
-            <div>
-              <label htmlFor="audit_event" className={LABEL}>
-                Event type
-              </label>
-              <select
-                id="audit_event"
-                name="audit_event"
-                defaultValue={auditFilters.eventType ?? ""}
-                className={FIELD}
-              >
-                <option value="">All</option>
-                {AUDIT_EVENT_TYPES.map((type) => (
-                  <option key={type} value={type}>
-                    {type}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="audit_path" className={LABEL}>
-                Secret path
-              </label>
-              <input
-                id="audit_path"
-                name="audit_path"
-                defaultValue={auditFilters.secretPath ?? ""}
-                className={`${FIELD} font-mono text-xs`}
-                autoComplete="off"
-              />
-            </div>
-            <div>
-              <label htmlFor="audit_principal" className={LABEL}>
-                Principal <span className={OPTIONAL}>(exact)</span>
-              </label>
-              <input
-                id="audit_principal"
-                name="audit_principal"
-                defaultValue={auditFilters.principal ?? ""}
-                className={`${FIELD} font-mono text-xs`}
-                autoComplete="off"
-              />
-            </div>
-            <div>
-              <label htmlFor="audit_from" className={LABEL}>
-                From <span className={OPTIONAL}>(RFC3339)</span>
-              </label>
-              <input
-                id="audit_from"
-                name="audit_from"
-                defaultValue={auditFilters.from ?? ""}
-                placeholder="2026-08-01T00:00:00Z"
-                className={`${FIELD} font-mono text-xs`}
-                autoComplete="off"
-              />
-            </div>
-            <div>
-              <label htmlFor="audit_to" className={LABEL}>
-                To <span className={OPTIONAL}>(RFC3339)</span>
-              </label>
-              <input
-                id="audit_to"
-                name="audit_to"
-                defaultValue={auditFilters.to ?? ""}
-                placeholder="2026-08-31T23:59:59Z"
-                className={`${FIELD} font-mono text-xs`}
-                autoComplete="off"
-              />
-            </div>
-            <div>
-              <label htmlFor="audit_limit" className={LABEL}>
-                Per page <span className={OPTIONAL}>(1–199)</span>
-              </label>
-              <input
-                id="audit_limit"
-                name="audit_limit"
-                type="number"
-                min="1"
-                max="199"
-                defaultValue={auditFilters.limit ?? 50}
-                className={FIELD}
-              />
-            </div>
-            <button type="submit" className={SUBMIT_BUTTON}>
-              Filter log
-            </button>
-          </form>
-          <p className="text-xs text-slate-400 dark:text-slate-500">
-            Filters compose with AND. A malformed timestamp is a 400 from the service, not an empty
-            result — the difference matters, so it is reported rather than swallowed.
-          </p>
-
-          <div className="border-t border-slate-100 pt-5 dark:border-slate-800">
-            <Suspense key={JSON.stringify(auditFilters)} fallback={<TableSkeleton />}>
-              <AuditPanel filters={auditFilters} params={params} />
-            </Suspense>
-          </div>
-        </CardContent>
-      </Card>
-
-      <Card className="mb-6">
-        <CardHeader>
-          <div>
-            <CardTitle>Provision a secret</CardTitle>
-            <CardDescription>
-              The four steps, in order. Each returns the ID the next one needs.
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-6 divide-y divide-slate-100 dark:divide-slate-800">
-          <RegisterSecretPolicyForm />
-          <div className="pt-6">
-            <CreateSecretVersionForm />
-          </div>
-          <div className="pt-6">
-            <ActivateSecretVersionForm />
-          </div>
-          <div className="pt-6">
-            <PutMaterialForm />
-          </div>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <div>
-            <CardTitle>Rotate a secret</CardTitle>
-            <CardDescription>
-              Revokes every live lease on the path. The service notes its own limitation here: the
-              revoke step and the ROTATED audit write are not one transaction.
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <RotateSecretForm />
-        </CardContent>
-      </Card>
+          );
+        })}
+      </div>
     </div>
   );
 }

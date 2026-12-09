@@ -1,10 +1,27 @@
 @import "tailwindcss";
 
 @custom-variant dark (&:where(.dark, .dark *));
+/* /login shows the photo beside the card only on a desktop-wide window no narrower than 4:3;
+   the uncropped photo leaves too little room for the card otherwise (LoginScene). */
+@custom-variant login-split (@media (width >= 64rem) and (min-aspect-ratio: 4/3));
 
 :root {
   --background: #f8fafc;
   --foreground: #0f172a;
+  /* Interface scale: on desktop-wide screens every page (sidebars, dialogs and
+     dropdowns included) renders at 75%, as the browser's own 75% zoom would.
+     Phones and tablets keep full size. `zoom` shrinks viewport units too, so
+     anything sized from the viewport divides by --ui-zoom to still fill it
+     (e.g. calc(100dvh / var(--ui-zoom))), and script that turns
+     getBoundingClientRect() (screen pixels) into CSS positions divides by
+     uiZoom() (lib/ui-zoom.ts). */
+  --ui-zoom: 1;
+}
+
+@media (width >= 64rem) {
+  :root {
+    --ui-zoom: 0.75;
+  }
 }
 
 .dark {
@@ -144,6 +161,7 @@
 }
 
 html {
+  zoom: var(--ui-zoom);
   color-scheme: light;
   transition: color 0.2s ease;
 }

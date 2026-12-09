@@ -50,6 +50,7 @@ import {
   type OidcConfig,
 } from "@/lib/oidc";
 import { beginPasswordSignIn, continueWithCode, type PasswordSignInOutcome } from "@/lib/oidc-password";
+import { firebaseAuthMode } from "@/lib/firebase/session";
 
 type LoginBody = { email?: unknown; password?: unknown; code?: unknown };
 
@@ -78,6 +79,11 @@ function readEnvelopeClaims(jwt: string): EnvelopeClaims {
 }
 
 export async function POST(request: NextRequest) {
+  // One door: where the console signs in with Firebase (lib/firebase), the
+  // local account list and the env-configured admin cannot be used.
+  if (firebaseAuthMode()) {
+    return NextResponse.json({ error: "This console signs in with Firebase. Reload the sign-in page and try again." }, { status: 409 });
+  }
   const body = (await request.json().catch(() => null)) as LoginBody | null;
   const cfg = oidcConfig();
   if (cfg) return oidcLogin(request, cfg, body);
@@ -145,7 +151,7 @@ async function oidcLogin(request: NextRequest, cfg: OidcConfig, body: LoginBody 
         const known = findUserByCredentials(email, password);
         if (known) {
           console.warn("[login] identity-context-svc refused a known local account; signing in locally", { email });
-          return withTx(localSession(known), null);
+          return withTx(localSession(known, "not_in_identity"), null);
         }
       }
       const refusal = REFUSALS[outcome.reason] ?? REFUSALS.invalid_credentials;
@@ -163,11 +169,12 @@ async function oidcLogin(request: NextRequest, cfg: OidcConfig, body: LoginBody 
     case "unavailable": {
       // The no-lockout promise: a known local account still gets in while the
       // identity service is down — without an envelope, so services that
-      // require a verified identity will refuse it until it is back.
+      // require a verified identity will refuse it until it is back. Once it
+      // is back, proxy.ts ends this session so the reader signs in properly.
       const known = !code ? findUserByCredentials(email, password) : null;
       if (known) {
         console.warn("[login] identity-context-svc unreachable; signing in with the local account list", { email });
-        return withTx(localSession(known), null);
+        return withTx(localSession(known, "identity_unreachable"), null);
       }
       return withTx(
         NextResponse.json({ error: "The sign-in service isn't reachable right now. Try again shortly." }, { status: 503 }),
@@ -206,8 +213,11 @@ function withTx(response: NextResponse, tx: LoginTransaction | null): NextRespon
   return response;
 }
 
-function localSession(known: NonNullable<ReturnType<typeof findUserByCredentials>>): NextResponse {
-  const session = createSessionForUser(known);
+function localSession(
+  known: NonNullable<ReturnType<typeof findUserByCredentials>>,
+  why: NonNullable<SessionPayload["localSignIn"]>,
+): NextResponse {
+  const session: SessionPayload = { ...createSessionForUser(known), localSignIn: why };
   const response = NextResponse.json({
     success: true,
     identityProvider: "local-credentials",

@@ -5,7 +5,7 @@ import { PanelEmptyState, CopyableId, Pagination } from "@/components/admin/shar
 import { CELL, HEAD } from "@/components/admin/shared/form";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "@/lib/format";
-import { SESSION_COOKIE, decodeSession } from "@/lib/auth";
+import { SESSION_COOKIE, decodeSession, toIdentity } from "@/lib/auth";
 import {
   listLeases,
   summariseLeases,
@@ -58,7 +58,7 @@ export async function LeasePanel({
   //
   // Scoped to the caller's own tenant. The service treated its tenant filter as
   // optional, so an unfiltered read listed every tenant's live leases.
-  const result = await listLeases(session.tenantId, {
+  const result = await listLeases(toIdentity(session), {
     ...filters,
     limit: limit + 1,
     offset,
@@ -234,7 +234,7 @@ export async function LeasePanel({
       </div>
 
       <Pagination
-        basePath="/admin/secrets"
+        basePath="/admin/secrets/tools"
         params={params}
         offsetParam="lease_offset"
         offset={offset}

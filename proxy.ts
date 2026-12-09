@@ -7,8 +7,9 @@ import {
   sessionCookieOptions,
   type SessionPayload,
 } from "@/lib/auth";
-import { envelopeExpired, envelopeNeedsRenewal, renewSession } from "@/lib/oidc";
+import { envelopeExpired, envelopeNeedsRenewal, identityAnswering, isOutageSignIn, oidcConfig, renewSession } from "@/lib/oidc";
 import { describeEnsure, ensurePageServices, servicectlEnabled } from "@/lib/servicectl";
+import { firebaseAuthMode } from "@/lib/firebase/session";
 
 export async function proxy(request: NextRequest) {
   // The console's own JSON routes answer 401 themselves; proxy only keeps their
@@ -34,7 +35,7 @@ export async function proxy(request: NextRequest) {
       response.cookies.set(SESSION_COOKIE, "", { maxAge: 0, path: "/" });
       return response;
     }
-    return toLogin(request, true, "expired");
+    return toLogin(request, true, state.reason);
   }
 
   let response: NextResponse;
@@ -72,9 +73,33 @@ export async function proxy(request: NextRequest) {
 type EnvelopeState =
   | { kind: "current" }
   | { kind: "renewed"; cookie: string; maxAge: number }
-  | { kind: "ended" };
+  | { kind: "ended"; reason: "expired" | "unverified" };
 
 async function envelopeState(session: SessionPayload): Promise<EnvelopeState> {
+  // Firebase sign-in (lib/firebase): no envelope. Every few minutes, ask
+  // Firebase whether the account is still allowed (not deleted or disabled,
+  // sessions not revoked, console claim kept); a "no" ends the session. If
+  // Firebase cannot be asked, let the request through rather than signing
+  // everyone out over an outage. A Firebase session on a deployment that no
+  // longer signs in with Firebase cannot be checked, so it ends.
+  if (session.authProvider === "firebase") {
+    if (!firebaseAuthMode() || !session.firebaseUid) return { kind: "ended", reason: "expired" };
+    const { stillAllowed } = await import("@/lib/firebase/admin");
+    const issuedAt = session.iat < 1e11 ? session.iat * 1000 : session.iat;
+    const allowed = await stillAllowed(session.firebaseUid, issuedAt);
+    return allowed === false ? { kind: "ended", reason: "expired" } : { kind: "current" };
+  }
+
+  // Signed in from the local account list during an identity outage: no
+  // envelope, so every service that verifies identity answers 401. Once the
+  // identity service answers again the fallback has done its job — end the
+  // session so the reader signs in properly, instead of carrying a
+  // half-working one for the cookie's eight hours. While it is still down,
+  // the session stays (the no-lockout promise).
+  if (oidcConfig() && isOutageSignIn(session) && (await identityAnswering())) {
+    return { kind: "ended", reason: "unverified" };
+  }
+
   if (!envelopeNeedsRenewal(session)) return { kind: "current" };
 
   if (session.refreshToken) {
@@ -82,7 +107,7 @@ async function envelopeState(session: SessionPayload): Promise<EnvelopeState> {
     if (outcome.ok) {
       return { kind: "renewed", cookie: outcome.cookie, maxAge: remainingSessionSeconds(outcome.session) };
     }
-    if (outcome.reason === "ended") return { kind: "ended" };
+    if (outcome.reason === "ended") return { kind: "ended", reason: "expired" };
     // identity-context-svc did not answer. Let the request through: its calls
     // fail visibly as an outage, rather than signing the reader out over one.
     return { kind: "current" };
@@ -92,10 +117,10 @@ async function envelopeState(session: SessionPayload): Promise<EnvelopeState> {
   // once it lapses the session is over. Ending it here sends the reader to
   // sign in again, instead of every panel failing with "the service no longer
   // accepts this session".
-  return envelopeExpired(session) ? { kind: "ended" } : { kind: "current" };
+  return envelopeExpired(session) ? { kind: "ended", reason: "expired" } : { kind: "current" };
 }
 
-function toLogin(request: NextRequest, clearCookie: boolean, reason?: "expired"): NextResponse {
+function toLogin(request: NextRequest, clearCookie: boolean, reason?: "expired" | "unverified"): NextResponse {
   const loginUrl = new URL("/login", request.url);
   loginUrl.searchParams.set("redirect", request.nextUrl.pathname);
   if (reason) loginUrl.searchParams.set("reason", reason);

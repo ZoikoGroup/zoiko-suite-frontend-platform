@@ -1,0 +1,321 @@
+import { describe, expect, it } from "vitest";
+import { SECRET_CLASSES, type ApplicableSecretPolicyVersion, type SecretAuditEntry, type SecretLease, type SharedSecretException } from "@/lib/api/secret-vault";
+import {
+  DAY,
+  auditCsv,
+  buildModel,
+  chartOf,
+  dayEnds,
+  envOf,
+  href,
+  kpisOf,
+  pathwayOf,
+  postureOf,
+  refOf,
+  requestRows,
+  secretRows,
+  tabCounts,
+  type Input,
+} from "./secret-vault-console";
+
+const NOW = Date.parse("2026-12-03T12:00:00Z");
+const iso = (days: number) => new Date(NOW + days * DAY).toISOString();
+const T = "11111111-1111-1111-1111-111111111111";
+
+let n = 0;
+function version(path: string, cls: string, o: Partial<ApplicableSecretPolicyVersion> = {}): ApplicableSecretPolicyVersion {
+  n += 1;
+  return {
+    secret_policy_version_id: `v-${n}`,
+    secret_policy_id: `aaaaaaaa-0000-0000-0000-${String(n).padStart(12, "0")}`,
+    tenant_id: T,
+    legal_entity_id: null,
+    allowed_workload_ids: ["payments-svc"],
+    max_lease_duration_seconds: 900,
+    effective_from: iso(-30),
+    effective_to: null,
+    version_status: "ACTIVE",
+    created_at: iso(-30),
+    created_by_principal_id: "ops-admin",
+    secret_class: cls,
+    secret_path: path,
+    ...o,
+  };
+}
+
+function audit(type: string, path: string, at: string, o: Partial<SecretAuditEntry> = {}): SecretAuditEntry {
+  n += 1;
+  return {
+    audit_log_id: `a-${n}`,
+    event_type: type,
+    secret_class: "INTEGRATION_TOKEN",
+    secret_path: path,
+    requested_by_principal_id: "payments-svc",
+    acted_by_principal_id: "payments-svc",
+    tenant_id: T,
+    legal_entity_id: null,
+    lease_id: null,
+    secret_policy_version_id: null,
+    request_id: null,
+    outcome_detail: "",
+    correlation_id: "c",
+    recorded_at: at,
+    ...o,
+  };
+}
+
+function lease(path: string, o: Partial<SecretLease> = {}): SecretLease {
+  n += 1;
+  return {
+    lease_id: `l-${n}`,
+    request_id: `r-${n}`,
+    secret_policy_version_id: "v",
+    secret_class: "INTEGRATION_TOKEN",
+    secret_path: path,
+    requested_by_principal_id: "payments-svc",
+    tenant_id: T,
+    legal_entity_id: null,
+    status: "GRANTED",
+    granted_at: iso(0),
+    expires_at: new Date(NOW + 600_000).toISOString(),
+    revoked_at: null,
+    correlation_id: "c",
+    created_at: iso(0),
+    ...o,
+  };
+}
+
+function input(o: Partial<Input> = {}): Input {
+  return { now: NOW, versions: [], leases: [], audit: [], rotations: [], exceptions: [], health: { state: "ready", latencyMs: 12 }, ...o };
+}
+
+describe("secret types", () => {
+  // The register reads the vault one type at a time, so a type missing from
+  // SECRET_CLASSES is a secret that never appears on the page.
+  it("covers the types the vault's sign and use routes work with", () => {
+    for (const cls of ["WEBHOOK_SIGNING", "PROVIDER_CREDENTIAL", "CALLBACK_SECRET"]) {
+      expect(SECRET_CLASSES).toContain(cls);
+    }
+  });
+
+  it("shows those secrets in the register with a plain-language type", () => {
+    const m = buildModel(
+      input({
+        versions: [
+          version("notify/prod/webhook", "WEBHOOK_SIGNING"),
+          version("billing/prod/provider", "PROVIDER_CREDENTIAL"),
+          version("billing/prod/callback", "CALLBACK_SECRET"),
+        ],
+      }),
+    );
+    expect(m.byPath.get("notify/prod/webhook")!.type).toBe("Webhook signing key");
+    expect(m.byPath.get("billing/prod/provider")!.type).toBe("Provider credential");
+    expect(m.byPath.get("billing/prod/callback")!.type).toBe("Callback secret");
+    expect(m.byPath.get("notify/prod/webhook")!.targetDays).toBe(90); // the default target
+  });
+});
+
+describe("rotation status", () => {
+  it("counts from the last rotation, else from when the rule took effect", () => {
+    const rotated = version("payments/prod/api", "INTEGRATION_TOKEN", { effective_from: iso(-200) });
+    const never = version("hr/prod/token", "INTEGRATION_TOKEN", { effective_from: iso(-100) });
+    const m = buildModel(
+      input({
+        versions: [rotated, never],
+        rotations: [audit("ROTATED", "payments/prod/api", iso(-10)), audit("ROTATED", "payments/prod/api", iso(-50))],
+      }),
+    );
+    const a = m.byPath.get("payments/prod/api")!;
+    expect(a.lastRotated).toBe(iso(-10));
+    expect(a.nextDue).toBe(iso(80)); // 90-day target from the newest rotation
+    expect(a.status).toBe("healthy");
+    const b = m.byPath.get("hr/prod/token")!;
+    expect(b.lastRotated).toBeNull();
+    expect(b.status).toBe("overdue"); // 100 days since the rule took effect > 90
+    expect(b.daysToDue).toBe(-10);
+  });
+
+  it("marks due soon inside 14 days and uses the longer target for keys", () => {
+    const due = version("finance/prod/db", "DATABASE_CREDENTIAL", { effective_from: iso(-80) });
+    const key = version("legal/prod/doc-key", "ENCRYPTION_MATERIAL_REFERENCE", { effective_from: iso(-300) });
+    const m = buildModel(input({ versions: [due, key] }));
+    expect(m.byPath.get("finance/prod/db")!.status).toBe("due");
+    expect(m.byPath.get("legal/prod/doc-key")!.status).toBe("healthy"); // 365-day target
+    expect(m.byPath.get("legal/prod/doc-key")!.targetDays).toBe(365);
+  });
+
+  it("calls a secret with an empty allow list locked, whatever its rotation", () => {
+    const m = buildModel(input({ versions: [version("platform/prod/legacy", "API_SIGNING_SECRET", { allowed_workload_ids: [], effective_from: iso(-400) })] }));
+    expect(m.secrets[0].status).toBe("locked");
+  });
+
+  it("keeps the most specific rule when a path appears twice", () => {
+    const tenant = version("payments/prod/api", "INTEGRATION_TOKEN", { allowed_workload_ids: ["a", "b"] });
+    const global = version("payments/prod/api", "INTEGRATION_TOKEN", { tenant_id: null, allowed_workload_ids: [] });
+    const m = buildModel(input({ versions: [tenant, global] }));
+    expect(m.secrets).toHaveLength(1);
+    expect(m.secrets[0].scope).toBe("tenant");
+    expect(m.secrets[0].workloads).toEqual(["a", "b"]);
+  });
+
+  it("orders overdue first, then due soon, healthy, locked", () => {
+    const m = buildModel(
+      input({
+        versions: [
+          version("z/healthy", "INTEGRATION_TOKEN", { effective_from: iso(-1) }),
+          version("y/locked", "INTEGRATION_TOKEN", { allowed_workload_ids: [] }),
+          version("x/due", "INTEGRATION_TOKEN", { effective_from: iso(-80) }),
+          version("w/overdue", "INTEGRATION_TOKEN", { effective_from: iso(-120) }),
+        ],
+      }),
+    );
+    expect(m.secrets.map((s) => s.status)).toEqual(["overdue", "due", "healthy", "locked"]);
+  });
+});
+
+describe("environment and references", () => {
+  it("reads the environment from the path words", () => {
+    expect(envOf("payments/prod/processor-credential")).toBe("production");
+    expect(envOf("access/stage/integration")).toBe("staging");
+    expect(envOf("tax/dev/sandbox")).toBe("development");
+    expect(envOf("productivity/tool")).toBeNull(); // "productivity" is not "prod"
+  });
+
+  it("gives every secret a short stable reference", () => {
+    expect(refOf("ab12cd34-0000-0000-0000-000000000000")).toBe("SEC-AB12CD");
+  });
+});
+
+describe("register views", () => {
+  const m = buildModel(
+    input({
+      versions: [
+        version("payments/prod/api", "INTEGRATION_TOKEN", { effective_from: iso(-120) }),
+        version("hr/dev/token", "DATABASE_CREDENTIAL", { effective_from: iso(-1), allowed_workload_ids: ["payroll-svc"] }),
+        version("legal/prod/key", "PRIVATE_KEY", { allowed_workload_ids: [], tenant_id: null }),
+      ],
+      audit: [audit("GRANTED", "payments/prod/api", iso(-1)), audit("DENIED", "hr/dev/token", iso(-2), { requested_by_principal_id: "intruder-svc" }), audit("REQUESTED", "x", iso(-2))],
+    }),
+  );
+
+  it("counts each tab from the same rows the tab lists", () => {
+    const counts = tabCounts(m);
+    expect(counts).toEqual({ all: 3, overdue: 1, due: 0, locked: 1, healthy: 1, requests: 2 });
+    expect(secretRows(m, { tab: "overdue" })).toHaveLength(counts.overdue);
+    expect(secretRows(m, { tab: "locked" })).toHaveLength(counts.locked);
+  });
+
+  it("filters by search, environment, type and scope", () => {
+    expect(secretRows(m, { q: "PAYROLL" }).map((s) => s.path)).toEqual(["hr/dev/token"]);
+    expect(secretRows(m, { env: "production" })).toHaveLength(2);
+    expect(secretRows(m, { type: "PRIVATE_KEY" })).toHaveLength(1);
+    expect(secretRows(m, { scope: "global" }).map((s) => s.path)).toEqual(["legal/prod/key"]);
+  });
+
+  it("lists decided requests only, newest first, filterable by outcome", () => {
+    expect(m.requests.map((r) => r.outcome)).toEqual(["granted", "refused"]);
+    expect(requestRows(m, { outcome: "refused" }).map((r) => r.who)).toEqual(["intruder-svc"]);
+    expect(m.requests[0].secretId).toBe(m.byPath.get("payments/prod/api")!.id);
+  });
+
+  it("drops default values from links", () => {
+    expect(href({}, { tab: "all", rows: "10", page: "1", pane: "details" })).toBe("/admin/secrets");
+    expect(href({ tab: "overdue" }, { id: "x" })).toBe("/admin/secrets?tab=overdue&id=x");
+  });
+});
+
+describe("KPIs, chart and panels", () => {
+  it("shows dashes, never zero, when the vault could not be read", () => {
+    const i = input({ versions: null, audit: null, leases: null });
+    const k = kpisOf(i, buildModel(i));
+    expect(k.managed).toBeNull();
+    expect(k.overdue).toBeNull();
+    expect(k.compliance).toBeNull();
+    expect(k.requests).toBeNull();
+    expect(chartOf(i)).toBeNull();
+  });
+
+  it("computes compliance over unlocked secrets and live leases by expiry", () => {
+    const i = input({
+      versions: [
+        version("a/prod/x", "INTEGRATION_TOKEN", { effective_from: iso(-120) }),
+        version("b/prod/y", "INTEGRATION_TOKEN", { effective_from: iso(-5) }),
+        version("c/prod/z", "INTEGRATION_TOKEN", { effective_from: iso(-5) }),
+        version("d/prod/w", "INTEGRATION_TOKEN", { allowed_workload_ids: [] }),
+      ],
+      leases: [lease("b/prod/y"), lease("b/prod/y", { expires_at: iso(-1) }), lease("c/prod/z", { status: "REVOKED" })],
+    });
+    const m = buildModel(i);
+    const k = kpisOf(i, m);
+    expect(k.tracked).toBe(3);
+    expect(k.overdue).toBe(1);
+    expect(k.compliance).toBe(66.7);
+    expect(k.liveLeases).toBe(1);
+    expect(m.byPath.get("b/prod/y")!.liveLeases).toHaveLength(1);
+    expect(k.spark.managed).toHaveLength(30);
+    expect(k.spark.managed.at(-1)).toBe(4);
+  });
+
+  it("rebuilds overdue history: a secret rotated 3 days ago was overdue before that", () => {
+    const i = input({
+      versions: [version("a/prod/x", "INTEGRATION_TOKEN", { effective_from: iso(-200) })],
+      rotations: [audit("ROTATED", "a/prod/x", iso(-3))],
+    });
+    const k = kpisOf(i, buildModel(i));
+    expect(k.overdue).toBe(0);
+    expect(k.spark.overdue.at(-1)).toBe(0);
+    expect(k.spark.overdue[0]).toBe(1);
+  });
+
+  it("charts rotations and refusals per UTC day for 14 days", () => {
+    const i = input({ audit: [audit("ROTATED", "a", iso(0)), audit("DENIED", "a", iso(0)), audit("DENIED", "a", iso(-1)), audit("GRANTED", "a", iso(0))] });
+    const days = chartOf(i)!;
+    expect(days).toHaveLength(14);
+    expect(days.at(-1)).toEqual({ day: "2026-12-03", rotations: 1, refused: 1 });
+    expect(days.at(-2)).toEqual({ day: "2026-12-02", rotations: 0, refused: 1 });
+  });
+
+  it("day ends are consecutive and end at now", () => {
+    const ends = dayEnds(NOW, 3);
+    expect(ends[2]).toBe(NOW);
+    expect(new Date(ends[1]).toISOString()).toBe("2026-12-02T23:59:59.999Z");
+    expect(new Date(ends[0]).toISOString()).toBe("2026-12-01T23:59:59.999Z");
+  });
+
+  it("reports break-glass windows, and says when the register is not visible", () => {
+    const open: SharedSecretException = {
+      exception_id: "e",
+      secret_path: "a",
+      reason: "incident",
+      evidence_reference: "INC-1",
+      approved_by_principal_id: "x",
+      tenant_id: T,
+      expires_at: iso(1),
+      status: "ACTIVE",
+      created_at: iso(0),
+      revoked_at: null,
+      revoked_by: null,
+    };
+    const visible = postureOf(input({ exceptions: [open, { ...open, exception_id: "f", expires_at: iso(-1) }] }), buildModel(input()));
+    expect(visible.find((r) => r.key === "breakglass")).toMatchObject({ chip: "1 open", tone: "red", ok: false });
+    const hidden = postureOf(input({ exceptions: null }), buildModel(input()));
+    expect(hidden.find((r) => r.key === "breakglass")).toMatchObject({ chip: "Not visible", tone: "slate" });
+  });
+
+  it("explains an overdue secret's pathway in one callout", () => {
+    const m = buildModel(input({ versions: [version("a/prod/x", "INTEGRATION_TOKEN", { effective_from: iso(-120) })], leases: [lease("a/prod/x")] }));
+    const p = pathwayOf(m.secrets[0]);
+    expect(p.steps.map((s) => s.state)).toEqual(["ok", "ok", "ok", "bad", "ok"]);
+    expect(p.callout.lead).toBe("Rotation overdue:");
+    expect(p.callout.text).toContain("its 1 live lease");
+  });
+});
+
+describe("audit report", () => {
+  it("quotes fields and neutralises spreadsheet formulas", () => {
+    const csv = auditCsv([audit("DENIED", "a/b", "2026-12-03T00:00:00Z", { outcome_detail: '=HYPERLINK("x"), denied' })]);
+    const [head, row] = csv.trim().split("\n");
+    expect(head.split(",")[0]).toBe("recorded_at");
+    expect(row).toContain(`"'=HYPERLINK(""x""), denied"`);
+  });
+});

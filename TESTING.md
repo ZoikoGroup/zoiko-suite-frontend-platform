@@ -1228,28 +1228,33 @@ that is yours**.
 
 ### Test it
 
-1. **Open /admin/delegations.** The register shows either the whole legal
-   entity's delegations (with DELEGATION_VIEW) or only the ones you are party
-   to. The line above the table says which — those answer different questions
-   and the page should never blur them.
-2. **Grant one with yourself as delegator.** Leave "Delegator" prefilled, set a
-   delegate and an action (PO_ISSUE works with the demo grants). → **Expect a
-   green banner and a new ACTIVE row.**
-3. **Submit the identical form again** (same idempotency key, shown under the
-   button). → **Expect a NEUTRAL banner, not green:** the service answered 200
-   and wrote nothing. Reporting a replay as a new grant would tell you you had
-   just handed out authority that was handed out days ago.
-4. **THE ESCALATION.** Set "Delegator" to any other principal id and the
-   delegate to your OWN principal id. → **Expect an amber refusal.** The console
-   refuses this one before the round trip because it can see the shape. By API:
-   `POST /v1/delegations/` with `delegator_principal_id` set to someone else and
-   `delegate_principal_id` set to you → **403 `self_dealing`**. Before the fix
-   this was **201, and the delegation was written**.
-5. **On behalf of someone else, to a third party.** Delegator = another
-   principal, delegate = a third. → **Expect 403 `delegator_mismatch`.** This is
-   legitimate for a delegation administrator and needs DELEGATION_ADMINISTER on
-   the entity, which the demo bundle deliberately does NOT grant — seeding it
-   would restore the escalation for the demo principal.
+1. **Open /admin/delegations.** The chip at the top right says what you are
+   reading: `LIVE · <YOUR ENTITY> + YOURS` (your entity's whole register, with
+   DELEGATION_VIEW, plus every delegation you gave or received) or
+   `LIVE · YOUR DELEGATIONS ONLY`. Picking another entity in the filter reads
+   that entity's register too. A source that could not be
+   read shows under "Partial data", never as a zero. Each KPI card opens the
+   rows it counts (e.g. Awaiting approval → the Approval queue tab, same number).
+2. **Request one of your own authorities.** Gold "Request delegation": choose
+   the person, the action (INVOICE_APPROVE or PO_ISSUE work with the demo
+   grants), the entity, start/end, optional limit, and a reason (required).
+   → **Expect "Done"** and, after closing it, a new Active row.
+3. **Submit the identical form twice** (reopen the dialog without reloading the
+   page: the request key is minted per page load). → **Expect "already recorded,
+   so nothing new was written"**: the service answered 200 and wrote nothing.
+4. **THE ESCALATION.** Open "On someone else's behalf", set "Whose authority" to
+   another person and the delegate to yourself. → **Expect an amber refusal
+   before anything is sent.** By API: `POST /v1/delegations/` with
+   `delegator_principal_id` set to someone else and `delegate_principal_id` set
+   to you → **403 `self_dealing`**. Before the fix this was **201, and the
+   delegation was written**.
+5. **On behalf of someone else, to a third party.** Whose authority = another
+   principal, delegate = a third. → **Expect a refusal (403
+   `delegator_mismatch`)** without DELEGATION_ADMINISTER on the entity, which
+   the demo bundle deliberately does NOT grant — seeding it would restore the
+   escalation for the demo principal. With it, the grant is a PROPOSED row in
+   the Approval queue; the maker cannot approve it (`approval_not_segregated`),
+   the delegator can (drawer → Approve).
 6. **Delegate something you do not hold.** Action type `NUCLEAR_LAUNCH`.
    → **Expect 403 `delegator_lacks_authority`.** A delegation cannot manufacture
    authority that did not exist.
@@ -1263,8 +1268,11 @@ that is yours**.
    `unknown_status`**, not an empty list. On this register an empty list reads
    as "nobody holds any delegated authority" — the most reassuring possible
    answer, and a false one.
-9. **Revoke an ACTIVE row, then revoke it again.** → **200, then 409.** REVOKED
-   and EXPIRED are both terminal; nothing here is ever deleted.
+9. **Revoke an Active row** (open it → gold "Revoke delegation", reason
+   required), then revoke it again from a stale tab. → **200, then a refusal
+   (409 `version_mismatch` or `invalid_transition`).** Every change carries the
+   version the page read. REVOKED and EXPIRED are terminal; nothing here is
+   ever deleted. Suspend / Resume / Extend sit in the same drawer.
 10. **Send no `X-Tenant-Id`.** → **Expect 401**, not 503. A forgotten header used
     to reach the store and come back as `store_unavailable`.
 

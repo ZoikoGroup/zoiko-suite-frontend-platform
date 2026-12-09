@@ -248,36 +248,55 @@ export async function createComplianceGap(input: CreateComplianceGapInput): Prom
 // ─── 3. Exception Escalation (exception-escalation-svc, /v1/exception-escalation) ─
 
 export type ExceptionSeverity = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
-export type ExceptionCaseStatus = "OPEN" | "UNDER_INVESTIGATION" | "ESCALATED" | "RESOLVED" | "CLOSED";
+export type ExceptionCaseStatus = "OPEN" | "INVESTIGATING" | "ESCALATED" | "RESOLVED" | "CLOSED";
 
 /** Wire shape of domain.ExceptionCase. */
 export type EscalatedException = {
   exception_case_id: string;
   tenant_id: string;
   legal_entity_id: string;
-  jurisdiction_id: string;
   exception_type: string;
   severity_level: ExceptionSeverity;
   linked_object_type: string;
   linked_object_id: string;
-  description: string;
+  /** The jurisdiction the case was raised under; the backend may not echo it back. */
+  jurisdiction_id?: string;
+  /** Backend does not currently send a description; kept optional so panels can render it defensively. */
+  description?: string;
   case_status: ExceptionCaseStatus;
   assigned_to_role?: string;
   assigned_to_user?: string;
   escalated_at?: string | null;
   closed_at?: string | null;
-  closed_by?: string;
-  closure_reason?: string;
-  created_by: string;
+  closed_by?: string | null;
+  closure_reason?: string | null;
+  /** Backend sends this as `created_by_principal_id`. */
+  created_by_principal_id: string;
   created_at: string;
   updated_at: string;
 };
 
-export async function listEscalatedExceptions(identity?: Identity): Promise<ApiResult<EscalatedException[]>> {
+export async function listEscalatedExceptions(
+  identity?: Identity,
+  options: {
+    status?: ExceptionCaseStatus;
+    assignedToUser?: string;
+    limit?: number;
+    offset?: number;
+  } = {},
+): Promise<ApiResult<EscalatedException[]>> {
   const res = await apiGet<{ exception_cases?: EscalatedException[] | null }>(
     "exceptionEscalation",
-    "/v1/exception-escalation/exceptions",
-    { identity },
+    "/v1/exceptions",
+    {
+      identity,
+      query: {
+        case_status: options.status,
+        assigned_to_user: options.assignedToUser,
+        limit: options.limit,
+        offset: options.offset,
+      },
+    },
   );
   if (!res.ok) return res;
   return { ok: true, data: res.data?.exception_cases ?? [] };
@@ -300,7 +319,7 @@ export async function createEscalatedException(
 ): Promise<ApiWriteResult<EscalatedException>> {
   return apiPost<EscalatedException>(
     "exceptionEscalation",
-    "/v1/exception-escalation/exceptions",
+    "/v1/exceptions",
     {
       legal_entity_id: input.identity.legalEntityId,
       jurisdiction_id: input.jurisdictionId,
@@ -310,35 +329,156 @@ export async function createEscalatedException(
       linked_object_id: input.linkedObjectId,
       description: input.description,
       ...(input.assignedToRole ? { assigned_to_role: input.assignedToRole } : {}),
-      created_by: input.identity.principalId,
+      created_by_principal_id: input.identity.principalId,
     },
     { identity: input.identity },
   );
 }
 
-/** Close an exception case with a reason, attributed to the caller. */
-export async function resolveException(
+/** One case, read fresh (GET /v1/exceptions/{id}; EXCEPTION_READ at its entity). */
+export async function getExceptionCase(
   exceptionCaseId: string,
-  closureReason: string,
-  identity: WriteIdentity,
-): Promise<ApiWriteResult<EscalatedException>> {
-  return apiPost<EscalatedException>(
+  identity: Identity,
+): Promise<ApiResult<EscalatedException & { version?: number }>> {
+  return apiGet<EscalatedException & { version?: number }>(
     "exceptionEscalation",
-    `/v1/exception-escalation/exceptions/${encodeURIComponent(exceptionCaseId)}/resolve`,
-    { closed_by: identity.principalId, closure_reason: closureReason },
+    `/v1/exceptions/${encodeURIComponent(exceptionCaseId)}`,
     { identity },
   );
 }
 
+/**
+ * Raise a case with exactly the fields exception-escalation-svc stores
+ * (createExceptionCaseRequest): it keeps no description or jurisdiction, so
+ * none is asked for. created_by is the caller; the service checks
+ * EXCEPTION_CREATE at the entity.
+ */
+export async function logExceptionCase(input: {
+  identity: WriteIdentity;
+  legalEntityId: string;
+  exceptionType: string;
+  severityLevel: ExceptionSeverity;
+  linkedObjectType: string;
+  linkedObjectId: string;
+  assignedToRole?: string;
+  assignedToUser?: string;
+}): Promise<ApiWriteResult<EscalatedException>> {
+  return apiPost<EscalatedException>(
+    "exceptionEscalation",
+    "/v1/exceptions",
+    {
+      legal_entity_id: input.legalEntityId,
+      exception_type: input.exceptionType,
+      severity_level: input.severityLevel,
+      linked_object_type: input.linkedObjectType,
+      linked_object_id: input.linkedObjectId,
+      ...(input.assignedToRole ? { assigned_to_role: input.assignedToRole } : {}),
+      ...(input.assignedToUser ? { assigned_to_user: input.assignedToUser } : {}),
+      created_by_principal_id: input.identity.principalId,
+    },
+    { identity: { ...input.identity, legalEntityId: input.legalEntityId } },
+  );
+}
+
+/**
+ * Move a case (POST /v1/exceptions/{id}/status). expected_version makes a
+ * stale move fail instead of overwriting someone else's; EXCEPTION_UPDATE is
+ * checked at the case's entity.
+ */
+export async function setExceptionCaseStatus(input: {
+  identity: WriteIdentity;
+  exceptionCaseId: string;
+  status: ExceptionCaseStatus;
+  expectedVersion?: number;
+}): Promise<ApiWriteResult<EscalatedException & { version?: number }>> {
+  return apiPost<EscalatedException & { version?: number }>(
+    "exceptionEscalation",
+    `/v1/exceptions/${encodeURIComponent(input.exceptionCaseId)}/status`,
+    { case_status: input.status, ...(input.expectedVersion ? { expected_version: input.expectedVersion } : {}) },
+    { identity: input.identity },
+  );
+}
+
+export type EscalationRecord = {
+  escalation_record_id: string;
+  exception_case_id: string;
+  escalated_to_role: string;
+  escalation_reason: string;
+  escalation_status: string;
+  escalated_at: string;
+  created_at: string;
+  created_by_principal_id: string;
+};
+
+/** Record who a case is escalated to and why (ESCALATION_CREATE at its entity). */
+export async function createEscalationRecord(input: {
+  identity: WriteIdentity;
+  exceptionCaseId: string;
+  escalatedToRole: string;
+  reason: string;
+}): Promise<ApiWriteResult<EscalationRecord>> {
+  return apiPost<EscalationRecord>(
+    "exceptionEscalation",
+    `/v1/exceptions/${encodeURIComponent(input.exceptionCaseId)}/escalations`,
+    {
+      exception_case_id: input.exceptionCaseId,
+      escalated_to_role: input.escalatedToRole,
+      escalation_reason: input.reason,
+      created_by_principal_id: input.identity.principalId,
+    },
+    { identity: input.identity },
+  );
+}
+
+export async function listEscalationRecords(exceptionCaseId: string, identity: Identity): Promise<ApiResult<EscalationRecord[]>> {
+  const res = await apiGet<{ escalation_records?: EscalationRecord[] | null }>(
+    "exceptionEscalation",
+    `/v1/exceptions/${encodeURIComponent(exceptionCaseId)}/escalations`,
+    { identity },
+  );
+  if (!res.ok) return res;
+  return { ok: true, data: res.data?.escalation_records ?? [] };
+}
+
 // ─── 6. Evidence Manifest ────────────────────────────────────────────────────
 
+export type ManifestScenario = "AUDIT" | "REGULATOR" | "LEGAL_DISCOVERY" | "COMPLIANCE_REVIEW";
+
+/** Wire shape of evidence-manifest-svc's domain.EvidenceManifest. */
+export type EvidenceManifest = {
+  manifest_id: string;
+  tenant_id: string;
+  legal_entity_id: string;
+  scenario_type: ManifestScenario;
+  requested_by: string;
+  status: "PENDING" | "GENERATED" | "FAILED";
+  checksum_sha256?: string;
+  failure_reason?: string;
+  requested_at: string;
+  generated_at?: string;
+};
+
+/**
+ * POST /v1/evidence-manifests on evidence-manifest-svc (8095). This used to
+ * target the evidence-requirements service at /v1/manifests, which does not
+ * exist. tenant_id must equal the caller's tenant header. The service cannot
+ * scope a manifest to one obligation: governance decisions are discovered by
+ * entity and date range, other sources by explicit id.
+ */
 export async function generateEvidenceManifest(
-  body: { obligation_id?: string; legal_entity_id?: string },
+  body: {
+    tenant_id: string;
+    legal_entity_id: string;
+    scenario_type: ManifestScenario;
+    requested_by?: string;
+    governance_decisions_from?: string;
+    governance_decisions_to?: string;
+  },
   identity?: Identity
-): Promise<ApiResult<{ manifest_id: string; checksum: string }>> {
-  const res = await apiPost<{ manifest_id: string; checksum: string }>(
-    "evidence",
-    "/v1/manifests",
+): Promise<ApiResult<EvidenceManifest>> {
+  const res = await apiPost<EvidenceManifest>(
+    "evidenceManifest",
+    "/v1/evidence-manifests",
     body,
     { identity }
   );

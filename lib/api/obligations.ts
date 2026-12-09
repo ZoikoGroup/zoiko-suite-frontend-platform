@@ -46,7 +46,7 @@
 // there is no endpoint that advances filing_status. Every filing requirement is
 // created PENDING and stays PENDING. Create and read are the whole surface.
 
-import { apiGet, apiPost, type ApiResult, type ApiWriteResult, type Identity } from "./client";
+import { apiGet, apiPatch, apiPost, type ApiResult, type ApiWriteResult, type Identity } from "./client";
 
 /** Wire shape from the backend. Field names match the Go json tags exactly. */
 export type Obligation = {
@@ -66,6 +66,25 @@ export type Obligation = {
   created_by_principal_id: string;
   updated_at: string;
   closed_at: string | null;
+  /** Optimistic-lock version; PATCH sends it back as If-Match. */
+  version?: number;
+  workflow_id?: string | null;
+  obligation_definition_id?: string;
+  /** LEGACY (OPEN/IN_PROGRESS/OVERDUE/CLOSED) or EXTENDED (WFC-05 states). */
+  lifecycle_model?: string;
+  clock_class?: string;
+  /** EXTENDED + AI-extracted: starts as CANDIDATE awaiting human validation. */
+  extracted_by_ai?: boolean;
+  validated_at?: string | null;
+  fulfilled_at?: string | null;
+  fulfillment_evidence_ref?: string | null;
+  waived_at?: string | null;
+  not_applicable_at?: string | null;
+  trigger_description?: string | null;
+  // 000018 (30 Nov 2026): null on rows recorded before it.
+  title?: string | null;
+  description?: string | null;
+  owner_principal_id?: string | null;
 };
 
 export type FilingRequirement = {
@@ -93,6 +112,23 @@ export const LEGAL_TRANSITIONS: Record<string, readonly string[]> = {
 };
 
 export const OBLIGATION_STATUSES = ["OPEN", "IN_PROGRESS", "OVERDUE", "CLOSED"] as const;
+
+/** EXTENDED lifecycle (WFC-05) states. Terminal: FULFILLED, WAIVED, NOT_APPLICABLE, SUPERSEDED. */
+export const EXTENDED_STATUSES = [
+  "CANDIDATE",
+  "PLANNED",
+  "ACTIVE",
+  "DUE_SOON",
+  "DUE",
+  "OVERDUE",
+  "IN_PROGRESS",
+  "FULFILLED",
+  "WAIVED",
+  "NOT_APPLICABLE",
+  "SUPERSEDED",
+  "BREACHED",
+  "DISPUTED",
+] as const;
 
 /** Data-only tags in the backend — these constrain the console's own forms only. */
 export const OBLIGATION_TYPES = [
@@ -122,6 +158,49 @@ export const RESPONSIBLE_FUNCTIONS = [
   "HR",
 ] as const;
 
+export type ObligationStatus = typeof OBLIGATION_STATUSES[number];
+
+/** Applicability check result from the backend. */
+export type ApplicabilityDecision = {
+  obligation_id: string;
+  applicable: boolean;
+  reason: string;
+  checked_at: string;
+  checked_by_principal_id: string;
+};
+
+/** Current applicability state for an obligation. */
+export type CurrentApplicability = {
+  obligation_id: string;
+  applicable: boolean;
+  last_checked_at: string | null;
+  last_checked_by: string | null;
+  next_check_due: string | null;
+};
+
+/** Obligation definition from the registry. */
+export type ObligationDefinition = {
+  definition_id: string;
+  obligation_code: string;
+  obligation_type: string;
+  description: string;
+  default_severity: string;
+  default_responsible_function: string;
+  jurisdiction_id: string;
+  source_type: string;
+  source_reference: string;
+  is_active: boolean;
+};
+
+/** Entity mapping for obligation definitions. */
+export type ObligationEntityMapping = {
+  definition_id: string;
+  legal_entity_id: string;
+  tenant_id: string;
+  is_active: boolean;
+  created_at: string;
+};
+
 /**
  * CLOSED is the only terminal state, and the only one that means the duty is
  * discharged. Named rather than compared inline so the register and the state
@@ -145,7 +224,7 @@ export type ListObligationsInput = {
   /** RFC3339. The service 400s on anything else and names the field. */
   dueBefore?: string;
   dueAfter?: string;
-  /** 1–500, default 100. */
+  /** 1–200, default 100. Values above 200 are clamped here: the service refuses them. */
   limit?: number;
   offset?: number;
 };
@@ -166,10 +245,11 @@ export type ListObligationsInput = {
 export async function listObligations(
   input: ListObligationsInput = {},
 ): Promise<ApiResult<Obligation[]>> {
+  const limit = input.limit === undefined ? undefined : Math.min(Math.max(input.limit, 1), 200);
   const result = await apiGet<Obligation[]>("obligations", "/v1/obligations", {
     identity: input.identity,
     query: {
-      limit: input.limit,
+      limit,
       offset: input.offset,
       legal_entity_id: input.legalEntityId,
       jurisdiction_id: input.jurisdictionId,
@@ -260,6 +340,12 @@ export type RaiseObligationInput = {
   responsibleFunction: string;
   sourceReference: string;
   correlationId?: string;
+  /** 000018 attributes, optional. */
+  title?: string;
+  description?: string;
+  ownerPrincipalId?: string;
+  /** Same key on a resubmit of the same draft collapses the retry. */
+  idempotencyKey?: string;
 };
 
 /**
@@ -291,8 +377,11 @@ export async function raiseObligation(
       responsible_function: input.responsibleFunction,
       source_reference: input.sourceReference,
       created_by_principal_id: input.principalId,
+      title: input.title || undefined,
+      description: input.description || undefined,
+      owner_principal_id: input.ownerPrincipalId || undefined,
     },
-    { correlationId: input.correlationId, identity: input.identity },
+    { correlationId: input.correlationId, identity: input.identity, idempotencyKey: input.idempotencyKey },
   );
 }
 
@@ -337,6 +426,288 @@ export async function addFilingRequirement(input: {
     },
     { correlationId: input.correlationId, identity: input.identity },
   );
+}
+
+// ── Deadline clocks (WFC-05) ─────────────────────────────────────────────────
+//
+// The wire shape of obligations-svc's clocks since migration 000016. A clock's
+// due instant is jurisdiction-rules-svc's calculated answer, never typed in;
+// `clock_state` is computed at read time (an ACTIVE clock past its due_at reads
+// OVERDUE without any sweep), `stored_state` is what the row last persisted.
+
+export const CLOCK_STATES = [
+  "PLANNED",
+  "ACTIVE",
+  "DUE_SOON",
+  "DUE",
+  "OVERDUE",
+  "FULFILLED",
+  "WAIVED",
+  "NOT_APPLICABLE",
+  "SUPERSEDED",
+] as const;
+export type ClockState = typeof CLOCK_STATES[number];
+
+export const CLOCK_STATE_LABEL: Record<ClockState, { label: string; tone: "neutral" | "success" | "warning" | "danger" | "info" }> = {
+  PLANNED: { label: "Planned", tone: "neutral" },
+  ACTIVE: { label: "Active", tone: "info" },
+  DUE_SOON: { label: "Due Soon", tone: "warning" },
+  DUE: { label: "Due", tone: "warning" },
+  OVERDUE: { label: "Overdue", tone: "danger" },
+  FULFILLED: { label: "Fulfilled", tone: "success" },
+  WAIVED: { label: "Waived", tone: "neutral" },
+  NOT_APPLICABLE: { label: "Not Applicable", tone: "neutral" },
+  SUPERSEDED: { label: "Superseded", tone: "neutral" },
+};
+
+export type Clock = {
+  clock_id: string;
+  obligation_id: string;
+  legal_entity_id: string;
+  clock_class: string;
+  stored_state: ClockState;
+  clock_state: ClockState;
+  jurisdiction_code?: string;
+  rule_obligation_code?: string;
+  calendar_code?: string;
+  timezone?: string;
+  local_due_date?: string;
+  due_at: string;
+  due_soon_at?: string | null;
+  satisfied_at?: string | null;
+  satisfied_by?: string | null;
+  evidence_refs?: string[] | null;
+  evidence_outcome?: string | null;
+  waived_at?: string | null;
+  not_applicable_at?: string | null;
+  superseded_at?: string | null;
+  overdue_since?: string | null;
+  created_at: string;
+  row_version?: number;
+};
+
+function nextCursorOf(headers: Headers | undefined): string | undefined {
+  return headers?.get("X-Next-Cursor") || undefined;
+}
+
+/** Every clock of one legal entity (GET /v1/obligation-clocks), up to `cap`. */
+export async function listEntityClocks(
+  legalEntityId: string,
+  identity: Identity,
+  cap = 2000,
+): Promise<ApiResult<{ clocks: Clock[]; truncated: boolean }>> {
+  const clocks: Clock[] = [];
+  let cursor: string | undefined;
+  while (clocks.length < cap) {
+    let headers: Headers | undefined;
+    const r = await apiGet<Clock[]>("obligations", "/v1/obligation-clocks", {
+      identity,
+      query: { legal_entity_id: legalEntityId, limit: 200, cursor },
+      onHeaders: (h) => {
+        headers = h;
+      },
+    });
+    if (!r.ok) return r;
+    if (!Array.isArray(r.data)) return { ok: false, error: { kind: "malformed", message: "obligations returned a non-array clock list" } };
+    clocks.push(...r.data);
+    cursor = nextCursorOf(headers);
+    if (!cursor) return { ok: true, data: { clocks, truncated: false } };
+  }
+  return { ok: true, data: { clocks, truncated: true } };
+}
+
+/** The clocks of one obligation (GET /v1/obligations/{id}/clocks). */
+export async function listObligationClocks(obligationId: string, identity: Identity): Promise<ApiResult<Clock[]>> {
+  const r = await apiGet<Clock[]>("obligations", `/v1/obligations/${encodeURIComponent(obligationId)}/clocks`, {
+    identity,
+    query: { limit: 200 },
+  });
+  if (!r.ok) return r;
+  if (!Array.isArray(r.data)) return { ok: false, error: { kind: "malformed", message: "obligations returned a non-array clock list" } };
+  return { ok: true, data: r.data };
+}
+
+/** GET /v1/obligations/summary (OBLIGATION_READ at platform scope). */
+export type ObligationSummary = {
+  as_of: string;
+  obligations_by_status: Record<string, number>;
+  obligations_by_source: Record<string, number>;
+  /** Count per legal_entity_id: the entities worth reading. */
+  obligations_by_entity?: Record<string, number>;
+  applicable_obligations: number;
+  due_within_30_days: number;
+  overdue_clocks: number;
+  clocks_by_state: Record<string, number>;
+  clocks_by_class: Record<string, number>;
+  fulfilled_clocks: number;
+  fulfilled_with_evidence: number;
+  fulfilled_late: number;
+  /** null: this service cannot count it (the approvals live in workflow-svc). */
+  awaiting_review: number | null;
+  awaiting_review_note?: string;
+};
+
+export async function getObligationSummary(identity: Identity): Promise<ApiResult<ObligationSummary>> {
+  return apiGet<ObligationSummary>("obligations", "/v1/obligations/summary", { identity });
+}
+
+// ── Control links (000018) ───────────────────────────────────────────────────
+
+/** A policy-svc control that evidences the obligation. Ended, never deleted. */
+export type ControlLink = {
+  link_id: string;
+  obligation_id: string;
+  control_ref: string;
+  control_title: string | null;
+  linked_by: string;
+  linked_at: string;
+  ended_at: string | null;
+  ended_by: string | null;
+  end_reason: string | null;
+};
+
+export async function listControlLinks(obligationId: string, identity: Identity, liveOnly = false): Promise<ApiResult<ControlLink[]>> {
+  const r = await apiGet<ControlLink[]>("obligations", `/v1/obligations/${encodeURIComponent(obligationId)}/controls`, {
+    identity,
+    query: { live: liveOnly ? "true" : undefined },
+  });
+  if (!r.ok) return r;
+  if (!Array.isArray(r.data)) return { ok: false, error: { kind: "malformed", message: "obligations returned a non-array control link list" } };
+  return { ok: true, data: r.data };
+}
+
+/** Link a control (OBLIGATION_UPDATE on the obligation's entity; policy-svc must hold the control). */
+export async function linkControl(input: {
+  obligationId: string;
+  controlRef: string;
+  /** The obligation's own legal entity: writes carry it as X-Legal-Entity-Id. */
+  identity: Identity;
+  idempotencyKey?: string;
+}): Promise<ApiWriteResult<ControlLink>> {
+  return apiPost<ControlLink>(
+    "obligations",
+    `/v1/obligations/${encodeURIComponent(input.obligationId)}/controls`,
+    { control_ref: input.controlRef },
+    { identity: input.identity, idempotencyKey: input.idempotencyKey },
+  );
+}
+
+export async function endControlLink(input: {
+  obligationId: string;
+  linkId: string;
+  reason: string;
+  identity: Identity;
+}): Promise<ApiWriteResult<ControlLink>> {
+  return apiPost<ControlLink>(
+    "obligations",
+    `/v1/obligations/${encodeURIComponent(input.obligationId)}/controls/${encodeURIComponent(input.linkId)}/end`,
+    { reason: input.reason },
+    { identity: input.identity },
+  );
+}
+
+/** PATCH /v1/obligations/{id}: attribute edits under If-Match (the version last read). */
+export async function patchObligation(input: {
+  obligationId: string;
+  version: number;
+  identity: Identity;
+  changes: {
+    title?: string;
+    description?: string;
+    owner_principal_id?: string;
+    due_date?: string;
+    severity_level?: string;
+    responsible_function?: string;
+  };
+}): Promise<ApiWriteResult<Obligation>> {
+  return apiPatch<Obligation>("obligations", `/v1/obligations/${encodeURIComponent(input.obligationId)}`, input.changes, {
+    identity: input.identity,
+    ifMatch: `"${input.version}"`,
+  });
+}
+
+/** One applicability decision (append-only; the latest in force is current). */
+export type ApplicabilityRecord = {
+  applicability_decision_id: string;
+  obligation_id: string;
+  jurisdiction_code: string;
+  entity_ref: string;
+  decision: string;
+  source_rule_ref?: string;
+  effective_from?: string;
+  effective_to?: string | null;
+  confidence?: number | null;
+  decided_by_principal_id?: string | null;
+  decided_by_system?: string | null;
+  review_required?: boolean;
+  created_at: string;
+};
+
+export async function listApplicability(obligationId: string, identity: Identity): Promise<ApiResult<ApplicabilityRecord[]>> {
+  const r = await apiGet<ApplicabilityRecord[]>("obligations", `/v1/obligations/${encodeURIComponent(obligationId)}/applicability-decisions`, { identity });
+  if (!r.ok) return r;
+  if (!Array.isArray(r.data)) return { ok: false, error: { kind: "malformed", message: "obligations returned a non-array decision list" } };
+  return { ok: true, data: r.data };
+}
+
+/** EXTENDED lifecycle move (POST /v1/obligations/{id}/transition) with its evidence fields. */
+export async function transitionExtended(input: {
+  obligationId: string;
+  status: string;
+  identity: Identity;
+  evidence?: {
+    trigger_description?: string;
+    calculation_method?: string;
+    fulfillment_evidence_ref?: string;
+    waiver_authority_reference?: string;
+    waiver_reason_code?: string;
+    not_applicable_reason?: string;
+    breach_note?: string;
+    dispute_reason?: string;
+  };
+}): Promise<ApiWriteResult<Obligation>> {
+  return apiPost<Obligation>(
+    "obligations",
+    `/v1/obligations/${encodeURIComponent(input.obligationId)}/transition`,
+    { obligation_status: input.status, ...(input.evidence ?? {}) },
+    { identity: input.identity },
+  );
+}
+
+/** Validate an AI-extracted CANDIDATE (moves it to PLANNED). */
+export async function validateCandidate(input: { obligationId: string; principalId: string; identity: Identity }): Promise<ApiWriteResult<Obligation>> {
+  return apiPost<Obligation>(
+    "obligations",
+    `/v1/obligations/${encodeURIComponent(input.obligationId)}/validate`,
+    { validated_by: input.principalId },
+    { identity: input.identity },
+  );
+}
+
+/** Every obligation of one legal entity, following X-Next-Cursor, up to `cap`. */
+export async function listAllObligations(
+  legalEntityId: string,
+  identity: Identity,
+  cap = 2000,
+): Promise<ApiResult<{ obligations: Obligation[]; truncated: boolean }>> {
+  const obligations: Obligation[] = [];
+  let cursor: string | undefined;
+  while (obligations.length < cap) {
+    let headers: Headers | undefined;
+    const r = await apiGet<Obligation[]>("obligations", "/v1/obligations", {
+      identity,
+      query: { legal_entity_id: legalEntityId, limit: 200, cursor },
+      onHeaders: (h) => {
+        headers = h;
+      },
+    });
+    if (!r.ok) return r;
+    if (!Array.isArray(r.data)) return { ok: false, error: { kind: "malformed", message: "obligations returned a non-array list" } };
+    obligations.push(...r.data);
+    cursor = nextCursorOf(headers);
+    if (!cursor) return { ok: true, data: { obligations, truncated: false } };
+  }
+  return { ok: true, data: { obligations, truncated: true } };
 }
 
 // ── Interpretation ──────────────────────────────────────────────────────────
@@ -411,7 +782,7 @@ export function explainObligationError(message: string): string {
 
 // ── Roll-ups ────────────────────────────────────────────────────────────────
 
-export type ObligationSummary = {
+export type ObligationStats = {
   total: number;
   open: number;
   inProgress: number;
@@ -423,7 +794,7 @@ export type ObligationSummary = {
   dueWithin7Days: number;
 };
 
-export function summariseObligations(obligations: Obligation[]): ObligationSummary {
+export function summariseObligations(obligations: Obligation[]): ObligationStats {
   let open = 0;
   let inProgress = 0;
   let overdue = 0;
@@ -506,7 +877,7 @@ export async function listUpcomingObligations(
   return { ok: true, data: upcoming };
 }
 
-export type ObligationStats = {
+export type ObligationKpiStats = {
   open: number;
   overdue: number;
   dueWithin7Days: number;
@@ -522,7 +893,7 @@ export type ObligationStats = {
  */
 export async function getObligationStats(
   identity?: Identity,
-): Promise<ApiResult<ObligationStats>> {
+): Promise<ApiResult<ObligationKpiStats>> {
   const result = await apiGet<Obligation[]>("obligations", "/v1/obligations", { identity });
 
   if (!result.ok) return result;

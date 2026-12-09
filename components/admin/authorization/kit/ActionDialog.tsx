@@ -60,6 +60,11 @@ export type ActionDialogProps = {
    * taking its dialog and the result with it, the moment its action succeeds.
    */
   refreshOnClose?: boolean;
+  /**
+   * Draw the opener yourself (a menu item, a split button); it gets the
+   * function that opens the dialog. Without it the dialog draws its own button.
+   */
+  renderTrigger?: (open: () => void) => ReactNode;
 };
 
 export function ActionDialog({
@@ -77,6 +82,7 @@ export function ActionDialog({
   children,
   footnote,
   refreshOnClose = false,
+  renderTrigger,
 }: ActionDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -168,18 +174,22 @@ export function ActionDialog({
   const drawer = variant === "drawer";
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className={cn(
-          "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy-500",
-          size === "sm" ? "h-8 px-3 text-[13px]" : "h-10 px-4 text-sm",
-          TRIGGER[tone],
-        )}
-      >
-        {icon}
-        {label}
-      </button>
+      {renderTrigger ? (
+        renderTrigger(() => setOpen(true))
+      ) : (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className={cn(
+            "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy-500",
+            size === "sm" ? "h-8 px-3 text-[13px]" : "h-10 px-4 text-sm",
+            TRIGGER[tone],
+          )}
+        >
+          {icon}
+          {label}
+        </button>
+      )}
 
       <dialog
         ref={ref}
@@ -189,7 +199,7 @@ export function ActionDialog({
         }}
         className={cn(
           "m-0 max-h-none max-w-none bg-transparent p-0 backdrop:bg-slate-950/40 backdrop:backdrop-blur-[1px]",
-          drawer ? "ml-auto h-full w-full sm:w-[480px]" : "mx-auto mt-[12vh] w-[min(92vw,460px)]",
+          drawer ? "ml-auto h-full w-full sm:w-[480px]" : "mx-auto mt-[calc(12vh/var(--ui-zoom))] w-[min(calc(92vw/var(--ui-zoom)),460px)]",
         )}
       >
         {open && (
