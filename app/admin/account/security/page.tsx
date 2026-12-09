@@ -284,7 +284,7 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
       <PageHeader
         title="Sign-in security"
         description="Your own second factors: what protects your sign-in, and what proves it is you before a high-risk change."
-        meta={<SessionChip session={current.session} now={now} />}
+        meta={<SessionChip session={current.session} now={now} returnTo="/admin/account/security" />}
         actions={
           <>
             <SetUpAuthenticatorButton hasAuthenticator={app} />

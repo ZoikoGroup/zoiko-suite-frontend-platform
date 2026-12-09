@@ -50,6 +50,8 @@ export type ActionDialogProps = {
   variant?: "modal" | "drawer";
   /** Ask for a reason from this set; the service records it with the change. */
   reasons?: ReasonSet;
+  /** Offer the free-text note beside the reason. False where the service keeps only the code. */
+  reasonNote?: boolean;
   children?: ReactNode;
   /** Shown above the buttons, e.g. "This takes effect only once approved." */
   footnote?: ReactNode;
@@ -79,6 +81,7 @@ export function ActionDialog({
   submitLabel,
   variant = "modal",
   reasons,
+  reasonNote = true,
   children,
   footnote,
   refreshOnClose = false,
@@ -237,7 +240,7 @@ export function ActionDialog({
                     v === undefined ? null : <input key={k} type="hidden" name={k} value={String(v)} />,
                   )}
                   {children}
-                  {reasons && <ReasonFields set={reasons} />}
+                  {reasons && <ReasonFields set={reasons} note={reasonNote} />}
                   {result && (result.status === "refused" || result.status === "error") && (
                     <div
                       role="alert"
@@ -352,7 +355,7 @@ export function ActionDialog({
   );
 }
 
-function ReasonFields({ set }: { set: ReasonSet }) {
+function ReasonFields({ set, note }: { set: ReasonSet; note: boolean }) {
   return (
     <div className="space-y-4 rounded-xl border border-slate-200 p-4 dark:border-slate-700">
       <div>
@@ -370,12 +373,14 @@ function ReasonFields({ set }: { set: ReasonSet }) {
           ))}
         </select>
       </div>
-      <div>
-        <label htmlFor="reason_note" className={LABEL}>
-          Note <span className="font-normal text-slate-400">(kept in the audit record)</span>
-        </label>
-        <input id="reason_note" name="reason_note" autoComplete="off" className={FIELD} />
-      </div>
+      {note && (
+        <div>
+          <label htmlFor="reason_note" className={LABEL}>
+            Note <span className="font-normal text-slate-400">(kept in the audit record)</span>
+          </label>
+          <input id="reason_note" name="reason_note" autoComplete="off" className={FIELD} />
+        </div>
+      )}
     </div>
   );
 }

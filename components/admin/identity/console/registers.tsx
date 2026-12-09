@@ -417,7 +417,8 @@ function SessionDrawer({ s, ctx, close }: { s: SessionSummary; ctx: Ctx; close: 
             refreshOnClose
             hidden={{ command: "end_session", id: s.session_context_id }}
             submitLabel="End session"
-            reasons="end"
+            reasons="session_end"
+            reasonNote={false}
           />
         ) : (
           <DrawerNote>{s.invalidation_reason ? `Ended: ${s.invalidation_reason.replaceAll("_", " ").toLowerCase()}.` : "This session has expired."}</DrawerNote>
@@ -578,12 +579,11 @@ function SupportDrawer({ s, ctx, close, names }: { s: SupportRow; ctx: Ctx; clos
         label="Approve support access"
         tone="accent"
         title="Approve this support access"
-        description="The operator may act in this tenant for the requested window, starting now."
+        description="The operator may act in this tenant for the requested window, starting now. Your approval is recorded with your name and the time; the request's reason, ticket and justification stand as its grounds."
         action={identityCommand}
         refreshOnClose
         hidden={{ command: "support_approve", id: s.support_context_id, expected_version: s.record_version }}
         submitLabel="Approve"
-        reasons="approve"
       />
     );
   } else if (st === "ACTIVE" || st === "PENDING_APPROVAL") {

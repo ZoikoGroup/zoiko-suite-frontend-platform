@@ -69,6 +69,14 @@ export const REASONS = {
     ["ERROR_CORRECTION", "Correcting a mistake"],
     ["OTHER", "Other (explain in the note)"],
   ],
+  // Ending one identity session. identity-context-svc records only these
+  // codes (session_contexts.invalidation_reason) and keeps no note, so the
+  // dialog offers no note either. LOGOUT is the person's own sign-out and
+  // DELEGATION_REVOKED is raised by the service, so neither is offered here.
+  session_end: [
+    ["ADMIN_REVOKE", "Ended by an administrator"],
+    ["RISK_ESCALATION", "Risk or security concern"],
+  ],
 } as const;
 
 export type ReasonSet = keyof typeof REASONS;

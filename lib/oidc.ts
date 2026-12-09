@@ -63,6 +63,18 @@ export function oidcConfig(): OidcConfig | null {
 }
 
 /**
+ * The legal entity a person outside the console's account list acts in:
+ * ZOIKO_DEFAULT_LEGAL_ENTITY_ID, or the demo entity outside production (the
+ * same fallback the tenant hint uses). Production must set it: identity-
+ * context-svc refuses a session with no entity, so a person added through the
+ * console could otherwise never sign in.
+ */
+export function defaultLegalEntity(): string {
+  // || not ??: an empty variable means unset, as for ZOIKO_ADMIN_LEGAL_ENTITY_ID (lib/auth.ts).
+  return process.env.ZOIKO_DEFAULT_LEGAL_ENTITY_ID || (process.env.NODE_ENV === "production" ? "" : DEMO_IDENTITY.legalEntityId);
+}
+
+/**
  * Where this server reaches the token, revocation and logout endpoints. The
  * same host as the issuer, but by the address the server uses (127.0.0.1
  * locally, the gateway prefix when ZOIKO_USE_GATEWAY is on), not the browser's.
@@ -363,17 +375,17 @@ export async function sessionFromTokens(cfg: OidcConfig, tokens: TokenResponse, 
   }
 
   const known = findAccountByEmail(claims.email);
-  const legalEntityId = known?.legalEntityId ?? process.env.ZOIKO_DEFAULT_LEGAL_ENTITY_ID ?? "";
+  const legalEntityId = known?.legalEntityId ?? defaultLegalEntity();
   const envelope = await resolveEnvelope(tokens.access_token, {
     principalId: claims.sub,
     tenantId: claims.tenant_id,
     legalEntityId,
   });
   if (!envelope.ok) {
-    console.warn("[login] signed in, but the identity context could not be resolved", {
-      sub: claims.sub,
-      error: envelope.message,
-    });
+    // A plain string: the dev log file (.next/dev/logs) prints objects as {}.
+    console.warn(
+      `[login] signed in, but the identity context could not be resolved: sub=${claims.sub} entity=${legalEntityId || "(none)"} error=${envelope.message}`,
+    );
     return { ok: false, error: envelope.kind === "unavailable" ? "identity_unavailable" : "context_unresolved" };
   }
 

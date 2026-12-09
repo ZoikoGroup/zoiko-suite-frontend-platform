@@ -24,9 +24,10 @@ import {
   resetPrincipalMfa,
   revokeSupportContext,
   setPrincipalStatus,
+  type InvalidationReason,
   type PrincipalStatus,
 } from "@/lib/api/identity";
-import type { AuthzResult } from "@/app/admin/authorization/state";
+import { REASONS, type AuthzResult } from "@/app/admin/authorization/state";
 
 type Caller = SessionIdentity & { principalId: string; tenantId: string };
 
@@ -157,9 +158,12 @@ export async function identityCommand(_prev: AuthzResult, fd: FormData): Promise
       };
     }
     case "end_session": {
+      // The service records one of its own codes and no note (REASONS.session_end).
+      const code = text(fd, "reason_code");
+      if (!REASONS.session_end.some(([c]) => c === code)) return { status: "error", message: "Choose a reason." };
       const r = await invalidateSession({
         sessionContextId: id,
-        request: { reason: "ADMIN_REVOKE" },
+        request: { reason: code as InvalidationReason },
         actorPrincipalId: me.principalId,
         callerTenantId: me.tenantId,
         callerLegalEntityId: me.legalEntityId,

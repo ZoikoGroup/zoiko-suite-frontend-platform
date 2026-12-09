@@ -400,7 +400,7 @@ export default async function GatewayPage({
       <PageHeader
         title="Gateway Authentication"
         description="The check every gated request passes before it reaches a service: is the caller who they say they are, is the session still live, does the risk engine object, and may the tenant transact."
-        meta={<SessionChip session={current.session} now={now} />}
+        meta={<SessionChip session={current.session} now={now} returnTo="/admin/gateway" />}
         actions={
           <>
             <ButtonLink href={href({ tab: "reasons" })} icon={ListChecks} size="md">

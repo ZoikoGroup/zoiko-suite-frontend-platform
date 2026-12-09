@@ -5,6 +5,7 @@ import {
   authorizeUrl,
   codeChallenge,
   decodeLoginTransaction,
+  defaultLegalEntity,
   encodeLoginTransaction,
   envelopeExpired,
   envelopeNeedsRenewal,
@@ -132,6 +133,31 @@ describe("PKCE and the login transaction", () => {
   it("is off without the confidential client", () => {
     vi.stubEnv("IDENTITY_CONSOLE_CLIENT_SECRET", "");
     expect(oidcConfig()).toBeNull();
+  });
+});
+
+describe("the legal entity for a person outside the console's account list", () => {
+  it("is ZOIKO_DEFAULT_LEGAL_ENTITY_ID when set", () => {
+    vi.stubEnv("ZOIKO_DEFAULT_LEGAL_ENTITY_ID", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    expect(defaultLegalEntity()).toBe("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+  });
+
+  it("falls back to the demo entity outside production, like the tenant hint", () => {
+    vi.stubEnv("ZOIKO_DEFAULT_LEGAL_ENTITY_ID", undefined);
+    vi.stubEnv("NODE_ENV", "development");
+    expect(defaultLegalEntity()).toBe("22222222-2222-2222-2222-222222222222");
+  });
+
+  it("treats an empty variable as unset", () => {
+    vi.stubEnv("ZOIKO_DEFAULT_LEGAL_ENTITY_ID", "");
+    vi.stubEnv("NODE_ENV", "development");
+    expect(defaultLegalEntity()).toBe("22222222-2222-2222-2222-222222222222");
+  });
+
+  it("is empty in production when unset, so identity refuses rather than guesses", () => {
+    vi.stubEnv("ZOIKO_DEFAULT_LEGAL_ENTITY_ID", undefined);
+    vi.stubEnv("NODE_ENV", "production");
+    expect(defaultLegalEntity()).toBe("");
   });
 });
 

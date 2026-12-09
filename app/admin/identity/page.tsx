@@ -191,7 +191,7 @@ export default async function IdentityContextPage({
       <PageHeader
         title="Identity Context"
         description="Trace who is acting, under which tenant and entity, with what assurance, and with which session."
-        meta={<SessionChip session={current.session} now={now} />}
+        meta={<SessionChip session={current.session} now={now} returnTo="/admin/identity" />}
         actions={
           <>
             <ButtonLink href={idHref({ tab: "events" })} icon={History} size="md">

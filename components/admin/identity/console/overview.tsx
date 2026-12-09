@@ -216,13 +216,16 @@ function AuthenticationPanel({ data }: { data: IdentityData }) {
       </ConsolePanel>
     );
   }
-  const active = s.principals_by_status.ACTIVE ?? 0;
-  const share = (n: number) => (active > 0 ? `${Math.round((n / active) * 100)}%` : "—");
+  // Over active people, like the Strong authentication card: only a person can
+  // enrol a second factor or be provisioned from an identity provider, so the
+  // holder counts are people already, and workloads would only dilute them.
+  const people = s.active_humans;
+  const share = (n: number) => (people > 0 ? `${Math.round((n / people) * 100)}%` : "—");
   const f = s.factor_holders;
   return (
     <ConsolePanel
       title="Authentication & federation"
-      description="Credentials held by active principals, and the last 24 hours"
+      description="Credentials held by active people, and the last 24 hours"
       link={{ label: "Sign-in events", href: idHref({ tab: "events" }) }}
     >
       <ul>
