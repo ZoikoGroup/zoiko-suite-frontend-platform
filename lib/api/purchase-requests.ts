@@ -108,6 +108,7 @@ export type PurchaseRequest = {
   required_date?: string | null;
   expires_at?: string | null;
   lines?: RequestLine[];
+  attachment_refs?: string[];
   /** Present only when the list was asked for include=po_state. */
   po_state?: POState;
   budget_decision?: "NOT_CHECKED" | "NOT_REQUIRED" | "ALLOWED" | "BLOCKED" | string;
@@ -332,11 +333,12 @@ export async function listPurchaseRequests(
 export async function getPurchaseRequest(
   requestId: string,
   identity: Identity & { tenantId: string },
+  options?: { includePoState?: boolean },
 ): Promise<ApiResult<PurchaseRequest>> {
   const res = await apiGet<unknown>(
     "purchaseRequest",
     `/v1/purchase-requests/${requestId}`,
-    { identity },
+    { identity, query: options?.includePoState ? { include: "po_state" } : undefined },
   );
   if (!res.ok) return res;
   return { ok: true, data: unwrapRequest(res.data) };
