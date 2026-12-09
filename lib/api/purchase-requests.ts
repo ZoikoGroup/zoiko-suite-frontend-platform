@@ -56,6 +56,38 @@ export function normaliseRequestStatus(raw: string | undefined | null): string {
   return s === "PENDING" ? "PENDING_APPROVAL" : s;
 }
 
+/** One line of a requisition. */
+export type RequestLine = {
+  line_id?: string;
+  line_number: number;
+  item_ref?: string;
+  description: string;
+  category: string;
+  quantity: number;
+  unit_of_measure?: string;
+  amount: number;
+  currency_code: string;
+  required_date?: string | null;
+  cost_center?: string;
+  project_ref?: string;
+  budget_ref?: string;
+  preferred_supplier_ref?: string;
+  attachment_refs?: string[];
+};
+
+/**
+ * Where a requisition's purchase order stands, read by purchase-request-svc
+ * from purchase-order-svc (the owner) when a list asks for include=po_state.
+ * NOT_ISSUED means no order exists. UNAVAILABLE and RESTRICTED mean the answer
+ * could not be obtained or the caller may not read orders; neither is "no order".
+ * Any other value is the purchase order's own status (DRAFT, APPROVED, ISSUED...).
+ */
+export type POState = {
+  state: "NOT_ISSUED" | "UNAVAILABLE" | "RESTRICTED" | string;
+  purchase_order_id?: string;
+  po_number?: string;
+};
+
 /** Wire shape. Field names match the Go json tags exactly. */
 export type PurchaseRequest = {
   request_id: string;
@@ -69,6 +101,15 @@ export type PurchaseRequest = {
   /** Optimistic-concurrency version; send it back as expected_version. */
   version: number;
   business_purpose?: string;
+  cost_center?: string;
+  project_ref?: string;
+  budget_ref?: string;
+  preferred_supplier_ref?: string;
+  required_date?: string | null;
+  expires_at?: string | null;
+  lines?: RequestLine[];
+  /** Present only when the list was asked for include=po_state. */
+  po_state?: POState;
   budget_decision?: "NOT_CHECKED" | "NOT_REQUIRED" | "ALLOWED" | "BLOCKED" | string;
   budget_basis?: string;
   submitted_by_principal_id?: string | null;
@@ -150,6 +191,8 @@ export type ListRequestsInput = {
   requestedBy?: string;
   /** Matches description, supplier, cost centre, project or budget ref. */
   q?: string;
+  /** Also read each row's purchase-order position (one extra call, server-side). */
+  includePoState?: boolean;
   /** Paging is opt-in: with no limit the service returns every match. Max 200. */
   limit?: number;
   offset?: number;
@@ -164,6 +207,7 @@ function listQuery(input: ListRequestsInput) {
     budget_decision: input.budgetDecision,
     requested_by: input.requestedBy,
     q: input.q,
+    include: input.includePoState ? "po_state" : undefined,
     limit: input.limit,
     offset: input.offset,
   };
@@ -924,4 +968,55 @@ export function explainRequestError(
     `wording for yet, repeated here as it was sent: “${requestDetail(message)}”. Reload the ` +
     "register to see where the request stands, and report that wording if it keeps happening."
   );
+}
+
+// ─── Validation (dry run) ────────────────────────────────────────────────────
+
+export type CheckStatus = "PASS" | "FAIL" | "WARN" | "NOT_REQUIRED" | "UNAVAILABLE";
+
+export type ValidationCheck = { code: string; status: CheckStatus; detail?: string };
+
+/** The budget authority's dry-run answer for one controlled category. Nothing was consumed. */
+export type BudgetPreview = {
+  category: string;
+  amount: number;
+  currency_code: string;
+  status: CheckStatus;
+  outcome?: "ALLOWED" | "BLOCKED";
+  basis?: string;
+  spend_policy_id?: string;
+  threshold_amount?: number;
+  prior_consumption?: number;
+  projected_total?: number;
+  detail?: string;
+};
+
+export type ValidationResult = {
+  request_id: string;
+  version: number;
+  status: RequestStatus;
+  evaluated_at: string;
+  /** True only when no check failed and none could not be answered. */
+  ready_to_submit: boolean;
+  checks: ValidationCheck[];
+  budget: BudgetPreview[];
+  approval: {
+    approval_threshold: number;
+    above_threshold: boolean;
+    independent_approver_needed: boolean;
+    maker_checker: boolean;
+  };
+  controlled_categories: string[];
+};
+
+/**
+ * Dry-run a DRAFT: could it be submitted now? Changes nothing (no status, no
+ * budget consumed, no event). A request that is no longer a draft answers 422
+ * `invalid_transition`. A check the authority could not answer reads UNAVAILABLE.
+ */
+export async function validatePurchaseRequest(
+  requestId: string,
+  identity: Identity & { principalId: string; tenantId: string; legalEntityId: string },
+): Promise<ApiWriteResult<ValidationResult>> {
+  return apiPost<ValidationResult>("purchaseRequest", requestPath(requestId, "/validate"), {}, { identity });
 }
