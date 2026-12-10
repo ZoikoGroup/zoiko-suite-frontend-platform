@@ -48,12 +48,29 @@ export function totpAt(secret: string, step: number): string {
   return String(value).padStart(6, "0");
 }
 
-export function hasTotp(email: string): boolean {
-  return email.toLowerCase() in SECRETS;
+function stateFile(email: string, kind: "step" | "secret" = "step"): string {
+  return join(STATE_DIR, `${email.toLowerCase().replace(/[^a-z0-9.@-]/g, "_")}.${kind}`);
 }
 
-function stateFile(email: string): string {
-  return join(STATE_DIR, `${email.toLowerCase().replace(/[^a-z0-9.@-]/g, "_")}.step`);
+/**
+ * The account's authenticator secret: the seeded demo one, or the one this
+ * helper set up at sign-in. Under LOGIN_MFA=required (10 Dec 2026) an account
+ * with no authenticator sets one up inside the sign-in; passCodeStep keeps
+ * that secret here so later sign-ins and step-ups can make codes. If the file
+ * is lost, the account needs an administrator's "Reset second factor".
+ */
+function secretFor(email: string): string | undefined {
+  const seeded = SECRETS[email.toLowerCase()];
+  if (seeded) return seeded;
+  try {
+    return readFileSync(stateFile(email, "secret"), "utf8").trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function hasTotp(email: string): boolean {
+  return secretFor(email) !== undefined;
 }
 
 function lastStep(email: string): number {
@@ -69,8 +86,8 @@ function lastStep(email: string): number {
  * step when the current one was already spent, then records it.
  */
 export async function freshTotp(email: string): Promise<string> {
-  const secret = SECRETS[email.toLowerCase()];
-  if (!secret) throw new Error(`${email} has no demo TOTP factor`);
+  const secret = secretFor(email);
+  if (!secret) throw new Error(`${email} has no known authenticator secret (set one up at sign-in, or reset it)`);
   mkdirSync(STATE_DIR, { recursive: true });
   for (;;) {
     const step = Math.floor(Date.now() / 1000 / STEP_SECONDS);
@@ -87,18 +104,24 @@ export async function freshTotp(email: string): Promise<string> {
 
 /**
  * After the password was submitted: when the console asks for the
- * authenticator code (accounts with a factor), enter a fresh one. Returns once
- * the page has left the code step (or never entered it).
+ * authenticator code (accounts with a factor), enter a fresh one; when it asks
+ * to set an authenticator up (no factor yet, LOGIN_MFA=required), read the
+ * secret it shows, keep it, and enter the first code. Returns once the page
+ * has left that step (or never entered it).
  */
 export async function passCodeStep(page: Page, email: string): Promise<void> {
-  if (!hasTotp(email)) return;
   const code = page.locator("#code");
-  // Either the console asks for the code, or (no code step) it has already moved on to /admin.
+  const setupSecret = page.getByTestId("authenticator-secret");
+  // Either the console asks for a code (with or without setup), or it has already moved on to /admin.
   const asked = await Promise.race([
     code.waitFor({ state: "visible", timeout: 60_000 }).then(() => true),
     page.waitForURL(/\/admin(\/|\?|$)/, { timeout: 60_000, waitUntil: "commit" }).then(() => false),
   ]).catch(() => false);
   if (!asked) return;
+  if (await setupSecret.isVisible()) {
+    mkdirSync(STATE_DIR, { recursive: true });
+    writeFileSync(stateFile(email, "secret"), (await setupSecret.innerText()).trim());
+  }
   await code.fill(await freshTotp(email));
   await page.click('button[type="submit"]');
 }

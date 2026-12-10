@@ -184,8 +184,15 @@ type LoginFormProps = {
 type LoginResponse = {
   success?: boolean;
   error?: string;
-  /** "code": the account has two-step; ask for the authenticator code next. */
-  step?: "code";
+  /**
+   * "code": the account has two-step; ask for the authenticator code next.
+   * "enrol": it has none and the organisation requires one; set it up first
+   * (secret + QR code), then ask for the app's first code.
+   */
+  step?: "code" | "enrol";
+  /** With step "enrol": the new authenticator's secret, and its QR code as SVG. */
+  secret?: string;
+  qrSvg?: string;
   /** The sign-in state expired; go back to email and password. */
   restart?: boolean;
   /** The account needs the identity service's own page (passkey, SSO). */
@@ -215,7 +222,10 @@ export function LoginForm({ redirectTo = "/admin", notice, initialView = "login"
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
-  const [step, setStep] = useState<"credentials" | "code">("credentials");
+  const [step, setStep] = useState<"credentials" | "code" | "enrol">("credentials");
+  // The authenticator being set up inside this sign-in (step "enrol"). Shown
+  // once by the server; kept here so a wrong code does not lose it.
+  const [setup, setSetup] = useState<{ secret: string; qrSvg: string } | null>(null);
   const [identityPage, setIdentityPage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -224,7 +234,8 @@ export function LoginForm({ redirectTo = "/admin", notice, initialView = "login"
   // A registered account whose email is not verified yet: the refusal offers to send
   // the link again (Firebase still holds the sign-in in memory).
   const [unverified, setUnverified] = useState(false);
-  const askingCode = step === "code";
+  const askingCode = step === "code" || step === "enrol";
+  const settingUp = step === "enrol";
   // Below the desktop layout the card is as tall as its content, so a shorter tab would
   // pull the tab row down the screen. Leaving Login keeps the panel at Login's height
   // (the tallest view) until the window's width changes.
@@ -262,6 +273,7 @@ export function LoginForm({ redirectTo = "/admin", notice, initialView = "login"
     setLoading(false);
     if (next !== "login") {
       setStep("credentials");
+      setSetup(null);
       setCode("");
     }
     syncViewToUrl(next);
@@ -383,10 +395,18 @@ export function LoginForm({ redirectTo = "/admin", notice, initialView = "login"
         setLoading(false);
         return;
       }
+      if (data?.step === "enrol" && data.secret && data.qrSvg) {
+        setStep("enrol");
+        setSetup({ secret: data.secret, qrSvg: data.qrSvg });
+        setCode("");
+        setLoading(false);
+        return;
+      }
 
       if (!res.ok || !data?.success) {
         if (data?.restart) {
           setStep("credentials");
+          setSetup(null);
           setCode("");
         }
         if (data?.identityPage) {
@@ -413,7 +433,13 @@ export function LoginForm({ redirectTo = "/admin", notice, initialView = "login"
     <>
       <CardHeading
         title="Welcome back!"
-        subtitle={askingCode ? "Enter the 6-digit code from your authenticator app." : "Sign in to your Zoiko Suite account."}
+        subtitle={
+          settingUp
+            ? "Your organisation requires an authenticator app. Scan the code below, then enter the 6-digit code it shows."
+            : askingCode
+              ? "Enter the 6-digit code from your authenticator app."
+              : "Sign in to your Zoiko Suite account."
+        }
       />
 
       <div className="grid" style={{ marginTop: px(21), gap: px(7) }}>
@@ -452,8 +478,24 @@ export function LoginForm({ redirectTo = "/admin", notice, initialView = "login"
       <form onSubmit={handleSubmit} className={cn(shake && "animate-[shake_0.4s_ease-in-out]")}>
         {askingCode ? (
           <div style={{ marginTop: px(19) }}>
+            {settingUp && setup && (
+              <div data-testid="authenticator-setup" style={{ marginBottom: px(14) }}>
+                {/* The SVG is generated server-side from the otpauth:// URI by the qrcode package (app/api/auth/login). */}
+                <div
+                  className="mx-auto rounded-lg bg-white"
+                  style={{ width: px(192), padding: px(8) }}
+                  dangerouslySetInnerHTML={{ __html: setup.qrSvg }}
+                />
+                <p className="text-center text-[#676d80]" style={{ marginTop: px(8), fontSize: px(14, 11) }}>
+                  Can&apos;t scan? Enter this key in the app:
+                </p>
+                <p data-testid="authenticator-secret" className="break-all text-center font-mono" style={{ fontSize: px(14, 11) }}>
+                  {setup.secret}
+                </p>
+              </div>
+            )}
             <label htmlFor="code" className="block font-medium" style={labelStyle}>
-              Authenticator code
+              {settingUp ? "Code from your authenticator app" : "Authenticator code"}
             </label>
             <div className="relative" style={{ marginTop: px(7.6) }}>
               <input
@@ -474,6 +516,7 @@ export function LoginForm({ redirectTo = "/admin", notice, initialView = "login"
               type="button"
               onClick={() => {
                 setStep("credentials");
+                setSetup(null);
                 setCode("");
                 setError(null);
               }}

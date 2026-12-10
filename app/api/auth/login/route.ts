@@ -143,6 +143,16 @@ async function oidcLogin(request: NextRequest, cfg: OidcConfig, body: LoginBody 
     }
     case "second_factor":
       return withTx(NextResponse.json({ success: false, step: "code" }), outcome.tx);
+    case "enrol": {
+      // No authenticator yet and the organisation requires one: the reader
+      // sets it up here before anything is signed in. The secret goes to this
+      // reader once (as on Account security) and never into the tx cookie.
+      const { default: QRCode } = await import("qrcode");
+      const qrSvg = await QRCode.toString(outcome.otpauthUri, { type: "svg", margin: 1, width: 192, errorCorrectionLevel: "M" });
+      const response = NextResponse.json({ success: false, step: "enrol", secret: outcome.secret, qrSvg });
+      response.headers.set("Cache-Control", "no-store");
+      return withTx(response, outcome.tx);
+    }
     case "refused": {
       // As before the identity hop existed: a stack whose identity service
       // has no such account still lets a known local account in, without an

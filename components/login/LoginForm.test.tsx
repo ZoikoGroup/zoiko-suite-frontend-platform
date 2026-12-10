@@ -337,3 +337,38 @@ describe("Reset Password", () => {
     expect((screen.getByRole("button", { name: "Send reset link" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
+
+// Decided 10 Dec 2026: an account with no authenticator (new, or reset after a
+// lost phone) sets one up inside the sign-in when the organisation requires
+// one; nothing is signed in until its first code works.
+describe("Login through the identity service", () => {
+  beforeEach(() => {
+    fb.enabled = false;
+  });
+
+  it("shows the authenticator setup (QR code and key) and keeps it on screen after a wrong code", async () => {
+    const replies = [
+      new Response(JSON.stringify({ success: false, step: "enrol", secret: "JBSWY3DPEHPK3PXP", qrSvg: "<svg></svg>" }), { status: 200 }),
+      new Response(JSON.stringify({ error: "That code wasn't accepted. Enter the current code from your authenticator app." }), { status: 401 }),
+    ];
+    const fetchMock = vi.fn(async () => replies.shift()!);
+    vi.stubGlobal("fetch", fetchMock);
+    render(<LoginForm />);
+
+    type("email", "priya.test@zoikosuite.com");
+    type("password", "Secret123!");
+    submit();
+
+    await screen.findByTestId("authenticator-setup");
+    expect(screen.getByTestId("authenticator-secret").textContent).toBe("JBSWY3DPEHPK3PXP");
+    expect(screen.getByText(/requires an authenticator app/)).toBeTruthy();
+    expect(screen.getByLabelText("Code from your authenticator app")).toBeTruthy();
+
+    type("code", "000000");
+    submit();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(fetchMock).toHaveBeenLastCalledWith("/api/auth/login", expect.objectContaining({ body: JSON.stringify({ code: "000000" }) }));
+    await screen.findByText(/wasn't accepted/);
+    expect(screen.getByTestId("authenticator-setup")).toBeTruthy();
+  });
+});

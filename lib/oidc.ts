@@ -125,6 +125,12 @@ export type LoginTransaction = {
    */
   pending?: string;
   csrf?: string;
+  /**
+   * Which second step the hosted login is on: "code" (the account has an
+   * authenticator) or "enrol" (it has none and the tenant requires one, so it
+   * is being set up inside the sign-in). Decides where the code is sent.
+   */
+  step?: "code" | "enrol";
 };
 
 function randomToken(bytes = 32): string {

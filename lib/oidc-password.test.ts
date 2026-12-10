@@ -20,8 +20,19 @@ const mfaPage = (pending: string, csrf: string, error = "") =>
   `<form method="post" action="/oauth2/login/mfa" autocomplete="off"><input type="hidden" name="pending" value="${pending}">` +
   `<input type="hidden" name="csrf" value="${csrf}"></form>${error ? `<p class="err" role="alert">${error}</p>` : ""}`;
 
+// The hosted page's "set up your authenticator" step (LOGIN_MFA=required, no
+// factor yet), as identity-context-svc renders it: the secret and the otpauth
+// address only when the step starts, html-escaped as html/template writes them.
+const SETUP_SECRET = "JBSWY3DPEHPK3PXP";
+const SETUP_URI = `otpauth://totp/ZoikoSuite:priya%40zoikosuite.com?secret=${SETUP_SECRET}&issuer=ZoikoSuite`;
+const enrolPage = (pending: string, csrf: string, withSecret: boolean, error = "") =>
+  `<p>Your organisation requires an authenticator app. Set one up to continue.</p>` +
+  (withSecret ? `<div id="enrol" data-secret="${SETUP_SECRET}" data-otpauth-uri="${SETUP_URI.replace(/&/g, "&amp;")}"></div>` : "") +
+  `<form method="post" action="/oauth2/login/enrol" autocomplete="off"><input type="hidden" name="pending" value="${pending}">` +
+  `<input type="hidden" name="csrf" value="${csrf}"></form>${error ? `<p class="err" role="alert">${error}</p>` : ""}`;
+
 /** A fake identity-context-svc hosted login, token endpoint and resolve. */
-function fakeIdentity(opts: { password?: string; totp?: string } = {}) {
+function fakeIdentity(opts: { password?: string; totp?: string; enrol?: string } = {}) {
   const password = opts.password ?? "right";
   let authorize: URLSearchParams | null = null;
   const seen: { path: string; cookie: string | null; form: URLSearchParams }[] = [];
@@ -49,7 +60,15 @@ function fakeIdentity(opts: { password?: string; totp?: string } = {}) {
           if (form.get("password") !== password) {
             return new Response(loginPage("p-1", "c-1", "Sign-in failed. Check your details and try again."), { status: 401 });
           }
+          if (opts.enrol) return new Response(enrolPage("p-1", "c-1", true), { status: 200 });
           return opts.totp ? new Response(mfaPage("p-1", "c-1"), { status: 200 }) : redirectWithCode();
+        case "/oauth2/login/enrol":
+          if (form.get("code") !== opts.enrol) {
+            return new Response(enrolPage("p-1", "c-1", false, "That code was not accepted. Enter the current code from your authenticator app."), {
+              status: 401,
+            });
+          }
+          return redirectWithCode();
         case "/oauth2/login/mfa":
           if (form.get("code") !== opts.totp) {
             return new Response(mfaPage("p-1", "c-1", "That code was not accepted. Try the current code."), { status: 200 });
@@ -136,6 +155,30 @@ describe("console-form sign-in through the identity service", () => {
 
     const right = await continueWithCode(oidcConfig()!, wrong.tx!, "123456");
     expect(right.kind).toBe("signed_in");
+  });
+
+  // Decided 10 Dec 2026: a person with no authenticator (new, or reset after a
+  // lost phone) sets one up inside the sign-in; no session before it works.
+  it("sets up an authenticator inside the sign-in when the account has none, and signs in with its first code", async () => {
+    const seen = fakeIdentity({ enrol: "654321" });
+
+    const first = await beginPasswordSignIn(oidcConfig()!, ORIGIN, "priya.test@zoikosuite.com", "right");
+    expect(first.kind).toBe("enrol");
+    if (first.kind !== "enrol") return;
+    expect(first.secret).toBe(SETUP_SECRET);
+    expect(first.otpauthUri).toBe(SETUP_URI);
+    expect(first.tx.step).toBe("enrol");
+
+    const wrong = await continueWithCode(oidcConfig()!, first.tx, "000000");
+    expect(wrong.kind).toBe("refused");
+    if (wrong.kind !== "refused") return;
+    expect(wrong.reason).toBe("invalid_code");
+    expect(wrong.tx?.step).toBe("enrol");
+
+    const right = await continueWithCode(oidcConfig()!, wrong.tx!, "654321");
+    expect(right.kind).toBe("signed_in");
+    expect(seen.filter((s) => s.path === "/oauth2/login/enrol")).toHaveLength(2);
+    expect(seen.some((s) => s.path === "/oauth2/login/mfa")).toBe(false);
   });
 
   it("is unavailable when the identity service does not answer", async () => {
