@@ -1,6 +1,16 @@
 import React from "react";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui";
-import { listDepartments, listReviewCycles, listWorkforceAlerts } from "@/lib/api/hr";
+import {
+  Card,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+  CardContent,
+} from "@/components/ui";
+import {
+  listDepartments,
+  listReviewCycles,
+  listWorkforceAlerts,
+} from "@/lib/api/hr";
 import { Network, Award, ShieldAlert, FolderTree } from "lucide-react";
 
 export async function OrgAndPerformancePanels() {
@@ -48,11 +58,20 @@ export async function OrgAndPerformancePanels() {
                   >
                     <div>
                       <div className="flex items-center justify-between">
-                        <span className="font-semibold text-slate-900 dark:text-slate-100">{d.name}</span>
-                        <span className="font-mono text-[10px] text-slate-500">{d.code}</span>
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">
+                          {d.name}
+                        </span>
+                        <span className="font-mono text-[10px] text-slate-500">
+                          {d.code}
+                        </span>
                       </div>
                       <div className="mt-1 text-[11px] text-slate-500">
-                        Manager ID: <span className="font-mono">{d.manager_id ? d.manager_id.slice(0, 8) : "None assigned"}</span>
+                        Manager ID:{" "}
+                        <span className="font-mono">
+                          {d.manager_id
+                            ? d.manager_id.slice(0, 8)
+                            : "None assigned"}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -87,16 +106,22 @@ export async function OrgAndPerformancePanels() {
             ) : (
               <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-72 overflow-y-auto">
                 {cycles.map((c) => (
-                  <div key={c.cycle_id} className="flex items-center justify-between py-2.5 text-xs">
+                  <div
+                    key={c.cycle_id}
+                    className="flex items-center justify-between py-2.5 text-xs"
+                  >
                     <div>
-                      <div className="font-semibold text-slate-900 dark:text-slate-100">{c.name}</div>
+                      <div className="font-semibold text-slate-900 dark:text-slate-100">
+                        {c.cycle_name}
+                      </div>
                       <div className="text-slate-500 text-[11px]">
-                        {c.start_date?.slice(0, 10)} to {c.end_date?.slice(0, 10)}
+                        {c.period_start?.slice(0, 10)} to{" "}
+                        {c.period_end?.slice(0, 10)}
                       </div>
                     </div>
                     <span
                       className={`rounded px-2 py-0.5 text-[10px] font-medium ${
-                        c.status === "ACTIVE"
+                        c.status === "OPEN"
                           ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
                           : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
                       }`}
@@ -120,7 +145,8 @@ export async function OrgAndPerformancePanels() {
               Workforce Compliance Alerts
             </CardTitle>
             <CardDescription className="text-xs text-slate-500">
-              Regulatory and policy threshold breaches from workforce-compliance-svc (:8118)
+              Regulatory and policy threshold breaches from
+              workforce-compliance-svc (:8118)
             </CardDescription>
           </div>
           <span className="rounded-md bg-amber-50 px-2 py-1 text-xs font-medium text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
@@ -135,12 +161,18 @@ export async function OrgAndPerformancePanels() {
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-64 overflow-y-auto">
               {alerts.map((a) => (
-                <div key={a.alert_id} className="flex items-center justify-between py-2.5 text-xs">
+                <div
+                  key={a.alert_id}
+                  className="flex items-center justify-between py-2.5 text-xs"
+                >
                   <div>
                     <div className="font-semibold text-slate-900 dark:text-slate-100">
-                      {a.alert_type.replace(/_/g, " ")} • Employee {a.employee_id?.slice(0, 8)}
+                      {a.category.replace(/_/g, " ")} • Employee{" "}
+                      {a.employee_id?.slice(0, 8)}
                     </div>
-                    <div className="text-slate-500 text-[11px]">{a.description}</div>
+                    <div className="text-slate-500 text-[11px]">
+                      {a.message}
+                    </div>
                   </div>
                   <span
                     className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${

@@ -1,16 +1,43 @@
 "use client";
 
-import { useState } from "react";
-import { Plus, Calendar, UserMinus, CheckCircle2, X, Server, Zap, Loader2 } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import {
+  Plus,
+  Calendar,
+  UserMinus,
+  CheckCircle2,
+  X,
+  Server,
+  Zap,
+  Loader2,
+} from "lucide-react";
 
 const SERVICES = [
-  { name: "employee-master-svc",      port: "8108", color: "bg-emerald-500" },
+  { name: "employee-master-svc", port: "8108", color: "bg-emerald-500" },
   { name: "employment-contracts-svc", port: "8109", color: "bg-emerald-500" },
-  { name: "leave-absence-svc",        port: "8115", color: "bg-emerald-500" },
-  { name: "org-structure-svc",        port: "8116", color: "bg-emerald-500" },
-  { name: "offboarding-severance-svc",port: "8117", color: "bg-emerald-500" },
+  { name: "leave-absence-svc", port: "8115", color: "bg-emerald-500" },
+  { name: "org-structure-svc", port: "8116", color: "bg-emerald-500" },
+  { name: "offboarding-severance-svc", port: "8117", color: "bg-emerald-500" },
   { name: "workforce-compliance-svc", port: "8118", color: "bg-emerald-500" },
 ];
+
+/**
+ * Shared backdrop for the three dialogs. It is rendered on document.body so no
+ * ancestor (a transformed or clipped container, the sticky header) can draw over
+ * it or confine it, and it scrolls: a dialog taller than the window is reached
+ * by scrolling instead of having its top cut off.
+ */
+function ModalBackdrop({ children }: { children: ReactNode }) {
+  return createPortal(
+    <div className="fixed inset-0 z-[60] overflow-y-auto bg-black/40 backdrop-blur-sm animate-in fade-in duration-150">
+      <div className="flex min-h-full items-center justify-center p-4">
+        {children}
+      </div>
+    </div>,
+    document.body,
+  );
+}
 
 function AddEmployeeModal({ onClose }: { onClose: () => void }) {
   const [submitting, setSubmitting] = useState(false);
@@ -56,16 +83,21 @@ function AddEmployeeModal({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4 animate-in fade-in duration-150">
+    <ModalBackdrop>
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900 overflow-hidden">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
           <div className="flex items-center gap-2">
             <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-teal-100 dark:bg-teal-500/20">
               <Plus className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
             </span>
-            <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200">Onboard New Employee</h2>
+            <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+              Onboard New Employee
+            </h2>
           </div>
-          <button onClick={onClose} className="rounded-md p-1 text-slate-400 hover:text-slate-600">
+          <button
+            onClick={onClose}
+            className="rounded-md p-1 text-slate-400 hover:text-slate-600"
+          >
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -73,20 +105,33 @@ function AddEmployeeModal({ onClose }: { onClose: () => void }) {
           {done ? (
             <div className="flex flex-col items-center gap-3 py-6 text-center">
               <CheckCircle2 className="h-10 w-10 text-emerald-500" />
-              <p className="font-semibold text-slate-800 dark:text-slate-200">Employee Onboarded</p>
-              <p className="text-xs text-slate-500">Employee added to employee-master-svc (:8108).</p>
-              <button onClick={onClose} className="mt-2 rounded-lg bg-teal-600 px-4 py-2 text-xs font-medium text-white">Done</button>
+              <p className="font-semibold text-slate-800 dark:text-slate-200">
+                Employee Onboarded
+              </p>
+              <p className="text-xs text-slate-500">
+                Employee added to employee-master-svc (:8108).
+              </p>
+              <button
+                onClick={onClose}
+                className="mt-2 rounded-lg bg-teal-600 px-4 py-2 text-xs font-medium text-white"
+              >
+                Done
+              </button>
             </div>
           ) : (
             <div className="space-y-4">
               {error && (
                 <div className="rounded-lg bg-red-50 border border-red-200 p-2.5 dark:bg-red-500/10 dark:border-red-500/20">
-                  <p className="text-xs text-red-700 dark:text-red-300">{error}</p>
+                  <p className="text-xs text-red-700 dark:text-red-300">
+                    {error}
+                  </p>
                 </div>
               )}
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">First Name</label>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    First Name
+                  </label>
                   <input
                     type="text"
                     value={firstName}
@@ -96,7 +141,9 @@ function AddEmployeeModal({ onClose }: { onClose: () => void }) {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Last Name</label>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Last Name
+                  </label>
                   <input
                     type="text"
                     value={lastName}
@@ -107,7 +154,9 @@ function AddEmployeeModal({ onClose }: { onClose: () => void }) {
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Email</label>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Email
+                </label>
                 <input
                   type="email"
                   value={email}
@@ -117,7 +166,9 @@ function AddEmployeeModal({ onClose }: { onClose: () => void }) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Job Title</label>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Job Title
+                </label>
                 <input
                   type="text"
                   value={jobTitle}
@@ -127,14 +178,18 @@ function AddEmployeeModal({ onClose }: { onClose: () => void }) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Department</label>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Department
+                </label>
                 <select
                   value={department}
                   onChange={(e) => setDepartment(e.target.value)}
                   className="w-full rounded-lg border border-slate-200 p-2 text-xs dark:bg-slate-800 dark:border-slate-700"
                 >
                   <option value="">Select department</option>
-                  <option value="ENG">Engineering & Cloud Infrastructure</option>
+                  <option value="ENG">
+                    Engineering & Cloud Infrastructure
+                  </option>
                   <option value="LEGAL">Legal & Compliance</option>
                   <option value="FIN">Finance & Treasury</option>
                   <option value="HR">Human Resources</option>
@@ -145,13 +200,17 @@ function AddEmployeeModal({ onClose }: { onClose: () => void }) {
                 disabled={submitting || !firstName || !lastName || !email}
                 className="w-full rounded-lg bg-teal-600 py-2 text-xs font-medium text-white flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
-                {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Complete Onboarding"}
+                {submitting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  "Complete Onboarding"
+                )}
               </button>
             </div>
           )}
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -198,16 +257,21 @@ function LeaveRequestModal({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4 animate-in fade-in duration-150">
+    <ModalBackdrop>
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900 overflow-hidden">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
           <div className="flex items-center gap-2">
             <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-100 dark:bg-amber-500/20">
               <Calendar className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
             </span>
-            <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200">Submit Leave Request</h2>
+            <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+              Submit Leave Request
+            </h2>
           </div>
-          <button onClick={onClose} className="rounded-md p-1 text-slate-400 hover:text-slate-600">
+          <button
+            onClick={onClose}
+            className="rounded-md p-1 text-slate-400 hover:text-slate-600"
+          >
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -215,19 +279,32 @@ function LeaveRequestModal({ onClose }: { onClose: () => void }) {
           {done ? (
             <div className="flex flex-col items-center gap-3 py-6 text-center">
               <CheckCircle2 className="h-10 w-10 text-emerald-500" />
-              <p className="font-semibold text-slate-800 dark:text-slate-200">Leave Request Submitted</p>
-              <p className="text-xs text-slate-500">Request submitted to leave-absence-svc (:8115).</p>
-              <button onClick={onClose} className="mt-2 rounded-lg bg-amber-600 px-4 py-2 text-xs font-medium text-white">Done</button>
+              <p className="font-semibold text-slate-800 dark:text-slate-200">
+                Leave Request Submitted
+              </p>
+              <p className="text-xs text-slate-500">
+                Request submitted to leave-absence-svc (:8115).
+              </p>
+              <button
+                onClick={onClose}
+                className="mt-2 rounded-lg bg-amber-600 px-4 py-2 text-xs font-medium text-white"
+              >
+                Done
+              </button>
             </div>
           ) : (
             <div className="space-y-4">
               {error && (
                 <div className="rounded-lg bg-red-50 border border-red-200 p-2.5 dark:bg-red-500/10 dark:border-red-500/20">
-                  <p className="text-xs text-red-700 dark:text-red-300">{error}</p>
+                  <p className="text-xs text-red-700 dark:text-red-300">
+                    {error}
+                  </p>
                 </div>
               )}
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Employee ID</label>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Employee ID
+                </label>
                 <input
                   type="text"
                   value={employeeId}
@@ -237,7 +314,9 @@ function LeaveRequestModal({ onClose }: { onClose: () => void }) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Leave Type</label>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Leave Type
+                </label>
                 <select
                   value={leaveType}
                   onChange={(e) => setLeaveType(e.target.value)}
@@ -251,7 +330,9 @@ function LeaveRequestModal({ onClose }: { onClose: () => void }) {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Start Date</label>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Start Date
+                  </label>
                   <input
                     type="date"
                     value={startDate}
@@ -260,7 +341,9 @@ function LeaveRequestModal({ onClose }: { onClose: () => void }) {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">End Date</label>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    End Date
+                  </label>
                   <input
                     type="date"
                     value={endDate}
@@ -270,7 +353,9 @@ function LeaveRequestModal({ onClose }: { onClose: () => void }) {
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Reason</label>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Reason
+                </label>
                 <input
                   type="text"
                   value={reason}
@@ -284,13 +369,17 @@ function LeaveRequestModal({ onClose }: { onClose: () => void }) {
                 disabled={submitting || !employeeId || !startDate || !endDate}
                 className="w-full rounded-lg bg-amber-600 py-2 text-xs font-medium text-white flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
-                {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Submit Leave Request"}
+                {submitting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  "Submit Leave Request"
+                )}
               </button>
             </div>
           )}
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -336,16 +425,21 @@ function OffboardingModal({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4 animate-in fade-in duration-150">
+    <ModalBackdrop>
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900 overflow-hidden">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
           <div className="flex items-center gap-2">
             <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-100 dark:bg-rose-500/20">
               <UserMinus className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
             </span>
-            <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200">Initiate Offboarding</h2>
+            <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+              Initiate Offboarding
+            </h2>
           </div>
-          <button onClick={onClose} className="rounded-md p-1 text-slate-400 hover:text-slate-600">
+          <button
+            onClick={onClose}
+            className="rounded-md p-1 text-slate-400 hover:text-slate-600"
+          >
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -353,19 +447,33 @@ function OffboardingModal({ onClose }: { onClose: () => void }) {
           {done ? (
             <div className="flex flex-col items-center gap-3 py-6 text-center">
               <CheckCircle2 className="h-10 w-10 text-emerald-500" />
-              <p className="font-semibold text-slate-800 dark:text-slate-200">Offboarding Initiated</p>
-              <p className="text-xs text-slate-500">Termination request submitted to offboarding-severance-svc (:8117).</p>
-              <button onClick={onClose} className="mt-2 rounded-lg bg-rose-600 px-4 py-2 text-xs font-medium text-white">Done</button>
+              <p className="font-semibold text-slate-800 dark:text-slate-200">
+                Offboarding Initiated
+              </p>
+              <p className="text-xs text-slate-500">
+                Termination request submitted to offboarding-severance-svc
+                (:8117).
+              </p>
+              <button
+                onClick={onClose}
+                className="mt-2 rounded-lg bg-rose-600 px-4 py-2 text-xs font-medium text-white"
+              >
+                Done
+              </button>
             </div>
           ) : (
             <div className="space-y-4">
               {error && (
                 <div className="rounded-lg bg-red-50 border border-red-200 p-2.5 dark:bg-red-500/10 dark:border-red-500/20">
-                  <p className="text-xs text-red-700 dark:text-red-300">{error}</p>
+                  <p className="text-xs text-red-700 dark:text-red-300">
+                    {error}
+                  </p>
                 </div>
               )}
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Employee ID</label>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Employee ID
+                </label>
                 <input
                   type="text"
                   value={employeeId}
@@ -375,7 +483,9 @@ function OffboardingModal({ onClose }: { onClose: () => void }) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Termination Type</label>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Termination Type
+                </label>
                 <select
                   value={terminationType}
                   onChange={(e) => setTerminationType(e.target.value)}
@@ -389,7 +499,9 @@ function OffboardingModal({ onClose }: { onClose: () => void }) {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Last Working Day</label>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Last Working Day
+                </label>
                 <input
                   type="date"
                   value={lastWorkingDay}
@@ -398,7 +510,9 @@ function OffboardingModal({ onClose }: { onClose: () => void }) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Reason</label>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Reason
+                </label>
                 <input
                   type="text"
                   value={reason}
@@ -412,13 +526,17 @@ function OffboardingModal({ onClose }: { onClose: () => void }) {
                 disabled={submitting || !employeeId || !lastWorkingDay}
                 className="w-full rounded-lg bg-rose-600 py-2 text-xs font-medium text-white flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
-                {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Initiate Offboarding"}
+                {submitting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  "Initiate Offboarding"
+                )}
               </button>
             </div>
           )}
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -428,8 +546,12 @@ export function HrActionHeader() {
   return (
     <>
       {modal === "add" && <AddEmployeeModal onClose={() => setModal(null)} />}
-      {modal === "leave" && <LeaveRequestModal onClose={() => setModal(null)} />}
-      {modal === "offboard" && <OffboardingModal onClose={() => setModal(null)} />}
+      {modal === "leave" && (
+        <LeaveRequestModal onClose={() => setModal(null)} />
+      )}
+      {modal === "offboard" && (
+        <OffboardingModal onClose={() => setModal(null)} />
+      )}
 
       <div className="rounded-xl border border-slate-200 bg-white/90 backdrop-blur-md shadow-sm dark:border-slate-800 dark:bg-slate-900/90 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
@@ -470,9 +592,12 @@ export function HrActionHeader() {
             <Server className="h-3 w-3" /> Services:
           </span>
           {SERVICES.map((svc) => (
-            <span key={svc.port} className="inline-flex items-center gap-1.5 rounded-full bg-white border border-slate-200 px-2 py-0.5 text-[10px] font-mono text-slate-600 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-400">
-              <span className={`h-1.5 w-1.5 rounded-full ${svc.color}`} />
-              :{svc.port}
+            <span
+              key={svc.port}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white border border-slate-200 px-2 py-0.5 text-[10px] font-mono text-slate-600 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-400"
+            >
+              <span className={`h-1.5 w-1.5 rounded-full ${svc.color}`} />:
+              {svc.port}
             </span>
           ))}
           <span className="ml-auto inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400">
@@ -481,5 +606,69 @@ export function HrActionHeader() {
         </div>
       </div>
     </>
+  );
+}
+
+/** "New HR request" — opens the existing governed forms: add employee, leave request, offboarding. */
+export function NewHrRequestMenu() {
+  const [open, setOpen] = useState(false);
+  const [modal, setModal] = useState<string | null>(null);
+  const choose = (m: string) => {
+    setOpen(false);
+    setModal(m);
+  };
+
+  return (
+    <div className="relative">
+      {modal === "add" && <AddEmployeeModal onClose={() => setModal(null)} />}
+      {modal === "leave" && (
+        <LeaveRequestModal onClose={() => setModal(null)} />
+      )}
+      {modal === "offboard" && (
+        <OffboardingModal onClose={() => setModal(null)} />
+      )}
+
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex items-center gap-2 rounded-lg bg-gold-500 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-gold-600"
+      >
+        <Plus className="h-4 w-4" />
+        New HR request
+      </button>
+      {open && (
+        <div
+          role="menu"
+          className="absolute right-0 z-20 mt-2 w-56 overflow-hidden rounded-lg border border-slate-200 bg-white text-sm shadow-lg dark:border-slate-700 dark:bg-slate-900"
+        >
+          <button
+            role="menuitem"
+            type="button"
+            onClick={() => choose("add")}
+            className="block w-full px-4 py-2.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800"
+          >
+            Add employee
+          </button>
+          <button
+            role="menuitem"
+            type="button"
+            onClick={() => choose("leave")}
+            className="block w-full px-4 py-2.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800"
+          >
+            Leave request
+          </button>
+          <button
+            role="menuitem"
+            type="button"
+            onClick={() => choose("offboard")}
+            className="block w-full px-4 py-2.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800"
+          >
+            Offboarding
+          </button>
+        </div>
+      )}
+    </div>
   );
 }

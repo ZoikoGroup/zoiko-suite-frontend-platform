@@ -11,7 +11,9 @@ import { apiGet, apiPost, type ApiResult, type ApiWriteResult, type Identity } f
 
 // ─── 1. Filing Tracker (filing-tracker-svc, /v1/filing-tracker/requirements) ──
 //
-// SCHEDULED → submit → SUBMITTED → confirm → CONFIRMED; mark-overdue → OVERDUE.
+// SCHEDULED → submit → SUBMITTED → confirm → CONFIRMED, or → reject → REJECTED →
+// submit again. The authority's answer (confirm or reject) is recorded by someone
+// other than the submitter. "overdue" is a derived flag, not a status.
 
 export type FilingStatus = "SCHEDULED" | "DRAFT_READY" | "SUBMITTED" | "CONFIRMED" | "OVERDUE" | "REJECTED";
 
@@ -37,7 +39,20 @@ export type FilingRequirement = {
   created_by: string;
   created_at: string;
   updated_at: string;
+  /** Derived by the service: due date passed and not yet sent or acknowledged. */
+  overdue?: boolean;
+  /** The business object the filing reports on, e.g. PAYROLL_RUN + a run id. */
+  source_type?: string | null;
+  source_ref?: string | null;
+  submission_evidence_ref?: string | null;
+  confirmed_by?: string | null;
+  confirmation_evidence_ref?: string | null;
+  rejected_at?: string | null;
+  rejected_by?: string | null;
+  rejection_evidence_ref?: string | null;
 };
+
+const FILING_PURPOSE = "statutory.filing.tracking";
 
 type WriteIdentity = Identity & { principalId: string; tenantId: string; legalEntityId?: string };
 
@@ -61,6 +76,8 @@ export type CreateFilingRequirementInput = {
   /** "YYYY-MM-DD". */
   dueDate: string;
   notes?: string;
+  /** Link to the object the filing reports on (both or neither). */
+  source?: { type: string; ref: string };
 };
 
 export async function createFilingRequirement(
@@ -77,9 +94,10 @@ export async function createFilingRequirement(
       period_key: input.periodKey,
       due_date: input.dueDate,
       ...(input.notes ? { notes: input.notes } : {}),
+      ...(input.source ? { source_type: input.source.type, source_ref: input.source.ref } : {}),
       created_by: input.identity.principalId,
     },
-    { identity: input.identity },
+    { identity: input.identity, purposeContext: FILING_PURPOSE },
   );
 }
 
@@ -88,12 +106,17 @@ export async function submitFiling(
   filingId: string,
   submissionReference: string,
   identity: WriteIdentity,
+  evidenceRef?: string,
 ): Promise<ApiWriteResult<FilingRequirement>> {
   return apiPost<FilingRequirement>(
     "filingTracker",
     `/v1/filing-tracker/requirements/${encodeURIComponent(filingId)}/submit`,
-    { submission_reference: submissionReference, submitted_by: identity.principalId },
-    { identity },
+    {
+      submission_reference: submissionReference,
+      submitted_by: identity.principalId,
+      ...(evidenceRef ? { evidence_ref: evidenceRef } : {}),
+    },
+    { identity, purposeContext: FILING_PURPOSE },
   );
 }
 
@@ -102,12 +125,34 @@ export async function confirmFiling(
   filingId: string,
   confirmationReference: string,
   identity: WriteIdentity,
+  evidenceRef?: string,
 ): Promise<ApiWriteResult<FilingRequirement>> {
   return apiPost<FilingRequirement>(
     "filingTracker",
     `/v1/filing-tracker/requirements/${encodeURIComponent(filingId)}/confirm`,
-    { confirmation_reference: confirmationReference },
-    { identity },
+    {
+      confirmation_reference: confirmationReference,
+      ...(evidenceRef ? { evidence_ref: evidenceRef } : {}),
+    },
+    { identity, purposeContext: FILING_PURPOSE },
+  );
+}
+
+/** SUBMITTED → REJECTED: the authority rejected the submission. It can be submitted again. */
+export async function rejectFiling(
+  filingId: string,
+  rejectionReason: string,
+  identity: WriteIdentity,
+  evidenceRef?: string,
+): Promise<ApiWriteResult<FilingRequirement>> {
+  return apiPost<FilingRequirement>(
+    "filingTracker",
+    `/v1/filing-tracker/requirements/${encodeURIComponent(filingId)}/reject`,
+    {
+      rejection_reason: rejectionReason,
+      ...(evidenceRef ? { evidence_ref: evidenceRef } : {}),
+    },
+    { identity, purposeContext: FILING_PURPOSE },
   );
 }
 

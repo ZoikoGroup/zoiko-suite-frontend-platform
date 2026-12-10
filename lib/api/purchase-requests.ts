@@ -56,6 +56,38 @@ export function normaliseRequestStatus(raw: string | undefined | null): string {
   return s === "PENDING" ? "PENDING_APPROVAL" : s;
 }
 
+/** One line of a requisition. */
+export type RequestLine = {
+  line_id?: string;
+  line_number: number;
+  item_ref?: string;
+  description: string;
+  category: string;
+  quantity: number;
+  unit_of_measure?: string;
+  amount: number;
+  currency_code: string;
+  required_date?: string | null;
+  cost_center?: string;
+  project_ref?: string;
+  budget_ref?: string;
+  preferred_supplier_ref?: string;
+  attachment_refs?: string[];
+};
+
+/**
+ * Where a requisition's purchase order stands, read by purchase-request-svc
+ * from purchase-order-svc (the owner) when a list asks for include=po_state.
+ * NOT_ISSUED means no order exists. UNAVAILABLE and RESTRICTED mean the answer
+ * could not be obtained or the caller may not read orders; neither is "no order".
+ * Any other value is the purchase order's own status (DRAFT, APPROVED, ISSUED...).
+ */
+export type POState = {
+  state: "NOT_ISSUED" | "UNAVAILABLE" | "RESTRICTED" | string;
+  purchase_order_id?: string;
+  po_number?: string;
+};
+
 /** Wire shape. Field names match the Go json tags exactly. */
 export type PurchaseRequest = {
   request_id: string;
@@ -69,6 +101,16 @@ export type PurchaseRequest = {
   /** Optimistic-concurrency version; send it back as expected_version. */
   version: number;
   business_purpose?: string;
+  cost_center?: string;
+  project_ref?: string;
+  budget_ref?: string;
+  preferred_supplier_ref?: string;
+  required_date?: string | null;
+  expires_at?: string | null;
+  lines?: RequestLine[];
+  attachment_refs?: string[];
+  /** Present only when the list was asked for include=po_state. */
+  po_state?: POState;
   budget_decision?: "NOT_CHECKED" | "NOT_REQUIRED" | "ALLOWED" | "BLOCKED" | string;
   budget_basis?: string;
   submitted_by_principal_id?: string | null;
@@ -138,11 +180,96 @@ function unwrapRequest(raw: unknown): PurchaseRequest {
   return (envelope?.request ?? raw) as PurchaseRequest;
 }
 
+export type BudgetDecision = "NOT_CHECKED" | "NOT_REQUIRED" | "ALLOWED" | "BLOCKED";
+
 export type ListRequestsInput = {
   identity: Identity & { tenantId: string };
   legalEntityId?: string;
   status?: RequestStatus;
+  /** Match any of these (sent comma-separated); combined with `status` if both are given. */
+  statuses?: RequestStatus[];
+  budgetDecision?: BudgetDecision;
+  requestedBy?: string;
+  /** Matches description, supplier, cost centre, project or budget ref. */
+  q?: string;
+  /** Also read each row's purchase-order position (one extra call, server-side). */
+  includePoState?: boolean;
+  /** Paging is opt-in: with no limit the service returns every match. Max 200. */
+  limit?: number;
+  offset?: number;
 };
+
+function listQuery(input: ListRequestsInput) {
+  const statuses = [...(input.statuses ?? []), ...(input.status ? [input.status] : [])];
+  return {
+    tenant_id: input.identity.tenantId,
+    legal_entity_id: input.legalEntityId,
+    status: statuses.length ? [...new Set(statuses)].join(",") : undefined,
+    budget_decision: input.budgetDecision,
+    requested_by: input.requestedBy,
+    q: input.q,
+    include: input.includePoState ? "po_state" : undefined,
+    limit: input.limit,
+    offset: input.offset,
+  };
+}
+
+/** One page of requests and the number matching the filters (X-Total-Count). */
+export async function listPurchaseRequestsPage(
+  input: ListRequestsInput,
+): Promise<ApiResult<{ requests: PurchaseRequest[]; total: number }>> {
+  let total: number | undefined;
+  const result = await apiGet<PurchaseRequest[] | null>("purchaseRequest", "/v1/purchase-requests", {
+    query: listQuery(input),
+    identity: input.identity,
+    onHeaders: (h) => {
+      const n = Number(h.get("X-Total-Count"));
+      if (Number.isFinite(n) && h.get("X-Total-Count") !== null) total = n;
+    },
+  });
+  if (!result.ok) return result;
+  const list = result.data ?? [];
+  if (!Array.isArray(list)) {
+    return { ok: false, error: { kind: "malformed", message: "purchase-request-svc returned a non-array request list" } };
+  }
+  return { ok: true, data: { requests: list, total: total ?? list.length } };
+}
+
+/** Aggregate behind the Purchase Requests tiles. */
+export type PurchaseRequestSummary = {
+  total: number;
+  by_status: Partial<Record<RequestStatus, number>>;
+  draft: number;
+  pending_approval: number;
+  /** APPROVED and not yet converted to a purchase order. */
+  approved_awaiting_conversion: number;
+  /** DRAFT or PENDING_APPROVAL requests whose budget check came back BLOCKED. */
+  budget_blocked: number;
+  budget_not_checked: number;
+  /** Pending requests needing an independent approver (single threshold, currency not considered). */
+  pending_above_threshold: number;
+  approval_threshold: number;
+  pending_value_by_currency: Record<string, number>;
+  /** Age only: the service has no SLA model, so there is no "at risk" count. */
+  oldest_pending_submitted_at?: string;
+  expiring_soon: number;
+  expiry_window_days: number;
+  as_of: string;
+};
+
+export async function getPurchaseRequestSummary(
+  identity: Identity & { tenantId: string },
+  options?: { legalEntityId?: string; expiryWindowDays?: number },
+): Promise<ApiResult<PurchaseRequestSummary>> {
+  return apiGet<PurchaseRequestSummary>("purchaseRequest", "/v1/purchase-requests/summary", {
+    query: {
+      tenant_id: identity.tenantId,
+      legal_entity_id: options?.legalEntityId,
+      expiry_window_days: options?.expiryWindowDays,
+    },
+    identity,
+  });
+}
 
 /**
  * List purchase requests for the caller's tenant, newest first.
@@ -160,11 +287,7 @@ export async function listPurchaseRequests(
     "purchaseRequest",
     "/v1/purchase-requests",
     {
-      query: {
-        tenant_id: input.identity.tenantId,
-        legal_entity_id: input.legalEntityId,
-        status: input.status,
-      },
+      query: listQuery(input),
       identity: input.identity,
     },
   );
@@ -210,11 +333,12 @@ export async function listPurchaseRequests(
 export async function getPurchaseRequest(
   requestId: string,
   identity: Identity & { tenantId: string },
+  options?: { includePoState?: boolean },
 ): Promise<ApiResult<PurchaseRequest>> {
   const res = await apiGet<unknown>(
     "purchaseRequest",
     `/v1/purchase-requests/${requestId}`,
-    { identity },
+    { identity, query: options?.includePoState ? { include: "po_state" } : undefined },
   );
   if (!res.ok) return res;
   return { ok: true, data: unwrapRequest(res.data) };
@@ -257,7 +381,7 @@ export async function createPurchaseRequest(
   return { ...res, data: unwrapRequest(res.data) };
 }
 
-type RequestWriteIdentity = Identity & { principalId: string; tenantId: string };
+type RequestWriteIdentity = Identity & { principalId: string; tenantId: string; legalEntityId: string };
 
 const requestPath = (id: string, suffix = "") =>
   `/v1/purchase-requests/${encodeURIComponent(id)}${suffix}`;
@@ -846,4 +970,55 @@ export function explainRequestError(
     `wording for yet, repeated here as it was sent: “${requestDetail(message)}”. Reload the ` +
     "register to see where the request stands, and report that wording if it keeps happening."
   );
+}
+
+// ─── Validation (dry run) ────────────────────────────────────────────────────
+
+export type CheckStatus = "PASS" | "FAIL" | "WARN" | "NOT_REQUIRED" | "UNAVAILABLE";
+
+export type ValidationCheck = { code: string; status: CheckStatus; detail?: string };
+
+/** The budget authority's dry-run answer for one controlled category. Nothing was consumed. */
+export type BudgetPreview = {
+  category: string;
+  amount: number;
+  currency_code: string;
+  status: CheckStatus;
+  outcome?: "ALLOWED" | "BLOCKED";
+  basis?: string;
+  spend_policy_id?: string;
+  threshold_amount?: number;
+  prior_consumption?: number;
+  projected_total?: number;
+  detail?: string;
+};
+
+export type ValidationResult = {
+  request_id: string;
+  version: number;
+  status: RequestStatus;
+  evaluated_at: string;
+  /** True only when no check failed and none could not be answered. */
+  ready_to_submit: boolean;
+  checks: ValidationCheck[];
+  budget: BudgetPreview[];
+  approval: {
+    approval_threshold: number;
+    above_threshold: boolean;
+    independent_approver_needed: boolean;
+    maker_checker: boolean;
+  };
+  controlled_categories: string[];
+};
+
+/**
+ * Dry-run a DRAFT: could it be submitted now? Changes nothing (no status, no
+ * budget consumed, no event). A request that is no longer a draft answers 422
+ * `invalid_transition`. A check the authority could not answer reads UNAVAILABLE.
+ */
+export async function validatePurchaseRequest(
+  requestId: string,
+  identity: Identity & { principalId: string; tenantId: string; legalEntityId: string },
+): Promise<ApiWriteResult<ValidationResult>> {
+  return apiPost<ValidationResult>("purchaseRequest", requestPath(requestId, "/validate"), {}, { identity });
 }

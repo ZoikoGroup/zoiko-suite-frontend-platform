@@ -8,7 +8,7 @@
 // Note on caching: in Next.js 16 fetch is uncached by default, so dashboard
 // panels always read live state without an explicit no-store.
 
-import { REQUEST_TIMEOUT_MS, serviceLabel, serviceUrl, type ServiceName, type ApiService } from "./config";
+import { REQUEST_TIMEOUT_MS, WRITE_TIMEOUT_MS, serviceLabel, serviceUrl, type ServiceName, type ApiService } from "./config";
 import { envelopeHeaders, type EnvelopeOptions, type Identity } from "./envelope";
 
 export type { ServiceName, ApiService };
@@ -323,7 +323,7 @@ async function apiWrite<T>(
         ...extraHeaders,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(WRITE_TIMEOUT_MS),
     });
   } catch (cause) {
     const isTimeout = cause instanceof DOMException && cause.name === "TimeoutError";
@@ -332,7 +332,7 @@ async function apiWrite<T>(
       error: {
         kind: isTimeout ? "timeout" : "unreachable",
         message: isTimeout
-          ? `${serviceLabel(service)} did not respond within ${REQUEST_TIMEOUT_MS}ms`
+          ? `${serviceLabel(service)} did not confirm within ${WRITE_TIMEOUT_MS}ms; the change may still have been applied, so check before retrying`
           : `${serviceLabel(service)} is unreachable at ${serviceUrl(service)}`,
       },
     };
