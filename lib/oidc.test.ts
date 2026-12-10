@@ -17,6 +17,7 @@ import {
   renewSession,
   resetRenewalStateForTests,
   safeRedirect,
+  sessionLiveness,
 } from "@/lib/oidc";
 
 const ISSUER = "http://localhost:8080";
@@ -291,5 +292,67 @@ describe("outage sign-ins", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toMatch(/\/health$/);
     vi.unstubAllGlobals();
+  });
+});
+
+// Found live on 10 Dec 2026: an administrator ended a person's session from the
+// Identity Context console, and the person kept using the console until their
+// envelope came up for renewal (up to five minutes), because proxy.ts asked
+// identity nothing while the envelope was current.
+describe("sessionLiveness", () => {
+  function introspect(answer: () => Response | Promise<Response>) {
+    const bodies: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (!url.endsWith("/v1/context/session/introspect")) throw new Error(`unexpected fetch ${url}`);
+      bodies.push(String(init?.body));
+      return answer();
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return { fetchMock, bodies };
+  }
+  const current = () => oidcSession({ envelopeJwt: jwt({ exp: nowSeconds() + 240 }), envelopeExpiresAt: nowSeconds() + 240 });
+
+  it("asks identity-context-svc about the session's own envelope and reports a live one", async () => {
+    const s = current();
+    const { bodies } = introspect(() => json({ active: true }));
+    expect(await sessionLiveness(s)).toBe("live");
+    expect(JSON.parse(bodies[0])).toEqual({ token: s.envelopeJwt });
+  });
+
+  it("reports a session an administrator or a risk escalation ended as ended", async () => {
+    for (const reason of ["ADMIN_REVOKE", "RISK_ESCALATION", "LOGOUT", "PRINCIPAL_NOT_ACTIVE"]) {
+      resetRenewalStateForTests();
+      introspect(() => json({ active: false, reason }));
+      expect(await sessionLiveness(current())).toBe("ended");
+    }
+  });
+
+  it("does not end a session when it cannot tell: an outage, or a token identity cannot verify (renewal decides that)", async () => {
+    introspect(() => json({ error: "session_status_unavailable" }, 503));
+    expect(await sessionLiveness(current())).toBe("unknown");
+    resetRenewalStateForTests();
+    introspect(() => Promise.reject(new Error("ECONNREFUSED")));
+    expect(await sessionLiveness(current())).toBe("unknown");
+    resetRenewalStateForTests();
+    introspect(() => json({ active: false, reason: "INVALID_TOKEN" }));
+    expect(await sessionLiveness(current())).toBe("unknown");
+  });
+
+  it("asks once per envelope per 10 s, shared by a page load's concurrent requests", async () => {
+    const s = current();
+    const { fetchMock } = introspect(() => json({ active: true }));
+    const t = 20_000_000;
+    expect(await Promise.all([sessionLiveness(s, t), sessionLiveness(s, t)])).toEqual(["live", "live"]);
+    expect(await sessionLiveness(s, t + 9_000)).toBe("live");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await sessionLiveness(s, t + 10_001);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks nothing for a session with no envelope", async () => {
+    const { fetchMock } = introspect(() => json({ active: true }));
+    expect(await sessionLiveness(createDemoSession())).toBe("unknown");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

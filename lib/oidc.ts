@@ -471,6 +471,77 @@ export function identityAnswering(now: number = Date.now()): Promise<boolean> {
   return run;
 }
 
+// ─── Session liveness ────────────────────────────────────────────────────────
+
+/**
+ * `live` — identity-context-svc says the session is still open. `ended` — it
+ * says the session is over (ended by an administrator, a risk escalation, a
+ * sign-out elsewhere, or the person is no longer active). `unknown` — it could
+ * not be asked, or it could not verify the envelope itself; the caller keeps
+ * the session and lets renewal decide, rather than signing people out over an
+ * outage.
+ */
+export type SessionLiveness = "live" | "ended" | "unknown";
+
+/** How long one answer stands for an envelope. Bounds how long an ended session keeps the console open. */
+const LIVENESS_TTL_MS = 10_000;
+
+type LivenessState = {
+  inflight: Map<string, Promise<SessionLiveness>>;
+  settled: Map<string, { answer: SessionLiveness; at: number }>;
+};
+
+const livenessState: LivenessState = ((globalThis as { __zoikoSessionLiveness?: LivenessState }).__zoikoSessionLiveness ??= {
+  inflight: new Map(),
+  settled: new Map(),
+});
+
+/**
+ * Whether the session behind this envelope is still open, from the relying
+ * party revocation check (POST /v1/context/session/introspect). A current
+ * envelope is not enough: ending a session revokes it at once, but the
+ * envelope keeps its five minutes. Asked once per envelope per 10 s and shared
+ * by concurrent callers, so a page load's many requests ask once.
+ */
+export function sessionLiveness(session: SessionPayload, now: number = Date.now()): Promise<SessionLiveness> {
+  const token = session.envelopeJwt;
+  if (!token) return Promise.resolve("unknown");
+  const key = crypto.createHash("sha256").update(token).digest("hex");
+
+  for (const [k, v] of livenessState.settled) if (now - v.at > LIVENESS_TTL_MS) livenessState.settled.delete(k);
+  const settled = livenessState.settled.get(key);
+  if (settled) return Promise.resolve(settled.answer);
+  const pending = livenessState.inflight.get(key);
+  if (pending) return pending;
+
+  const run = askSessionStatus(token)
+    .catch((): SessionLiveness => "unknown")
+    .then((answer) => {
+      livenessState.inflight.delete(key);
+      livenessState.settled.set(key, { answer, at: now });
+      return answer;
+    });
+  livenessState.inflight.set(key, run);
+  return run;
+}
+
+async function askSessionStatus(token: string): Promise<SessionLiveness> {
+  const res = await fetch(backchannel("/v1/context/session/introspect"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Correlation-ID": crypto.randomUUID() },
+    body: JSON.stringify({ token }),
+    cache: "no-store",
+    signal: AbortSignal.timeout(Math.max(REQUEST_TIMEOUT_MS, 2000)),
+  });
+  if (!res.ok) return "unknown";
+  const status = (await res.json()) as { active?: boolean; reason?: string };
+  if (status.active === true) return "live";
+  // An envelope identity cannot verify (a rotated signing key, say) says
+  // nothing about the login session behind it: renewal finds that out.
+  if (status.active === false && status.reason !== "INVALID_TOKEN") return "ended";
+  return "unknown";
+}
+
 /**
  * `ended` — the login session is over (logged out elsewhere, revoked, idle
  * past OIDC_REFRESH_IDLE_SECONDS, or past its absolute lifetime); the reader
@@ -612,6 +683,8 @@ export async function endOidcSession(cfg: OidcConfig, session: SessionPayload): 
 export function resetRenewalStateForTests(): void {
   renewalState.inflight.clear();
   renewalState.settled.clear();
+  livenessState.inflight.clear();
+  livenessState.settled.clear();
 }
 
 function stripTrailingSlash(url: string): string {

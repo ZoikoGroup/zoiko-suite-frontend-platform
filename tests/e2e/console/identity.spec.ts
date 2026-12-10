@@ -351,20 +351,24 @@ test.describe("Identity Context (live)", () => {
     await open(admin, `${P}?tab=sessions&q=${sessionId}`);
     await expect(admin.locator("main table tbody tr").first()).not.toContainText(/^Active$/);
 
-    // Their next request is refused: the console sends them to sign in, or the
-    // services it reads answer that the session has ended. Account Security
-    // reads identity-context-svc with their envelope alone, so it needs no
-    // other service up (the dashboard's cards need governance and obligations).
+    // The console sends them to sign in within seconds. A page that only says
+    // the session ended is not enough: until 10 Dec 2026 that passed here while
+    // the person stayed in the console, and their refresh token then minted a
+    // new envelope. Account Security reads identity-context-svc alone, so it
+    // needs no other service up (the dashboard's cards need governance and
+    // obligations).
     await expect
       .poll(
         async () => {
           await hr.goto("/admin/account/security", { waitUntil: "networkidle" }).catch(() => {});
-          const body = await hr.locator("body").innerText().catch(() => "");
-          return /\/login/.test(hr.url()) || /sign in again|session_revoked|no longer accepts this session|did not accept your sign-in|session (has )?ended/i.test(body);
+          return /\/login/.test(hr.url());
         },
-        { timeout: 90_000, intervals: [2_000, 5_000] },
+        { timeout: 30_000, intervals: [2_000, 5_000] },
       )
       .toBe(true);
+    // And they stay out: the login session itself has ended.
+    await hr.goto("/admin/account/security", { waitUntil: "networkidle" }).catch(() => {});
+    expect(hr.url()).toMatch(/\/login/);
     await hr.context().close();
   });
 
