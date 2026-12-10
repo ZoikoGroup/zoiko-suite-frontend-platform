@@ -55,7 +55,16 @@
 
 import { apiGet, apiPost, type ApiResult, type ApiWriteResult, type Identity } from "./client";
 
-export type StatementLineStatus = "UNMATCHED" | "MATCHED" | "EXCEPTION";
+import {
+  STATEMENT_LINE_STATUSES,
+  countStatuses,
+  isStatementLineStatus,
+  presentStatus,
+  type StatementLineStatus,
+} from "./statement-line-status";
+
+export { STATEMENT_LINE_STATUSES, isStatementLineStatus, presentStatus };
+export type { StatementLineStatus };
 
 /** Wire shape of a statement line. Field names match the Go json tags exactly. */
 export type StatementLine = {
@@ -69,7 +78,9 @@ export type StatementLine = {
   amount: number;
   currency_code: string;
   bank_reference: string;
-  status: StatementLineStatus;
+  /** What the service sent, verbatim. Typed as a string on purpose: a status this build does not know must reach the UI
+   *  as received and render read-only (see presentStatus), not be cast into a known one. */
+  status: string;
 
   /** The ledger account representing this bank account. Null only for lines
    *  ingested before it was required — those cannot be matched at all. */
@@ -88,12 +99,12 @@ export type StatementLine = {
 };
 
 /** Lifecycle order, for the stage meter. EXCEPTION is deliberately absent — it
- *  is a detour off this path, not a step along it. */
-export const RECONCILIATION_STAGES: StatementLineStatus[] = ["UNMATCHED", "MATCHED"];
+ *  is a detour off this path, not a step along it. A proposed match waits for a checker between the two. */
+export const RECONCILIATION_STAGES: StatementLineStatus[] = ["UNMATCHED", "PENDING_CONFIRMATION", "MATCHED"];
 
-/** Whether this line still needs a decision from someone. */
+/** Whether this line is still not a resolved match. Everything except MATCHED, including a status this build does not know. */
 export function isOpen(line: StatementLine): boolean {
-  return line.status !== "MATCHED";
+  return !presentStatus(line.status).resolvedMatch;
 }
 
 /**
@@ -105,7 +116,7 @@ export function isOpen(line: StatementLine): boolean {
  * still checks, so this is an affordance, not the enforcement.
  */
 export function canBeMatched(line: StatementLine): boolean {
-  return line.status !== "MATCHED" && Boolean(line.gl_cash_account_code);
+  return presentStatus(line.status).actions.includes("match") && Boolean(line.gl_cash_account_code);
 }
 
 export type ListStatementLinesInput = {
@@ -273,9 +284,9 @@ export type CompleteStatementResponse = {
 /**
  * Declare a statement reconciled for one bank account and date.
  *
- * Refused with 422 while any line is still UNMATCHED — an EXCEPTION counts as
- * resolved, because it has been looked at and recorded as unexplained, whereas
- * an UNMATCHED line has simply not been dealt with.
+ * Refused with 422 while any line is still UNMATCHED or PENDING_CONFIRMATION (a proposed match with no checker yet).
+ * An EXCEPTION does not block it, but it is NOT a match: it is recorded as unexplained and stays an open item. Declaring
+ * a statement complete with exceptions in it publishes a signal; it does not resolve them, and it is not a certification.
  *
  * `legalEntityId` is both what the caller is authorized against AND checked
  * against the lines themselves: naming an entity the caller holds rights over
@@ -305,33 +316,32 @@ export async function completeStatement(
 
 export type ReconciliationStats = {
   unmatched: number;
+  /** A match proposed and waiting for a different person to confirm. */
+  pendingConfirmation: number;
   matched: number;
   exception: number;
-  /** Lines nobody has dealt with yet. An EXCEPTION is NOT counted here: it has
+  /** A status this build does not know. Never counted as matched. */
+  unknown: number;
+  /** Lines nobody has decided: untouched, pending confirmation, or unknown. An EXCEPTION is NOT counted here: it has
    *  been looked at and recorded as unexplained, which is a different state of
-   *  the world from untouched. */
+   *  the world from untouched (but it is not resolved either). */
   open: number;
   /** Net signed movement across the listed lines, in cents. */
   netCents: number;
 };
 
 export function summariseStatementLines(lines: StatementLine[]): ReconciliationStats {
+  const c = countStatuses(lines.map((l) => l.status));
   const stats: ReconciliationStats = {
-    unmatched: 0,
-    matched: 0,
-    exception: 0,
-    open: 0,
+    unmatched: c.unmatched,
+    pendingConfirmation: c.pendingConfirmation,
+    matched: c.matched,
+    exception: c.exception,
+    unknown: c.unknown,
+    open: c.undecided,
     netCents: 0,
   };
-
-  for (const line of lines) {
-    if (line.status === "UNMATCHED") stats.unmatched += 1;
-    else if (line.status === "MATCHED") stats.matched += 1;
-    else stats.exception += 1;
-    stats.netCents += toCents(line.amount);
-  }
-  stats.open = stats.unmatched;
-
+  for (const line of lines) stats.netCents += toCents(line.amount);
   return stats;
 }
 
@@ -377,7 +387,7 @@ export function explainReconciliationError(message: string): string {
     return "The journal could not be verified, so the match was refused. general-ledger-svc is unreachable — this is a fail-closed refusal, not a rejected journal. Nothing was written.";
   }
   if (message.includes("statement_incomplete")) {
-    return "Some lines for this bank account and date are still UNMATCHED, so the statement cannot be declared reconciled. Match them, or flag the ones nothing explains as exceptions — an exception counts as resolved, an untouched line does not.";
+    return "Some lines for this bank account and date are still UNMATCHED or waiting for a checker to confirm a proposed match, so the statement cannot be declared reconciled. Match them, have the proposal confirmed, or flag the ones nothing explains as exceptions. An exception is recorded as unexplained: it lets the declaration through but is not a match.";
   }
   if (message.includes("statement_not_found")) {
     return "No statement lines exist for that bank account and date, so there is nothing to reconcile. A statement nobody ingested is not the same as one with no problems.";
@@ -386,7 +396,7 @@ export function explainReconciliationError(message: string): string {
     return "That bank account's lines belong to a different legal entity from the one this action was authorized against, so it was refused. The permission was real; it just does not cover this bank account.";
   }
   if (message.includes("invalid_transition")) {
-    return "That move is not available from where this line currently is. MATCHED is terminal, and an exception can only be raised on a line that is still UNMATCHED. If the register looks out of date, reload it: the check and the move are one atomic update, so the service refused rather than acting on a stale reading.";
+    return "That move is not available from where this line currently is. MATCHED is terminal, a line waiting for confirmation can only be confirmed by a different person, and an exception can only be raised on a line that is still UNMATCHED. If the register looks out of date, reload it: the check and the move are one atomic update, so the service refused rather than acting on a stale reading.";
   }
   if (message.includes("tenant_scope_mismatch")) {
     return "The request named a different tenant from the one this session is verified as, so it was refused rather than served. This is an identity fault, not a data one.";

@@ -21,7 +21,7 @@ import {
   RegisterPeriodForm,
 } from "@/components/admin/finance";
 import type { InvoiceStatus } from "@/lib/api/accounts-payable";
-import type { StatementLineStatus } from "@/lib/api/bank-reconciliation";
+import { isStatementLineStatus, type StatementLineStatus } from "@/lib/api/bank-reconciliation";
 import type { JournalStatus } from "@/lib/api/general-ledger";
 import { lookupJournal, lookupStatementLine, lookupVendorInvoice } from "./actions";
 
@@ -114,13 +114,10 @@ function isJournalStatus(value: string): value is JournalStatus {
 const RECONCILIATION_STATUS_FILTERS: { label: string; value?: StatementLineStatus }[] = [
   { label: "All" },
   { label: "Unmatched", value: "UNMATCHED" },
+  { label: "Pending confirmation", value: "PENDING_CONFIRMATION" },
   { label: "Matched", value: "MATCHED" },
   { label: "Exception", value: "EXCEPTION" },
 ];
-
-function isStatementLineStatus(value: string): value is StatementLineStatus {
-  return value === "UNMATCHED" || value === "MATCHED" || value === "EXCEPTION";
-}
 
 /** The service compares statement_date against a DATE column as an exact day,
  *  so a half-typed date matches nothing rather than narrowing — checked here
@@ -431,8 +428,10 @@ export default async function FinancePage({ searchParams }: PageProps) {
             <CardDescription>
               Every statement line for this tenant, newest first. Each row offers only the actions
               that are legal from where it stands — the service refuses the rest atomically, and
-              MATCHED is terminal. A statement is declared reconciled per bank account and date,
-              below, once every line is either matched or recorded as an exception.
+              MATCHED is terminal. A line with a proposed match waits for a different person to confirm it.
+              A statement is declared reconciled per bank account and date, below, once no line is
+              left unmatched or awaiting confirmation. An exception is recorded as unexplained: it
+              does not block that declaration, and it is not a match.
             </CardDescription>
           </div>
         </CardHeader>
