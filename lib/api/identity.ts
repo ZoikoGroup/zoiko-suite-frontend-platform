@@ -1001,6 +1001,8 @@ export type PrincipalDetail = {
   activated_at?: string;
   disabled_at?: string;
   updated_at: string;
+  /** From the principals list: an active TOTP factor or passkey. Absent elsewhere. */
+  has_second_factor?: boolean;
 };
 
 export type SessionSummary = {
@@ -1313,7 +1315,7 @@ export function resetPrincipalMfa(
   principalId: string,
   reasonCode: string,
   purpose: string,
-): Promise<ApiWriteResult<{ retired: number }>> {
+): Promise<ApiWriteResult<{ principal_id: string; factors_retired: number }>> {
   return apiPost("identityContext", `/v1/principals/${encodeURIComponent(principalId)}/mfa/reset`, { reason_code: reasonCode, purpose }, { identity });
 }
 

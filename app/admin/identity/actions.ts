@@ -138,7 +138,15 @@ export async function identityCommand(_prev: AuthzResult, fd: FormData): Promise
       if (!code) return { status: "error", message: "Choose a reason." };
       const r = await resetPrincipalMfa(me, id, code, text(fd, "reason_note") || "Second factor reset from the Identity Context console");
       if (!r.ok) return fail(r.error);
-      return { status: "done", message: "Second factor removed. They enrol a new one at next sign-in." };
+      // The service says how many factors it retired: none means there was nothing to reset.
+      if (!r.data?.factors_retired) {
+        return { status: "done", message: "Nothing to reset: they have no second factor. No session was ended." };
+      }
+      return {
+        status: "done",
+        message:
+          "Second factor removed and every session they held has ended. At their next sign-in they must set up a new authenticator before anything else.",
+      };
     }
     case "merge": {
       const [duplicate, dupVersionText] = text(fd, "duplicate").split("|");

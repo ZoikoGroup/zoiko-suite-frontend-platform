@@ -235,18 +235,25 @@ function PersonDrawer({
           />
         </div>
         {!self && human && p.status === "ACTIVE" && (
-          <div className="flex flex-wrap gap-2 pt-3">
-            <ActionDialog
-              label="Reset second factor"
-              tone="danger"
-              title={`Reset ${p.display_name}'s second factor`}
-              description="Removes every authenticator they hold. They must enrol again before any privileged action. Needs your own fresh second factor."
-              action={identityCommand}
-              refreshOnClose
-              hidden={{ command: "mfa_reset", id: p.principal_id }}
-              submitLabel="Reset second factor"
-              reasons="end"
-            />
+          // A lone button (Merge without a factor to reset, or the reset with no
+          // merge candidate) spans the drawer, like the actions below it.
+          <div className="flex flex-wrap gap-2 pt-3 [&>button:only-of-type]:w-full">
+            {/* Offered only when they hold a factor to reset. An older service
+                that does not say (undefined) keeps the button: a lost device
+                must never wait on a missing flag. */}
+            {p.has_second_factor !== false && (
+              <ActionDialog
+                label="Reset second factor"
+                tone="danger"
+                title={`Reset ${p.display_name}'s second factor`}
+                description="Removes every authenticator they hold and ends every session they have. They must enrol again before any privileged action. Needs your own fresh second factor."
+                action={identityCommand}
+                refreshOnClose
+                hidden={{ command: "mfa_reset", id: p.principal_id }}
+                submitLabel="Reset second factor"
+                reasons="end"
+              />
+            )}
             <MergeDialog survivor={p} candidates={data.principals.rows} me={ctx.me} />
           </div>
         )}
