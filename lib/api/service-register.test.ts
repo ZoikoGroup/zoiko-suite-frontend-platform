@@ -59,7 +59,7 @@ describe("summarize", () => {
     expect(s.monitored).toBe(3);
     expect(s.ready).toBe(2);
     expect(s.owners.find((o) => o.name === "Vasu")!.services).toBe(37);
-    expect(s.owners.reduce((n, o) => n + o.services, 0)).toBe(91);
+    expect(s.owners.reduce((n, o) => n + o.services, 0)).toBe(92); // 91 in the design's cards + workforce-console-svc
   });
 
   it("over the real register, assignment is the design's owners and 13 domains", () => {
