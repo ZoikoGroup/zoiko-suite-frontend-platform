@@ -64,6 +64,7 @@ import {
   type CommandReason,
 } from "@/lib/api/authorization";
 import type { ApiError } from "@/lib/api/client";
+import { isPrincipalId } from "@/lib/principal-id";
 import type { AuthzResult } from "./state";
 
 const EXPIRED: AuthzResult = { status: "error", message: "Your session has expired — sign in again." };
@@ -306,7 +307,7 @@ export async function grantRoleAction(_prev: AuthzResult, fd: FormData): Promise
   const from = rfc3339(text(fd, "effective_from")) ?? new Date().toISOString();
   const to = rfc3339(text(fd, "effective_to"));
 
-  if (!UUID.test(principalId)) return bad("Enter the person's principal ID.");
+  if (!isPrincipalId(principalId)) return bad("Enter the person's principal ID.");
   if (!roleId) return bad("Choose a role.");
   if (principalId === identity.principalId) return bad("You cannot grant a role to yourself.");
   if (!tenantWide && !legalEntityId) return bad("Enter the legal entity, or choose the whole organisation.");
@@ -376,7 +377,7 @@ export async function requestSoDExceptionAction(_prev: AuthzResult, fd: FormData
   const from = rfc3339(text(fd, "effective_from"));
   const expires = rfc3339(text(fd, "expires_at"));
   if (!UUID.test(sodRuleId)) return bad("Choose the rule.");
-  if (!UUID.test(principalId)) return bad("Enter the person's principal ID.");
+  if (!isPrincipalId(principalId)) return bad("Enter the person's principal ID.");
   if (!compensatingControl || !reason) return bad("Name the compensating control and the reason.");
   if (!expires) return bad("Choose when the exception expires — exceptions always expire.");
   const result = await requestSoDException({
@@ -441,7 +442,7 @@ export async function lendAuthorityAction(_prev: AuthzResult, fd: FormData): Pro
   const from = rfc3339(text(fd, "effective_from")) ?? new Date().toISOString();
   const to = rfc3339(text(fd, "effective_to"));
   const reason = text(fd, "reason");
-  if (!UUID.test(delegate)) return bad("Enter the principal ID of the person borrowing your authority.");
+  if (!isPrincipalId(delegate)) return bad("Enter the principal ID of the person borrowing your authority.");
   if (delegate === identity.principalId) return bad("You cannot lend authority to yourself.");
   if (subset && actions.length === 0) return bad("List the actions to lend, or lend all of your authority.");
   if (!to) return bad("Choose when the delegation ends — every delegation has an end.");
@@ -491,7 +492,7 @@ export async function invalidateCacheAction(_prev: AuthzResult, fd: FormData): P
   const identity = await requireIdentity();
   if (!identity) return EXPIRED;
   const principalId = text(fd, "principal_id");
-  if (principalId && !UUID.test(principalId)) return bad("The principal ID must be a UUID.");
+  if (principalId && !isPrincipalId(principalId)) return bad("Enter a valid principal ID.");
   const reason = readReason(fd);
   if (typeof reason === "string") return bad(reason);
   const result = await invalidateAuthorizationCache({ identity, principalId: principalId || undefined, reason });
@@ -515,7 +516,7 @@ export async function issueJitAction(_prev: AuthzResult, fd: FormData): Promise<
   if (actions.some((a) => a.includes("*"))) return bad("Wildcards are not allowed — name each action.");
   if (!ticketRef || !reason || !resourceScope || !environment) return bad("Ticket, reason, resource and environment are all required.");
   if (!(hours > 0 && hours <= 8)) return bad("Duration must be more than 0 and at most 8 hours.");
-  if (principalId && !UUID.test(principalId)) return bad("The principal ID must be a UUID.");
+  if (principalId && !isPrincipalId(principalId)) return bad("Enter a valid principal ID.");
   const result = await issuePrivilegedSession({
     identity, principalId: principalId || undefined, requestedActions: actions, ticketRef, reason,
     durationSeconds: Math.round(hours * 3600), resourceScope, targetEnvironment: environment,
@@ -545,7 +546,7 @@ export async function issueBreakGlassAction(_prev: AuthzResult, fd: FormData): P
   if (actions.length === 0) return bad("List the actions needed.");
   if (actions.some((a) => a.includes("*"))) return bad("Wildcards are not allowed — name each action.");
   if (text(fd, "duration_minutes") && !(minutes > 0 && minutes <= 120)) return bad("Duration must be at most 120 minutes.");
-  if (principalId && !UUID.test(principalId)) return bad("The principal ID must be a UUID.");
+  if (principalId && !isPrincipalId(principalId)) return bad("Enter a valid principal ID.");
   const result = await issueBreakGlassSession({
     identity, principalId: principalId || undefined, incidentId, reason, requestedActions: actions,
     durationSeconds: minutes > 0 ? Math.round(minutes * 60) : undefined,
@@ -573,7 +574,7 @@ export async function openSupportSessionAction(_prev: AuthzResult, fd: FormData)
   if (consent !== "yes" && consent !== "no") return bad("State whether the organisation consented.");
   if (writes.some((a) => a.includes("*"))) return bad("Wildcards are not allowed — name each action.");
   if (text(fd, "duration_hours") && !(hours > 0 && hours <= 4)) return bad("Duration must be at most 4 hours.");
-  if (operator && !UUID.test(operator)) return bad("The operator ID must be a UUID.");
+  if (operator && !isPrincipalId(operator)) return bad("Enter a valid operator principal ID.");
   const result = await openSupportSession({
     identity, supportOperatorId: operator || undefined, ticketRef, purpose, tenantConsentObtained: consent === "yes",
     allowedActions: writes, allowBulkExport: fd.get("allow_bulk_export") === "on",
@@ -645,7 +646,7 @@ export async function sodEvaluateAction(_prev: AuthzResult, fd: FormData): Promi
   if (!identity) return EXPIRED;
   const actionType = text(fd, "action_type");
   const maker = text(fd, "maker_principal_id");
-  if (!actionType || !UUID.test(maker)) return bad("Enter the action and the maker's principal ID.");
+  if (!actionType || !isPrincipalId(maker)) return bad("Enter the action and the maker's principal ID.");
   const result = await evaluateSoD({
     identity, actionType, makerPrincipalId: maker,
     checkerPrincipalId: text(fd, "checker_principal_id") || undefined,
@@ -708,7 +709,7 @@ export async function delegatedAccessAction(_prev: AuthzResult, fd: FormData): P
   const legalEntityId = text(fd, "legal_entity_id") || identity.legalEntityId;
   const actionType = text(fd, "action_type");
   const delegator = text(fd, "delegator_principal_id");
-  if (!UUID.test(principalId)) return bad("Enter the person's principal ID.");
+  if (!isPrincipalId(principalId)) return bad("Enter the person's principal ID.");
   if (delegator && !actionType) return bad("Naming a lender needs an action too.");
   const result = await evaluateDelegatedAccess({
     identity, principalId, legalEntityId, actionType: actionType || undefined, delegatorPrincipalId: delegator || undefined,
@@ -726,7 +727,7 @@ export async function effectiveAccessAction(_prev: AuthzResult, fd: FormData): P
   const identity = await requireIdentity();
   if (!identity) return EXPIRED;
   const principalId = text(fd, "principal_id") || identity.principalId;
-  if (!UUID.test(principalId)) return bad("The principal ID must be a UUID.");
+  if (!isPrincipalId(principalId)) return bad("Enter a valid principal ID.");
   const result = await recomputeEffectiveAccess({ identity, principalId });
   if (!result.ok) return fail(result.error);
   const e = result.data;
@@ -848,7 +849,7 @@ export async function requestLimitAction(_prev: AuthzResult, fd: FormData): Prom
   const roleId = target === "role" ? text(fd, "role_id") : "";
   const authorityType = text(fd, "authority_type");
   const f = limitFields(fd);
-  if (target === "person" && !UUID.test(principalId)) return bad("Choose the person this limit is for.");
+  if (target === "person" && !isPrincipalId(principalId)) return bad("Choose the person this limit is for.");
   if (target === "role" && !roleId) return bad("Choose the role this limit is for.");
   if (!authorityType) return bad("Choose what the limit governs.");
   if (!f.upperLimit || !AMOUNT.test(f.upperLimit)) return bad("Enter the maximum amount, for example 25000.");
