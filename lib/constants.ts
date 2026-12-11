@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import {
+  LifeBuoy,
   LayoutDashboard,
   Scale,
   Percent,
@@ -415,6 +416,8 @@ export const NAV_SECTIONS: { title: string; icon: LucideIcon; items: typeof SECO
       { label: "Tasks & Approvals", href: "/admin/my-work/tasks", icon: ListChecks },
       { label: "Exceptions", href: "/admin/my-work/exceptions", icon: TriangleAlert },
       { label: "Assigned Actions", href: "/admin/my-work/assigned-actions", icon: UserCheck },
+      // Support agents' queue and working view (11 Dec 2026, self-service support).
+      { label: "Support Desk", href: "/admin/support", icon: LifeBuoy },
     ],
   },
   { title: "Identity, Scope & Foundation", icon: Fingerprint, items: DOMAIN_1_IDENTITY },

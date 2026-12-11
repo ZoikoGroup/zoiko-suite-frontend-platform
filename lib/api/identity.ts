@@ -326,6 +326,11 @@ export async function authenticate(
 export async function resolveIdentity(input: {
   request: ResolveRequest;
   callerIdentity: CallerIdentity;
+  /**
+   * Resolve under an approved support grant (11 Dec 2026): identity verifies
+   * it is the caller's, live and unrevoked, and names it in the envelope.
+   */
+  supportContextId?: string;
 }): Promise<ApiWriteResult<ResolveResponse>> {
   return apiPost<ResolveResponse>(
     "identityContext",
@@ -338,6 +343,7 @@ export async function resolveIdentity(input: {
         tenantId: input.callerIdentity.tenantId,
         legalEntityId: input.request.legal_entity_id,
       },
+      ...(input.supportContextId ? { extraHeaders: { "X-Support-Context-Id": input.supportContextId } } : {}),
     },
   );
 }
@@ -1366,7 +1372,13 @@ export function identityProblemCode(error: { body?: unknown }): string {
 // Support access tab); either of them can end it.
 
 /** One of my support requests, as the person helped (subject) or the helper. */
-export type MySupportRow = SupportRow & { my_role: "subject" | "helper"; requested_ttl_seconds?: number };
+export type MySupportRow = SupportRow & {
+  my_role: "subject" | "helper";
+  requested_ttl_seconds?: number;
+  /** The two people, by name (a support agent holds no principal read). */
+  subject_name?: string;
+  helper_name?: string;
+};
 
 export type SupportAgent = { principal_id: string; display_name: string; email?: string };
 
@@ -1396,4 +1408,22 @@ export function endMySupport(identity: CallerIdentity, supportContextId: string)
 /** GET /v1/me/support-agents: who the caller can ask for help. */
 export function listSupportAgents(identity: CallerIdentity): Promise<ApiResult<{ items: SupportAgent[] }>> {
   return apiGet<{ items: SupportAgent[] }>("identityContext", "/v1/me/support-agents", { identity });
+}
+
+/**
+ * GET /v1/principals/{id} with the caller's whole identity, envelope included.
+ * getPrincipal sends no envelope, so identity never sees a support grant; a
+ * support agent reading the person they help needs this one.
+ */
+export function getPrincipalAs(identity: CallerIdentity, principalId: string): Promise<ApiResult<Principal>> {
+  return apiGet<Principal>("identityContext", `/v1/principals/${encodeURIComponent(principalId)}`, { identity });
+}
+
+/** POST /v1/context/cache/refresh with the caller's whole identity, envelope included. */
+export function refreshContextCacheAs(identity: CallerIdentity): Promise<ApiWriteResult<RefreshCacheResponse>> {
+  const correlationId = crypto.randomUUID();
+  return apiPost<RefreshCacheResponse>("identityContext", "/v1/context/cache/refresh", { correlation_id: correlationId } as RefreshCacheRequest, {
+    identity,
+    correlationId,
+  });
 }

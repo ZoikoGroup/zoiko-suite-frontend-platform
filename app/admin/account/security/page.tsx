@@ -192,7 +192,7 @@ function supportRegister(rows: MySupportRow[], names: Map<string, string>, error
         search: `${r.ticket_ref} ${names.get(r.support_principal_id) ?? ""} ${r.justification}`,
         facets: { status: st.key },
         cells: [
-          <TwoLine key="h" primary={names.get(r.support_principal_id) || short(r.support_principal_id)} secondary="Support agent" />,
+          <TwoLine key="h" primary={r.helper_name || names.get(r.support_principal_id) || short(r.support_principal_id)} secondary="Support agent" />,
           <span key="w" className="text-[12px]">{SUPPORT_REASONS.find(([c]) => c === r.reason_code)?.[1] ?? r.reason_code}</span>,
           <Badge key="s" tone={st.tone}>
             {st.label}
@@ -250,7 +250,7 @@ function supportRegister(rows: MySupportRow[], names: Map<string, string>, error
         >
           <DrawerFacts
             items={[
-              { label: "Helper", value: names.get(r.support_principal_id) || r.support_principal_id },
+              { label: "Helper", value: r.helper_name || names.get(r.support_principal_id) || r.support_principal_id },
               { label: "What for", value: SUPPORT_REASONS.find(([c]) => c === r.reason_code)?.[1] ?? r.reason_code },
               { label: "Your description", value: r.justification },
               { label: "Approved by", value: r.approver_principal_id ? names.get(r.approver_principal_id) || r.approver_principal_id : "Not yet" },

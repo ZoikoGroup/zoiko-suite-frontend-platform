@@ -46,7 +46,7 @@ function json(body: unknown, status = 200): Response {
 }
 
 /** A fake identity-context-svc: token endpoint + resolve, with call counts. */
-function fakeIdentity(opts: { token?: () => Response | Promise<Response>; resolve?: () => Response } = {}) {
+function fakeIdentity(opts: { token?: () => Response | Promise<Response>; resolve?: (init?: RequestInit) => Response } = {}) {
   const calls = { token: [] as URLSearchParams[], resolve: 0 };
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -60,7 +60,7 @@ function fakeIdentity(opts: { token?: () => Response | Promise<Response>; resolv
     }
     if (url.endsWith("/v1/context/resolve")) {
       calls.resolve++;
-      if (opts.resolve) return opts.resolve();
+      if (opts.resolve) return opts.resolve(init);
       const exp = nowSeconds() + 300;
       return json({
         envelope_jwt: jwt({ exp, session_trust_posture: { session_context_id: "ctx-2" } }),
@@ -268,6 +268,70 @@ describe("renewSession", () => {
 
     expect(await renewSession(oidcSession({ refreshToken: undefined }))).toEqual({ ok: false, reason: "ended" });
     expect(calls.token).toHaveLength(0);
+  });
+});
+
+// A support agent working under a grant (11 Dec 2026): the envelope is resolved
+// with X-Support-Context-Id, and renewal keeps doing so while the grant is
+// live. Once identity refuses the grant (ended, expired), renewal drops it and
+// the agent carries on under their own access instead of being signed out.
+describe("renewSession under a support grant", () => {
+  const supportHeader = (init?: RequestInit) => new Headers(init?.headers).get("X-Support-Context-Id");
+  const envelope = () => {
+    const exp = nowSeconds() + 300;
+    return json({ envelope_jwt: jwt({ exp, support_context_id: "sup-1" }), session_context_id: "ctx-3", expires_at: exp });
+  };
+
+  it("keeps working under the grant while identity accepts it", async () => {
+    const seen: (string | null)[] = [];
+    fakeIdentity({ resolve: (init) => (seen.push(supportHeader(init)), envelope()) });
+
+    const outcome = await renewSession(oidcSession({ supportContextId: "sup-1", supportSubjectId: "P-PRIYA" }));
+
+    expect(seen).toEqual(["sup-1"]);
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    const decoded = decodeSession(outcome.cookie)!;
+    expect(decoded.supportContextId).toBe("sup-1");
+    expect(decoded.supportSubjectId).toBe("P-PRIYA");
+  });
+
+  it("drops an ended grant and keeps the person signed in", async () => {
+    const seen: (string | null)[] = [];
+    fakeIdentity({
+      resolve: (init) => {
+        seen.push(supportHeader(init));
+        return supportHeader(init)
+          ? json({ code: "BREAK_GLASS_REQUIRED", detail: "support context not found" }, 401)
+          : json({ envelope_jwt: jwt({ exp: nowSeconds() + 300 }), session_context_id: "ctx-4", expires_at: nowSeconds() + 300 });
+      },
+    });
+
+    const outcome = await renewSession(oidcSession({ supportContextId: "sup-1", supportSubjectId: "P-PRIYA" }));
+
+    expect(seen).toEqual(["sup-1", null]);
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    const decoded = decodeSession(outcome.cookie)!;
+    expect(decoded.supportContextId).toBeUndefined();
+    expect(decoded.supportSubjectId).toBeUndefined();
+    expect(decoded.sessionContextId).toBe("ctx-4");
+  });
+
+  it("drops an expired grant the same way", async () => {
+    fakeIdentity({
+      resolve: (init) =>
+        supportHeader(init)
+          ? json({ code: "BREAK_GLASS_EXPIRED", detail: "support context expired" }, 401)
+          : json({ envelope_jwt: jwt({ exp: nowSeconds() + 300 }), session_context_id: "ctx-5", expires_at: nowSeconds() + 300 }),
+    });
+    const outcome = await renewSession(oidcSession({ supportContextId: "sup-1", supportSubjectId: "P-PRIYA" }));
+    expect(outcome.ok && decodeSession(outcome.cookie)!.supportContextId).toBeUndefined();
+  });
+
+  it("still ends the session when identity refuses the person, not the grant", async () => {
+    fakeIdentity({ resolve: () => json({ code: "session_invalid", detail: "the session has ended" }, 401) });
+    expect(await renewSession(oidcSession({ supportContextId: "sup-1" }))).toEqual({ ok: false, reason: "ended" });
   });
 });
 

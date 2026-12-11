@@ -13,5 +13,11 @@ export default async function AdminLayout({ children }: { children: ReactNode })
     role: session?.role ?? "Platform Administrator",
   };
 
-  return <AdminShell user={user}>{children}</AdminShell>;
+  const support = session?.supportContextId ? { subjectName: session.supportSubjectName || "the person you are helping" } : null;
+
+  return (
+    <AdminShell user={user} support={support}>
+      {children}
+    </AdminShell>
+  );
 }

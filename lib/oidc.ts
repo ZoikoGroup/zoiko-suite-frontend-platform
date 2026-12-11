@@ -19,7 +19,7 @@
 
 import crypto from "crypto";
 import { REQUEST_TIMEOUT_MS, serviceUrl } from "@/lib/api/config";
-import { resolveIdentity } from "@/lib/api/identity";
+import { identityProblemCode, resolveIdentity } from "@/lib/api/identity";
 import {
   DEMO_IDENTITY,
   encodeSession,
@@ -329,21 +329,28 @@ export function readIdToken(
 
 export type EnvelopeResult =
   | { ok: true; envelopeJwt: string; sessionContextId?: string; expiresAt?: number }
-  | { ok: false; kind: "rejected" | "unavailable"; message: string };
+  | { ok: false; kind: "rejected" | "unavailable"; message: string; code?: string };
+
+/** identity-context-svc's refusals of a support grant at resolve (ended or expired). */
+export function isSupportGrantRefusal(code: string | undefined): boolean {
+  return code === "BREAK_GLASS_REQUIRED" || code === "BREAK_GLASS_EXPIRED";
+}
 
 /** Trade an access token for the signed identity envelope every service verifies. */
 export async function resolveEnvelope(
   accessToken: string,
   who: { principalId: string; tenantId: string; legalEntityId: string },
+  supportContextId?: string,
 ): Promise<EnvelopeResult> {
   const resolved = await resolveIdentity({
     request: { bearer_token: accessToken, legal_entity_id: who.legalEntityId, correlation_id: crypto.randomUUID() },
     callerIdentity: { principalId: who.principalId, tenantId: who.tenantId },
+    supportContextId,
   });
   if (!resolved.ok) {
     const status = resolved.error.status;
     const rejected = status !== undefined && status >= 400 && status < 500 && status !== 429;
-    return { ok: false, kind: rejected ? "rejected" : "unavailable", message: resolved.error.message };
+    return { ok: false, kind: rejected ? "rejected" : "unavailable", message: resolved.error.message, code: identityProblemCode(resolved.error) };
   }
   const claims = jwtPayload<{ exp?: number; session_trust_posture?: { session_context_id?: string } }>(
     resolved.data.envelope_jwt,
@@ -628,11 +635,15 @@ async function performRenewal(session: SessionPayload, refreshToken: string): Pr
   // spent token and end the session.
   const rotated: SessionPayload = { ...session, refreshToken: tokens.data.refresh_token ?? refreshToken };
 
-  const envelope = await resolveEnvelope(tokens.data.access_token, {
-    principalId: session.principalId,
-    tenantId: session.tenantId,
-    legalEntityId: session.legalEntityId,
-  });
+  const who = { principalId: session.principalId, tenantId: session.tenantId, legalEntityId: session.legalEntityId };
+  let envelope = await resolveEnvelope(tokens.data.access_token, who, session.supportContextId);
+  if (!envelope.ok && session.supportContextId && isSupportGrantRefusal(envelope.code)) {
+    // The grant ended or expired: carry on under the person's own access.
+    delete rotated.supportContextId;
+    delete rotated.supportSubjectId;
+    delete rotated.supportSubjectName;
+    envelope = await resolveEnvelope(tokens.data.access_token, who);
+  }
   if (!envelope.ok) {
     if (envelope.kind === "rejected") {
       console.warn("[session] envelope could not be re-resolved; the session has ended", {
