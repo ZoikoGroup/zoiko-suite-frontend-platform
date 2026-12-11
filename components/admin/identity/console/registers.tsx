@@ -58,6 +58,16 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
   DISABLED: { label: "Disabled", tone: "danger" },
 };
 
+/**
+ * The status the register shows. An active person whose password is locked
+ * after too many wrong tries reads "Locked": they cannot sign in until an
+ * administrator unlocks them (11 Dec 2026).
+ */
+function statusOf(p: PrincipalDetail): { label: string; tone: Tone } {
+  if (p.status === "ACTIVE" && p.password_locked) return { label: "Locked", tone: "danger" };
+  return STATUS[p.status] ?? { label: p.status, tone: "neutral" };
+}
+
 const TYPE: Record<string, string> = { HUMAN: "Person", SERVICE_ACCOUNT: "Service account", API_CLIENT: "API client" };
 
 function when(iso: string | null | undefined): string {
@@ -78,7 +88,7 @@ export function peopleRegister(data: IdentityData, ctx: Ctx, detail: PersonDetai
   const rows: Row[] = data.principals.rows.map((p) => {
     const s = sessions.get(p.principal_id);
     const e = events.get(p.principal_id);
-    const st = STATUS[p.status] ?? { label: p.status, tone: "neutral" as Tone };
+    const st = statusOf(p);
     const last = [s?.issued_at, e?.occurred_at].filter(Boolean).sort().pop();
     return {
       id: p.principal_id,
@@ -164,7 +174,7 @@ function PersonDrawer({
   query: Query;
 }) {
   const pane = links.pane || "effective";
-  const st = STATUS[p.status] ?? { label: p.status, tone: "neutral" as Tone };
+  const st = statusOf(p);
   const live = data.sessions.rows.filter((s) => s.principal_id === p.principal_id && s.state === "ACTIVE");
   const s = live[0];
   const self = p.principal_id === ctx.me;
@@ -234,6 +244,24 @@ function PersonDrawer({
             ]}
           />
         </div>
+        {!self && human && p.status === "ACTIVE" && p.password_locked && (
+          // Locked after too many wrong passwords: only an administrator lifts
+          // it. Offered only when the list says so; the person still needs
+          // their correct password afterwards.
+          <div className="pt-3 [&>button]:w-full">
+            <ActionDialog
+              label="Unlock account"
+              tone="accent"
+              title={`Unlock ${p.display_name}'s account`}
+              description="Their password was locked after too many wrong tries. Unlocking lets them sign in again with their correct password. Confirm it is really them first: whoever typed the wrong passwords may not be the account's owner. Needs your own fresh second factor."
+              action={identityCommand}
+              refreshOnClose
+              hidden={{ command: "password_unlock", id: p.principal_id }}
+              submitLabel="Unlock account"
+              reasons="unlock"
+            />
+          </div>
+        )}
         {!self && human && p.status === "ACTIVE" && (
           // A lone button (Merge without a factor to reset, or the reset with no
           // merge candidate) spans the drawer, like the actions below it.

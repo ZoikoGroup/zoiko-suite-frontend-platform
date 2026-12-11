@@ -980,6 +980,7 @@ export async function stepUp(
 //   GET  /v1/federation/connections             (404 when federation is off)
 //   POST /v1/context/support/{id}/approve       (named approver, If-Match)
 //   POST /v1/principals/{id}/mfa/reset          (step-up)
+//   POST /v1/principals/{id}/password/unlock    (step-up)
 
 /** One page of a console list. next_cursor is absent on the last page. */
 export type Page<T> = { items: T[]; next_cursor?: string; page_size: number };
@@ -1003,6 +1004,11 @@ export type PrincipalDetail = {
   updated_at: string;
   /** From the principals list: an active TOTP factor or passkey. Absent elsewhere. */
   has_second_factor?: boolean;
+  /**
+   * From the principals list: the password is locked after too many wrong
+   * tries and holds until an administrator unlocks it (11 Dec 2026).
+   */
+  password_locked?: boolean;
 };
 
 export type SessionSummary = {
@@ -1317,6 +1323,20 @@ export function resetPrincipalMfa(
   purpose: string,
 ): Promise<ApiWriteResult<{ principal_id: string; factors_retired: number }>> {
   return apiPost("identityContext", `/v1/principals/${encodeURIComponent(principalId)}/mfa/reset`, { reason_code: reasonCode, purpose }, { identity });
+}
+
+/**
+ * Lift the lock that too many wrong passwords put on another person's password
+ * (step-up, IDENTITY_PASSWORD_UNLOCK, never yourself). `unlocked` is false
+ * when nothing was locked.
+ */
+export function unlockPrincipalPassword(
+  identity: CallerIdentity,
+  principalId: string,
+  reasonCode: string,
+  purpose: string,
+): Promise<ApiWriteResult<{ principal_id: string; unlocked: boolean }>> {
+  return apiPost("identityContext", `/v1/principals/${encodeURIComponent(principalId)}/password/unlock`, { reason_code: reasonCode, purpose }, { identity });
 }
 
 export function mergeSubjects(

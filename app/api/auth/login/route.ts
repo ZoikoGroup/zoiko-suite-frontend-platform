@@ -50,6 +50,7 @@ import {
   type OidcConfig,
 } from "@/lib/oidc";
 import { beginPasswordSignIn, continueWithCode, type PasswordSignInOutcome } from "@/lib/oidc-password";
+import { passwordRefusal } from "@/lib/sign-in-refusal";
 import { firebaseAuthMode } from "@/lib/firebase/session";
 
 type LoginBody = { email?: unknown; password?: unknown; code?: unknown };
@@ -98,22 +99,6 @@ export async function POST(request: NextRequest) {
 
 // ─── Through the identity service's authorization-code login ────────────────
 
-const REFUSALS: Record<string, { status: number; error: string }> = {
-  invalid_credentials: { status: 401, error: "Invalid email or password." },
-  invalid_code: { status: 401, error: "That code wasn't accepted. Enter the current code from your authenticator app." },
-  throttled: { status: 429, error: "Too many sign-in attempts. Wait a few minutes and try again." },
-  passkey_required: {
-    status: 409,
-    error: "This account signs in with a passkey, which this form can't use. Continue on the identity sign-in page.",
-  },
-  mfa_not_enrolled: {
-    status: 403,
-    error: "Your organisation requires two-step verification and none is set up for this account. Contact your administrator.",
-  },
-  not_interactive: { status: 403, error: "This account can't sign in interactively." },
-  expired: { status: 400, error: "That sign-in took too long. Enter your email and password again." },
-};
-
 async function oidcLogin(request: NextRequest, cfg: OidcConfig, body: LoginBody | null): Promise<NextResponse> {
   const code = typeof body?.code === "string" ? body.code.replace(/\s+/g, "") : "";
   const email = typeof body?.email === "string" ? body.email.trim() : "";
@@ -122,7 +107,7 @@ async function oidcLogin(request: NextRequest, cfg: OidcConfig, body: LoginBody 
   let outcome: PasswordSignInOutcome;
   if (code) {
     const tx = decodeLoginTransaction(request.cookies.get(LOGIN_TX_COOKIE)?.value);
-    if (!tx) return withTx(NextResponse.json({ ...REFUSALS.expired, restart: true }, { status: 400 }), null);
+    if (!tx) return withTx(NextResponse.json({ error: passwordRefusal("expired").error, restart: true }, { status: 400 }), null);
     outcome = await continueWithCode(cfg, tx, code);
   } else {
     if (!email || !password) {
@@ -164,7 +149,9 @@ async function oidcLogin(request: NextRequest, cfg: OidcConfig, body: LoginBody 
           return withTx(localSession(known, "not_in_identity"), null);
         }
       }
-      const refusal = REFUSALS[outcome.reason] ?? REFUSALS.invalid_credentials;
+      // A locked account is never let in locally: account_locked is not
+      // invalid_credentials, so the fallback above does not apply to it.
+      const { status, ...refusal } = passwordRefusal(outcome.reason, outcome.attemptsLeft);
       const extra =
         outcome.reason === "passkey_required"
           ? { identityPage: "/api/auth/oidc/start?redirect=%2Fadmin" }
@@ -172,7 +159,7 @@ async function oidcLogin(request: NextRequest, cfg: OidcConfig, body: LoginBody 
             ? { restart: true }
             : {};
       return withTx(
-        NextResponse.json({ error: refusal.error, ...extra }, { status: refusal.status }),
+        NextResponse.json({ ...refusal, ...extra }, { status }),
         outcome.reason === "invalid_code" ? (outcome.tx ?? null) : null,
       );
     }

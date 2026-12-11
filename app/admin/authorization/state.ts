@@ -77,6 +77,14 @@ export const REASONS = {
     ["ADMIN_REVOKE", "Ended by an administrator"],
     ["RISK_ESCALATION", "Risk or security concern"],
   ],
+  // Lifting a password lock (11 Dec 2026). Confirm it is really them first:
+  // whoever typed the wrong passwords may not be the account's owner.
+  unlock: [
+    ["IDENTITY_CONFIRMED", "Confirmed it is them (helpdesk check)"],
+    ["MISTYPED_PASSWORD", "They mistyped their password"],
+    ["ERROR_CORRECTION", "Correcting a mistake"],
+    ["OTHER", "Other (explain in the note)"],
+  ],
 } as const;
 
 export type ReasonSet = keyof typeof REASONS;

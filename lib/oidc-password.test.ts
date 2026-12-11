@@ -13,9 +13,9 @@ function jwt(payload: Record<string, unknown>): string {
   return `${b64({ alg: "RS256" })}.${b64(payload)}.c2ln`;
 }
 
-const loginPage = (pending: string, csrf: string, error = "") =>
+const loginPage = (pending: string, csrf: string, error = "", attrs = "") =>
   `<form method="post" action="/oauth2/login"><input type="hidden" name="pending" value="${pending}">` +
-  `<input type="hidden" name="csrf" value="${csrf}"></form>${error ? `<p class="err" role="alert">${error}</p>` : ""}`;
+  `<input type="hidden" name="csrf" value="${csrf}"></form>${error ? `<p class="err" role="alert"${attrs}>${error}</p>` : ""}`;
 const mfaPage = (pending: string, csrf: string, error = "") =>
   `<form method="post" action="/oauth2/login/mfa" autocomplete="off"><input type="hidden" name="pending" value="${pending}">` +
   `<input type="hidden" name="csrf" value="${csrf}"></form>${error ? `<p class="err" role="alert">${error}</p>` : ""}`;
@@ -32,7 +32,7 @@ const enrolPage = (pending: string, csrf: string, withSecret: boolean, error = "
   `<input type="hidden" name="csrf" value="${csrf}"></form>${error ? `<p class="err" role="alert">${error}</p>` : ""}`;
 
 /** A fake identity-context-svc hosted login, token endpoint and resolve. */
-function fakeIdentity(opts: { password?: string; totp?: string; enrol?: string } = {}) {
+function fakeIdentity(opts: { password?: string; totp?: string; enrol?: string; refusal?: { error: string; attrs: string } } = {}) {
   const password = opts.password ?? "right";
   let authorize: URLSearchParams | null = null;
   const seen: { path: string; cookie: string | null; form: URLSearchParams }[] = [];
@@ -58,7 +58,8 @@ function fakeIdentity(opts: { password?: string; totp?: string; enrol?: string }
           return new Response(loginPage("p-1", "c-1"), { status: 200 });
         case "/oauth2/login":
           if (form.get("password") !== password) {
-            return new Response(loginPage("p-1", "c-1", "Sign-in failed. Check your details and try again."), { status: 401 });
+            const r = opts.refusal ?? { error: "Wrong email or password. Try again.", attrs: "" };
+            return new Response(loginPage("p-1", "c-1", r.error, r.attrs), { status: 401 });
           }
           if (opts.enrol) return new Response(enrolPage("p-1", "c-1", true), { status: 200 });
           return opts.totp ? new Response(mfaPage("p-1", "c-1"), { status: 200 }) : redirectWithCode();
@@ -138,6 +139,34 @@ describe("console-form sign-in through the identity service", () => {
     const outcome = await beginPasswordSignIn(oidcConfig()!, ORIGIN, "admin@zoikosuite.com", "wrong");
 
     expect(outcome).toEqual({ kind: "refused", reason: "invalid_credentials" });
+  });
+
+  // Decided 11 Dec 2026: the 3rd and 4th wrong passwords warn how many tries
+  // are left; the 5th locks the account until an administrator unlocks it.
+  it("passes on how many tries are left before the lock", async () => {
+    fakeIdentity({
+      refusal: {
+        error: "Wrong email or password. You have 1 try left before your account is locked.",
+        attrs: ' data-attempts-left="1"',
+      },
+    });
+
+    const outcome = await beginPasswordSignIn(oidcConfig()!, ORIGIN, "admin@zoikosuite.com", "wrong");
+
+    expect(outcome).toEqual({ kind: "refused", reason: "invalid_credentials", attemptsLeft: 1 });
+  });
+
+  it("reports a locked account as locked", async () => {
+    fakeIdentity({
+      refusal: {
+        error: "Your account is locked after too many wrong passwords. Contact your administrator.",
+        attrs: ' data-account-locked="true"',
+      },
+    });
+
+    const outcome = await beginPasswordSignIn(oidcConfig()!, ORIGIN, "admin@zoikosuite.com", "right-but-locked");
+
+    expect(outcome).toEqual({ kind: "refused", reason: "account_locked" });
   });
 
   it("asks for the two-step code, refuses a wrong one, and signs in with the right one", async () => {

@@ -37,6 +37,8 @@ const CSRF_COOKIE = "zoiko_login_csrf";
 
 export type RefusalReason =
   | "invalid_credentials"
+  /** Too many wrong passwords: locked until an administrator unlocks it (11 Dec 2026). */
+  | "account_locked"
   | "invalid_code"
   | "throttled"
   | "passkey_required"
@@ -54,7 +56,11 @@ export type PasswordSignInOutcome =
    * the first code from the app. Nothing is signed in until that code works.
    */
   | { kind: "enrol"; tx: LoginTransaction; secret: string; otpauthUri: string }
-  | { kind: "refused"; reason: RefusalReason; tx?: LoginTransaction }
+  /**
+   * `attemptsLeft` is set on a wrong password only when the identity service
+   * warns (2 or 1 tries left before the lock), never on the first tries.
+   */
+  | { kind: "refused"; reason: RefusalReason; tx?: LoginTransaction; attemptsLeft?: number }
   | { kind: "unavailable" }
   | { kind: "failed"; error: "signin_failed" | "context_unresolved" };
 
@@ -172,7 +178,15 @@ async function submit(
   if (/none is enrolled/i.test(text)) return { kind: "refused", reason: "mfa_not_enrolled" };
   if (/cannot sign in interactively/i.test(text)) return { kind: "refused", reason: "not_interactive" };
   if (/start again|expired/i.test(text)) return { kind: "refused", reason: "expired" };
-  if (res.status === 401 || /sign-in failed/i.test(text)) return { kind: "refused", reason: "invalid_credentials" };
+  // The page marks a lock and a warning on its error line (identity-context-svc
+  // internal/oidc explainRefusal); the plain refusal carries neither.
+  if (attrValue(html, "data-account-locked") === "true") return { kind: "refused", reason: "account_locked" };
+  if (res.status === 401 || /sign-in failed|wrong email or password/i.test(text)) {
+    const left = Number(attrValue(html, "data-attempts-left"));
+    return Number.isInteger(left) && left > 0
+      ? { kind: "refused", reason: "invalid_credentials", attemptsLeft: left }
+      : { kind: "refused", reason: "invalid_credentials" };
+  }
 
   console.warn("[login] identity service answered the sign-in unexpectedly", { status: res.status, text });
   return { kind: "failed", error: "signin_failed" };
@@ -221,7 +235,7 @@ function attrValue(html: string, name: string): string | undefined {
 
 /** The hosted page's error line, if it shows one. */
 function errorText(html: string): string | undefined {
-  const raw = html.match(/<p class="err" role="alert">([\s\S]*?)<\/p>/)?.[1] ?? html.match(/<p>([\s\S]*?)<\/p>/)?.[1];
+  const raw = html.match(/<p class="err" role="alert"[^>]*>([\s\S]*?)<\/p>/)?.[1] ?? html.match(/<p>([\s\S]*?)<\/p>/)?.[1];
   return raw
     ?.replace(/&#39;/g, "'")
     .replace(/&#34;|&quot;/g, '"')

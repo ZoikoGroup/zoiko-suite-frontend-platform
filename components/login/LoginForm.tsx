@@ -195,6 +195,10 @@ type LoginResponse = {
   qrSvg?: string;
   /** The sign-in state expired; go back to email and password. */
   restart?: boolean;
+  /** A wrong password with a warning due: tries left before the lock (11 Dec 2026). */
+  attemptsLeft?: number;
+  /** Too many wrong passwords: locked until an administrator unlocks it. */
+  locked?: boolean;
   /** The account needs the identity service's own page (passkey, SSO). */
   identityPage?: string;
   /** Firebase: the email is not verified yet; offer to send the link again. */
@@ -229,6 +233,9 @@ export function LoginForm({ redirectTo = "/admin", notice, initialView = "login"
   const [identityPage, setIdentityPage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A "tries left" warning shows in amber; every other refusal, the lock
+  // included, in red.
+  const [errorTone, setErrorTone] = useState<"error" | "notice">("error");
   const [shake, setShake] = useState(false);
   const [info, setInfo] = useState<string | null>(null);
   // A registered account whose email is not verified yet: the refusal offers to send
@@ -292,8 +299,9 @@ export function LoginForm({ redirectTo = "/admin", notice, initialView = "login"
     document.getElementById(`login-tab-${TABS[to].view}`)?.focus();
   }
 
-  function fail(message: string) {
+  function fail(message: string, tone: "error" | "notice" = "error") {
     setError(message);
+    setErrorTone(tone);
     setShake(true);
     setTimeout(() => setShake(false), 400);
     setLoading(false);
@@ -414,7 +422,7 @@ export function LoginForm({ redirectTo = "/admin", notice, initialView = "login"
           if (email.trim()) params.set("login_hint", email.trim());
           setIdentityPage(`${data.identityPage.split("?")[0]}?${params.toString()}`);
         }
-        fail(data?.error ?? "Unable to sign in. Please try again.");
+        fail(data?.error ?? "Unable to sign in. Please try again.", data?.attemptsLeft ? "notice" : "error");
         return;
       }
 
@@ -425,6 +433,7 @@ export function LoginForm({ redirectTo = "/admin", notice, initialView = "login"
       window.location.assign(redirectTo);
     } catch {
       setError("Network error — please try again.");
+      setErrorTone("error");
       setLoading(false);
     }
   }
@@ -582,7 +591,7 @@ export function LoginForm({ redirectTo = "/admin", notice, initialView = "login"
         {info && !error && <Banner kind="info">{info}</Banner>}
 
         {error && (
-          <Banner kind="error">
+          <Banner kind={errorTone}>
             {error}
             {unverified && (
               <>

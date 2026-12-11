@@ -24,6 +24,7 @@ import {
   resetPrincipalMfa,
   revokeSupportContext,
   setPrincipalStatus,
+  unlockPrincipalPassword,
   type InvalidationReason,
   type PrincipalStatus,
 } from "@/lib/api/identity";
@@ -147,6 +148,15 @@ export async function identityCommand(_prev: AuthzResult, fd: FormData): Promise
         message:
           "Second factor removed and every session they held has ended. At their next sign-in they must set up a new authenticator before anything else.",
       };
+    }
+    case "password_unlock": {
+      const code = text(fd, "reason_code");
+      if (!code) return { status: "error", message: "Choose a reason." };
+      const r = await unlockPrincipalPassword(me, id, code, text(fd, "reason_note") || "Password unlocked from the Identity Context console");
+      if (!r.ok) return fail(r.error);
+      return r.data?.unlocked
+        ? { status: "done", message: "Unlocked. They can sign in with their password now." }
+        : { status: "done", message: "Not locked: their password was not locked. Nothing changed." };
     }
     case "merge": {
       const [duplicate, dupVersionText] = text(fd, "duplicate").split("|");
