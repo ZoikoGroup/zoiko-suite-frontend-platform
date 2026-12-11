@@ -66,8 +66,8 @@ describe("summarize", () => {
     const services = REGISTER_DOMAINS.flatMap((d) => d.services.map((x) => svc(x.service, d.key, null, "unconfigured")));
     const s = summarize(REGISTER_DOMAINS, services);
     expect(s.domains).toBe(13);
-    expect(s.assigned).toBe(91);
+    expect(s.assigned).toBe(92); // 91 in the design's cards + workforce-console-svc (see OWNERS)
     expect(s.unassigned).toBe(11);
-    expect(s.services).toBe(102);
+    expect(s.services).toBe(103);
   });
 });

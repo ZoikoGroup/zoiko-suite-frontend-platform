@@ -55,7 +55,9 @@ const OWNERS: Record<string, DomainOwner[]> = {
   governance: [{ name: "Shashi", services: 7 }],
   "evidence-audit": [{ name: "Rohit", services: 9 }],
   finance: [{ name: "Rohit", services: 9 }],
-  "payroll-workforce": [{ name: "Shashi", services: 12 }],
+  // The design's card lists 12. workforce-console-svc was added to this domain after the card (main, domain-health.ts), so it is counted
+  // under the domain's owner here; whether the design's owner accepts it is to be confirmed (it is not a design-assigned service).
+  "payroll-workforce": [{ name: "Shashi", services: 13 }],
   "legal-commercial": [{ name: "Vasu", services: 11 }],
   "tax-compliance": [{ name: "Vasu", services: 9 }],
   intelligence: [{ name: "Vasu", services: 7 }],
