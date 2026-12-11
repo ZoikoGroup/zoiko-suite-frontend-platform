@@ -90,6 +90,11 @@ npm run dev
 Sign in at http://localhost:3000/login with the demo credentials in
 [lib/auth.ts](lib/auth.ts).
 
+**Unit tests:** `npx vitest run`. On Windows, if every file fails at its first
+`describe` with *Cannot read properties of undefined (reading 'config')*, run
+`npx vitest run --pool=vmThreads`: the shell's lower-case drive letter
+(`c:\…`) and Node's (`C:\…`) can load vitest twice under the default pools.
+
 ## What is wired to a live service
 
 | Page | Service | Endpoint coverage |
@@ -102,6 +107,7 @@ Sign in at http://localhost:3000/login with the demo credentials in
 | Commercial Ops | purchase-order-svc | **5/5** — list, get, issue, amend, close |
 | Legal & Contracts | contract-lifecycle-svc | **8/8** — list, get, versions, create, revise, submit, activate, terminate |
 | Settings | configuration-feature-flag-svc | **6/6** — flags and config: list, get, upsert each |
+| Platform → Services Control Center | every registered service | readiness (`/readyz`) of each service, probed per request; domains, owners and release state from the register in [lib/api/service-register.ts](lib/api/service-register.ts) |
 
 The remaining domain pages (Finance, Payroll, HR, Tax, Compliance) are still
 placeholders.

@@ -303,6 +303,20 @@ export function serviceUrl(service: ServiceName): string {
 }
 
 /**
+ * The local port a service is registered on (its DEFAULTS address), or null when
+ * the address carries none. This is the registry's port, not a live reading: an
+ * environment override (ZOIKO_*_URL) may point the service elsewhere.
+ */
+export function servicePort(service: ServiceName): number | null {
+  try {
+    const port = new URL(DEFAULTS[service]).port;
+    return port ? Number(port) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The local port of every registered service. The developer dispatch routes
  * accept only these, so they cannot be pointed at an arbitrary local port.
  */

@@ -330,3 +330,35 @@ export async function readDomainHealth(): Promise<{ domains: DomainReading[]; ch
 
   return { domains, checkedAt };
 }
+
+/**
+ * Probe any list of dependencies the way readDomainHealth does: each distinct
+ * readiness URL once, an unaddressed dependency "unconfigured" (never up or
+ * down), and every service that shares a base address named on each probe.
+ * The Services Control Center uses this for services outside the eleven
+ * brief domains (Privacy, Payments & Procure-to-Pay).
+ */
+export async function probeDependencies(deps: Dependency[]): Promise<{ probes: Probe[]; checkedAt: string }> {
+  const urls = new Map<string, Set<string>>();
+  const targets = new Set<string>();
+  const targetOf = (dep: Dependency) => `${serviceUrl(dep.key!)}${dep.readyPath ?? "/readyz"}`;
+  for (const dep of deps) {
+    if (!dep.key) continue;
+    const url = serviceUrl(dep.key);
+    if (!urls.has(url)) urls.set(url, new Set());
+    urls.get(url)!.add(dep.service);
+    targets.add(targetOf(dep));
+  }
+  const answers = new Map(await Promise.all([...targets].map(async (t) => [t, await probe(t)] as const)));
+  const probes = deps.map((dep): Probe => {
+    if (!dep.key) return { ...dep, state: "unconfigured", sharedWith: [] };
+    const target = targetOf(dep);
+    return {
+      ...dep,
+      url: target,
+      ...answers.get(target)!,
+      sharedWith: [...(urls.get(serviceUrl(dep.key)) ?? [])].filter((s) => s !== dep.service),
+    };
+  });
+  return { probes, checkedAt: new Date().toISOString() };
+}

@@ -12,6 +12,7 @@ import {
   CircleDollarSign,
   BrainCircuit,
   LayoutGrid,
+  Network,
   FileArchive,
   Snowflake,
   Users,
@@ -513,6 +514,9 @@ export const NAV_SECTIONS: { title: string; icon: LucideIcon; items: typeof SECO
     icon: Settings2,
     items: [
       { label: "Business Domains", href: "/admin/platform", icon: LayoutGrid },
+      // Every domain and service with its owner, port and live readiness
+      // (Architecture & Services Control Center design v2.2).
+      { label: "Services Control Center", href: "/admin/platform/control-center", icon: Network },
       { label: "Service Inputs", href: "/admin/service-inputs", icon: Sliders },
     ],
   },
