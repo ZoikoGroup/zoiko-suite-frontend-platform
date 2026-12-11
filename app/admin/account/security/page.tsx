@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Fingerprint, KeyRound, LockKeyhole, ShieldCheck, Smartphone } from "lucide-react";
+import { Fingerprint, KeyRound, LifeBuoy, LockKeyhole, ShieldCheck, Smartphone } from "lucide-react";
 import { PageHeader } from "@/components/admin/shared";
 import {
   BarList,
@@ -26,8 +26,21 @@ import { SessionChip } from "@/components/admin/authorization/console/SessionChi
 import { AddPasskeyButton, SetUpAuthenticatorButton } from "@/components/admin/account/SecurityControls";
 import { identityProblem } from "@/components/admin/identity/console/registers";
 import { ago } from "@/components/admin/identity/console/data";
-import { securityCommand } from "../actions";
-import { listAuthenticationEvents, listMfaFactors, listPasskeys, type AuthenticationEvent, type MfaFactor, type Passkey } from "@/lib/api/identity";
+import { securityCommand, supportCommand } from "../actions";
+import { SelectField, TextArea } from "@/components/admin/authorization/ui";
+import { SUPPORT_DURATIONS, SUPPORT_REASONS, endedBy, supportStatus } from "@/lib/support-access";
+import {
+  listAuthenticationEvents,
+  listMfaFactors,
+  listMySupport,
+  listPasskeys,
+  listSupportAgents,
+  type AuthenticationEvent,
+  type MfaFactor,
+  type MySupportRow,
+  type Passkey,
+  type SupportAgent,
+} from "@/lib/api/identity";
 import type { ApiError } from "@/lib/api/client";
 import { currentSession } from "@/lib/authz-inbox";
 import type { SessionPayload } from "@/lib/auth";
@@ -41,6 +54,7 @@ const STEP_UP_WINDOW_SECONDS = 15 * 60;
 const TABS = [
   { key: "factors", label: "Second factors" },
   { key: "signins", label: "Recent sign-ins" },
+  { key: "support", label: "Support requests" },
 ] as const;
 type TabKey = (typeof TABS)[number]["key"];
 
@@ -160,6 +174,124 @@ function factorsRegister(factors: MfaFactor[], passkeys: Map<string, Passkey>, e
   };
 }
 
+// ── Support requests (11 Dec 2026) ───────────────────────────────────────────
+
+/** The person's own requests for help: who helps, the state, and End access. */
+function supportRegister(rows: MySupportRow[], names: Map<string, string>, error: ApiError | null, now: number, me: string): RegisterSpec {
+  const mine = rows.filter((r) => r.my_role === "subject");
+  return {
+    base: BASE,
+    noun: "requests",
+    idColumn: "Ticket",
+    columns: [{ label: "Helper" }, { label: "What for" }, { label: "Status" }, { label: "Asked" }, { label: "Ends" }],
+    rows: mine.map((r) => {
+      const st = supportStatus(r, now);
+      return {
+        id: r.support_context_id,
+        idLabel: r.ticket_ref,
+        search: `${r.ticket_ref} ${names.get(r.support_principal_id) ?? ""} ${r.justification}`,
+        facets: { status: st.key },
+        cells: [
+          <TwoLine key="h" primary={names.get(r.support_principal_id) || short(r.support_principal_id)} secondary="Support agent" />,
+          <span key="w" className="text-[12px]">{SUPPORT_REASONS.find(([c]) => c === r.reason_code)?.[1] ?? r.reason_code}</span>,
+          <Badge key="s" tone={st.tone}>
+            {st.label}
+          </Badge>,
+          <span key="a" className="text-[12px] text-slate-500">{ago(r.granted_at, now)}</span>,
+          <span key="e" className="text-[12px] text-slate-500">{st.key === "ACTIVE" ? formatDateTime(r.expires_at) : "—"}</span>,
+        ],
+      };
+    }),
+    filters: [
+      {
+        name: "status",
+        allLabel: "All states",
+        options: [["PENDING_APPROVAL", "Awaiting approval"], ["ACTIVE", "Active"], ["ENDED", "Ended"], ["EXPIRED", "Expired"]],
+      },
+    ],
+    searchPlaceholder: "Search ticket, helper or description",
+    empty: "You have not asked for help. Use Get support to ask a support agent to look at your account.",
+    error,
+    what: "support requests",
+    problem: identityProblem("support requests"),
+    drawer: (id, links) => {
+      const r = mine.find((x) => x.support_context_id === id);
+      if (!r) return null;
+      const st = supportStatus(r, now);
+      const live = st.key === "ACTIVE" || st.key === "PENDING_APPROVAL";
+      return (
+        <DetailDrawer
+          heading="Support request"
+          closeHref={links.close}
+          icon={LifeBuoy}
+          title={`Ticket ${r.ticket_ref}`}
+          subtitle={r.support_context_id}
+          status={st}
+          actions={
+            live ? (
+              <ActionDialog
+                label="End access"
+                tone="danger"
+                title="End this support access"
+                description={
+                  st.key === "ACTIVE"
+                    ? "Your helper stops seeing your records at once."
+                    : "The request is withdrawn; nobody can approve it any more."
+                }
+                action={supportCommand}
+                refreshOnClose
+                hidden={{ command: "support_end", id: r.support_context_id }}
+                submitLabel="End access"
+              />
+            ) : (
+              <DrawerNote>{endedBy(r, me) || "This access has ended."}</DrawerNote>
+            )
+          }
+        >
+          <DrawerFacts
+            items={[
+              { label: "Helper", value: names.get(r.support_principal_id) || r.support_principal_id },
+              { label: "What for", value: SUPPORT_REASONS.find(([c]) => c === r.reason_code)?.[1] ?? r.reason_code },
+              { label: "Your description", value: r.justification },
+              { label: "Approved by", value: r.approver_principal_id ? names.get(r.approver_principal_id) || r.approver_principal_id : "Not yet" },
+              { label: st.key === "PENDING_APPROVAL" ? "Asked" : "Started", value: formatDateTime(r.granted_at) },
+              { label: "Ends", value: st.key === "ACTIVE" ? formatDateTime(r.expires_at) : "—" },
+              ...(r.revoked_at ? [{ label: "Ended", value: `${formatDateTime(r.revoked_at)} · ${endedBy(r, me)}` }] : []),
+              { label: "What your helper may do", value: "Read your profile, sessions and sign-in history, and refresh your access cache. Nothing else, and only until it ends." },
+            ]}
+          />
+        </DetailDrawer>
+      );
+    },
+  };
+}
+
+/** Get support: ask a support agent to look at your account. */
+function GetSupportButton({ agents }: { agents: SupportAgent[] }) {
+  return (
+    <ActionDialog
+      label="Get support"
+      icon={<LifeBuoy className="h-4 w-4" />}
+      tone="secondary"
+      title="Ask for support"
+      description="A support agent you choose can read your profile, sessions and sign-in history for the time you pick, after an administrator approves. They never sign in as you, and you can end it at any time."
+      action={supportCommand}
+      refreshOnClose
+      hidden={{ command: "support_request" }}
+      submitLabel="Send request"
+    >
+      {agents.length === 0 ? (
+        <p className="text-[13px] text-amber-700 dark:text-amber-300">No support agents are available. Ask your administrator to give someone the Support agent role.</p>
+      ) : (
+        <SelectField name="helper" label="Who should help you" options={agents.map((a) => [a.principal_id, a.email ? `${a.display_name} (${a.email})` : a.display_name] as const)} />
+      )}
+      <SelectField name="reason" label="What do you need help with" options={SUPPORT_REASONS} />
+      <TextArea name="justification" label="Describe the problem" minLength={20} placeholder="At least 20 characters, for example: I cannot open the Payments page since yesterday." />
+      <SelectField name="duration" label="How long may they look" options={SUPPORT_DURATIONS} defaultValue="3600" />
+    </ActionDialog>
+  );
+}
+
 const EVENT: Record<string, string> = {
   LOGIN: "Sign-in",
   FAILED_LOGIN: "Failed sign-in",
@@ -242,11 +374,16 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
 
   const now = requestTime();
   const caller = current.identity as typeof current.identity & { principalId: string; tenantId: string };
-  const [factorsRead, passkeysRead, eventsRead] = await Promise.all([
+  const [factorsRead, passkeysRead, eventsRead, supportRead, agentsRead] = await Promise.all([
     listMfaFactors(caller),
     listPasskeys(caller),
     listAuthenticationEvents(caller, { principalId: caller.principalId, pageSize: 50 }),
+    listMySupport(caller),
+    listSupportAgents(caller),
   ]);
+  const supportRows = supportRead.ok ? supportRead.data.items : [];
+  const agents = agentsRead.ok ? agentsRead.data.items : [];
+  const names = new Map(agents.map((a) => [a.principal_id, a.display_name]));
   const factors = factorsRead.ok ? factorsRead.data.factors : [];
   const passkeys = new Map((passkeysRead.ok ? passkeysRead.data.passkeys : []).map((p) => [p.credential_id, p]));
   const events = eventsRead.ok ? eventsRead.data.items : [];
@@ -276,7 +413,12 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
   for (const e of events.filter((x) => x.outcome === "SUCCESS")) byLevel.set(e.assurance_level || "—", (byLevel.get(e.assurance_level || "—") ?? 0) + 1);
   const succeeded = [...byLevel.values()].reduce((a, b) => a + b, 0);
 
-  const spec = tab === "signins" ? signinsRegister(events, eventsRead.ok ? null : eventsRead.error, now) : factorsRegister(factors, passkeys, factorsErr, now);
+  const spec =
+    tab === "signins"
+      ? signinsRegister(events, eventsRead.ok ? null : eventsRead.error, now)
+      : tab === "support"
+        ? supportRegister(supportRows, names, supportRead.ok ? null : supportRead.error, now, caller.principalId)
+        : factorsRegister(factors, passkeys, factorsErr, now);
   const unread = (v: number | string) => (factorsErr ? "—" : v);
 
   return (
@@ -287,6 +429,7 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
         meta={<SessionChip session={current.session} now={now} returnTo="/admin/account/security" />}
         actions={
           <>
+            <GetSupportButton agents={agents} />
             <SetUpAuthenticatorButton hasAuthenticator={app} />
             <AddPasskeyButton />
           </>
@@ -388,7 +531,18 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
         tabs={TABS.map((t) => ({
           key: t.key,
           label: t.label,
-          count: t.key === "factors" ? (factorsErr ? null : active) : eventsRead.ok ? events.length : null,
+          count:
+            t.key === "factors"
+              ? factorsErr
+                ? null
+                : active
+              : t.key === "support"
+                ? supportRead.ok
+                  ? supportRows.filter((r) => r.my_role === "subject").length
+                  : null
+                : eventsRead.ok
+                  ? events.length
+                  : null,
           href: hrefAt(BASE, { tab: t.key }),
         }))}
       >

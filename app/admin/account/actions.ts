@@ -12,6 +12,8 @@ import { cookies } from "next/headers";
 import { refresh } from "next/cache";
 import { SESSION_COOKIE, SESSION_MAX_AGE_SECONDS, decodeSession, encodeSession, toIdentity, type SessionPayload } from "@/lib/auth";
 import {
+  endMySupport,
+  requestSupportForMe,
   activateTotp,
   beginPasskeyRegistration,
   beginPasskeyStepUp,
@@ -28,6 +30,7 @@ import {
 } from "@/lib/api/identity";
 import type { ApiError } from "@/lib/api/client";
 import type { AuthzResult } from "@/app/admin/authorization/state";
+import { SUPPORT_DURATIONS, SUPPORT_REASONS } from "@/lib/support-access";
 
 export type StepUpOutcome = { ok: boolean; message: string; notEnrolled?: boolean; signin?: boolean };
 
@@ -235,4 +238,55 @@ export async function securityCommand(_prev: AuthzResult, fd: FormData): Promise
   if (r.message === "step_up_required") return { status: "step_up", message: "Verify it's you to continue." };
   if (r.signin) return { status: "signin", message: r.message };
   return { status: "refused", message: r.message };
+}
+
+// ─── Self-service support (11 Dec 2026) ─────────────────────────────────────
+
+/**
+ * Ask for help for yourself (command "support_request"), or end a request or
+ * grant you are part of (command "support_end"). identity-context-svc reads
+ * who you are from the session envelope, never from this form.
+ */
+export async function supportCommand(_prev: AuthzResult, fd: FormData): Promise<AuthzResult> {
+  const session = await currentSession();
+  if (!session?.envelopeJwt) return { status: "signin", message: "Your session has ended. Sign in again to continue." };
+  const identity = toIdentity(session);
+  const command = String(fd.get("command") ?? "");
+
+  if (command === "support_end") {
+    const id = String(fd.get("id") ?? "");
+    if (!id) return { status: "error", message: "Nothing to end." };
+    const r = await endMySupport(identity, id);
+    if (!r.ok) return r.error.status === 401 ? { status: "signin", message: "Sign in again to continue." } : { status: "refused", message: r.error.message };
+    return { status: "done", message: "Ended. Your helper can no longer see your records." };
+  }
+
+  if (command === "support_request") {
+    const helper = String(fd.get("helper") ?? "");
+    const reason = String(fd.get("reason") ?? "");
+    const justification = String(fd.get("justification") ?? "").trim();
+    const ttl = String(fd.get("duration") ?? "");
+    if (!helper) return { status: "error", message: "Choose who should help you." };
+    if (!SUPPORT_REASONS.some(([c]) => c === reason)) return { status: "error", message: "Choose what you need help with." };
+    if (justification.length < 20) return { status: "error", message: "Describe the problem in at least 20 characters." };
+    if (!SUPPORT_DURATIONS.some(([v]) => v === ttl)) return { status: "error", message: "Choose how long your helper may look." };
+    const r = await requestSupportForMe(identity, {
+      support_principal_id: helper,
+      reason_code: reason as "CUSTOMER_TICKET" | "DATA_CORRECTION",
+      justification,
+      ttl_seconds: Number(ttl),
+    });
+    if (!r.ok) {
+      const code = identityProblemCode(r.error);
+      if (code === "support_helper_not_eligible") return { status: "refused", message: "That person is not a support agent any more. Choose another helper." };
+      if (r.error.status === 401) return { status: "signin", message: "Sign in again to continue." };
+      return { status: "refused", message: r.error.message };
+    }
+    return {
+      status: "done",
+      message: "Sent. An administrator must approve it before your helper can see anything.",
+      details: [{ label: "Ticket", value: r.data.ticket_ref }],
+    };
+  }
+  return { status: "error", message: "Unknown support command." };
 }

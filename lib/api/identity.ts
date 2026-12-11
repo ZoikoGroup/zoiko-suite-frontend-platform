@@ -1357,3 +1357,43 @@ export function identityProblemCode(error: { body?: unknown }): string {
   const b = error.body as { code?: unknown } | undefined;
   return typeof b?.code === "string" ? b.code : "";
 }
+
+// ─── Self-service support (11 Dec 2026) ─────────────────────────────────────
+//
+// The caller is the session envelope's principal, never a header: these routes
+// act on "me". A person asks for help for themselves and picks a support agent;
+// any administrator other than the two of them approves (the Identity console's
+// Support access tab); either of them can end it.
+
+/** One of my support requests, as the person helped (subject) or the helper. */
+export type MySupportRow = SupportRow & { my_role: "subject" | "helper"; requested_ttl_seconds?: number };
+
+export type SupportAgent = { principal_id: string; display_name: string; email?: string };
+
+export type SelfSupportRequest = {
+  support_principal_id: string;
+  reason_code: "CUSTOMER_TICKET" | "DATA_CORRECTION";
+  justification: string;
+  ttl_seconds: number;
+  ticket_ref?: string;
+};
+
+/** POST /v1/me/support-requests: ask for help for yourself. */
+export function requestSupportForMe(identity: CallerIdentity, body: SelfSupportRequest): Promise<ApiWriteResult<SupportRow>> {
+  return apiPost<SupportRow>("identityContext", "/v1/me/support-requests", body, { identity });
+}
+
+/** GET /v1/me/support-requests: newest first, as subject or helper. */
+export function listMySupport(identity: CallerIdentity): Promise<ApiResult<{ items: MySupportRow[] }>> {
+  return apiGet<{ items: MySupportRow[] }>("identityContext", "/v1/me/support-requests", { identity });
+}
+
+/** POST /v1/me/support-requests/{id}/end: the subject or the helper ends it. */
+export function endMySupport(identity: CallerIdentity, supportContextId: string): Promise<ApiWriteResult<{ support_context_id: string; ended: boolean }>> {
+  return apiPost("identityContext", `/v1/me/support-requests/${encodeURIComponent(supportContextId)}/end`, {}, { identity });
+}
+
+/** GET /v1/me/support-agents: who the caller can ask for help. */
+export function listSupportAgents(identity: CallerIdentity): Promise<ApiResult<{ items: SupportAgent[] }>> {
+  return apiGet<{ items: SupportAgent[] }>("identityContext", "/v1/me/support-agents", { identity });
+}

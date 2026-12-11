@@ -26,6 +26,7 @@ import type {
   SupportRow,
 } from "@/lib/api/identity";
 import { ago, elevated, latestEventBy, latestSessionBy, supportState, type IdentityData } from "./data";
+import { canApproveSupport } from "@/lib/support-access";
 
 export const BASE = "/admin/identity";
 
@@ -578,7 +579,7 @@ export function supportRegister(data: IdentityData, ctx: Ctx): RegisterSpec {
         <span key="s" className="text-[12px]">{s.subject_principal_id ? names.get(s.subject_principal_id) || short(s.subject_principal_id) : "Tenant-wide"}</span>,
         <span key="r" className="text-[12px]">{s.reason_code.replaceAll("_", " ").toLowerCase()}</span>,
         <Chip key="st" label={SUPPORT_STATE[st].label} tone={SUPPORT_STATE[st].tone} />,
-        <span key="a" className="text-[12px]">{names.get(s.approver_principal_id) || short(s.approver_principal_id)}</span>,
+        <span key="a" className="text-[12px]">{s.approver_principal_id ? names.get(s.approver_principal_id) || short(s.approver_principal_id) : "Any administrator"}</span>,
         <span key="e" className="text-[12px] text-slate-500">{when(s.expires_at)}</span>,
       ],
     };
@@ -605,10 +606,10 @@ export function supportRegister(data: IdentityData, ctx: Ctx): RegisterSpec {
 
 function SupportDrawer({ s, ctx, close, names }: { s: SupportRow; ctx: Ctx; close: string; names: Map<string, string> }) {
   const st = supportState(s, ctx.now);
-  const iAmApprover = s.approver_principal_id === ctx.me;
-  const iRequested = s.requested_by_principal_id === ctx.me || s.support_principal_id === ctx.me;
+  // A self-service request (11 Dec 2026) names no approver: any administrator
+  // other than the person asking and the helper may approve (lib/support-access).
   let actions: ReactNode;
-  if (st === "PENDING_APPROVAL" && iAmApprover && !iRequested) {
+  if (st === "PENDING_APPROVAL" && canApproveSupport(s, ctx.me)) {
     actions = (
       <ActionDialog
         label="Approve support access"
@@ -625,7 +626,11 @@ function SupportDrawer({ s, ctx, close, names }: { s: SupportRow; ctx: Ctx; clos
     actions = (
       <>
         <DrawerNote>
-          {st === "PENDING_APPROVAL" ? `Only ${names.get(s.approver_principal_id) || "the named approver"} can approve this.` : "Live until it expires or is revoked."}
+          {st !== "PENDING_APPROVAL"
+            ? "Live until it expires or is revoked."
+            : s.approver_principal_id
+              ? `Only ${names.get(s.approver_principal_id) || "the named approver"} can approve this.`
+              : "Any administrator other than the person asking and the helper can approve this."}
         </DrawerNote>
         <ActionDialog
           label="Revoke"
@@ -656,7 +661,17 @@ function SupportDrawer({ s, ctx, close, names }: { s: SupportRow; ctx: Ctx; clos
           { label: "Subject", value: s.subject_principal_id ? names.get(s.subject_principal_id) || s.subject_principal_id : "Tenant-wide" },
           { label: "Reason", value: s.reason_code.replaceAll("_", " ").toLowerCase() },
           { label: "Justification", value: s.justification },
-          { label: "Approver", value: names.get(s.approver_principal_id) || s.approver_principal_id },
+          ...(s.requested_by_principal_id
+            ? [
+                {
+                  label: "Requested by",
+                  value:
+                    (names.get(s.requested_by_principal_id) || s.requested_by_principal_id) +
+                    (s.subject_principal_id === s.requested_by_principal_id ? " (for themselves)" : ""),
+                },
+              ]
+            : []),
+          { label: "Approver", value: s.approver_principal_id ? names.get(s.approver_principal_id) || s.approver_principal_id : "Any administrator (not yet approved)" },
           { label: "Requested", value: when(s.granted_at) },
           { label: "Expires", value: when(s.expires_at) },
           ...(s.revoked_at ? [{ label: "Revoked", value: `${when(s.revoked_at)} · ${s.revocation_reason ?? ""}` }] : []),
