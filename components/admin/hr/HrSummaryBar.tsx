@@ -22,21 +22,29 @@ function useLiveHrKpis(): { kpis: Kpi[]; loading: boolean } {
       try {
         const [empRes, leaveRes] = await Promise.allSettled([
           fetch("/api/v1/employees", { signal: AbortSignal.timeout(5000) }),
-          fetch("/api/v1/leave/requests", { signal: AbortSignal.timeout(5000) }),
+          fetch("/api/v1/leave/requests", {
+            signal: AbortSignal.timeout(5000),
+          }),
         ]);
         if (cancelled) return;
 
-        const empJson = empRes.status === "fulfilled" && empRes.value.ok
-          ? await empRes.value.json().catch(() => ({ employees: [] }))
-          : { employees: [] };
-        const leaveJson = leaveRes.status === "fulfilled" && leaveRes.value.ok
-          ? await leaveRes.value.json().catch(() => ({ requests: [] }))
-          : { requests: [] };
+        const empJson =
+          empRes.status === "fulfilled" && empRes.value.ok
+            ? await empRes.value.json().catch(() => ({ employees: [] }))
+            : { employees: [] };
+        const leaveJson =
+          leaveRes.status === "fulfilled" && leaveRes.value.ok
+            ? await leaveRes.value.json().catch(() => ({ requests: [] }))
+            : { requests: [] };
 
         const employees: Array<{ status?: string }> = empJson.employees ?? [];
         const requests: Array<{ status?: string }> = leaveJson.requests ?? [];
-        const active = employees.filter((e) => !e.status || e.status === "ACTIVE").length;
-        const pendingLeave = requests.filter((r) => !r.status || r.status === "PENDING").length;
+        const active = employees.filter(
+          (e) => !e.status || e.status === "ACTIVE",
+        ).length;
+        const pendingLeave = requests.filter(
+          (r) => !r.status || r.status === "PENDING",
+        ).length;
 
         if (!cancelled) {
           setKpis([
@@ -82,7 +90,10 @@ function useLiveHrKpis(): { kpis: Kpi[]; loading: boolean } {
     }
     fetch_();
     const interval = setInterval(fetch_, 30_000);
-    return () => { cancelled = true; clearInterval(interval); };
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
   }, []);
 
   return { kpis, loading };
@@ -95,32 +106,47 @@ export function HrSummaryBar() {
     return (
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 animate-pulse h-32" />
+          <div
+            key={i}
+            className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 animate-pulse h-32"
+          />
         ))}
       </div>
     );
   }
 
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="HR KPI summary">
+    <div
+      className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
+      aria-label="HR KPI summary"
+    >
       {kpis.map((kpi) => (
         <div
           key={kpi.label}
           className="relative overflow-hidden rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 flex flex-col gap-3 hover:shadow-md transition-shadow"
         >
-          <span className={`flex h-9 w-9 items-center justify-center rounded-lg ${kpi.bg}`}>
-            <kpi.icon className={`h-4.5 w-4.5 ${kpi.accent}`} aria-hidden="true" />
+          <span
+            className={`flex h-9 w-9 items-center justify-center rounded-lg ${kpi.bg}`}
+          >
+            <kpi.icon
+              className={`h-4.5 w-4.5 ${kpi.accent}`}
+              aria-hidden="true"
+            />
           </span>
           <div>
             <p className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 tabular-nums">
               {kpi.value}
             </p>
-            <p className="mt-0.5 text-xs font-medium text-slate-500 dark:text-slate-400">{kpi.label}</p>
+            <p className="mt-0.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+              {kpi.label}
+            </p>
           </div>
           <p className="text-[11px] text-slate-400 dark:text-slate-500 border-t border-slate-100 dark:border-slate-800 pt-2">
             {kpi.sub}
           </p>
-          <div className={`absolute bottom-0 left-0 h-0.5 w-full ${kpi.bg} opacity-60`} />
+          <div
+            className={`absolute bottom-0 left-0 h-0.5 w-full ${kpi.bg} opacity-60`}
+          />
         </div>
       ))}
     </div>

@@ -379,10 +379,12 @@ export async function recordExecution(
 
   const contractId = String(formData.get("contract_id") ?? "").trim();
   const signedBy = String(formData.get("signed_by") ?? "").trim();
+  const signatoryPrincipalId = String(formData.get("signatory_principal_id") ?? "").trim();
   const documentVaultId = String(formData.get("document_vault_id") ?? "").trim();
 
   if (!contractId) return fail("Missing contract ID.");
   if (!signedBy) return fail("Name the signatory — execution is attributed to them.");
+  if (!signatoryPrincipalId) return fail("Choose the principal signing for this entity — the execution gate checks their authority.");
 
   const authzError = await assertAuthorized(identity, "CONTRACT_RECORD_EXECUTION", {
     contract_id: contractId,
@@ -393,6 +395,7 @@ export async function recordExecution(
     contractId,
     identity,
     signedBy,
+    signatoryPrincipalId,
     documentVaultId: documentVaultId || undefined,
   });
   if (!result.ok) return fail(explainContractError(result.error.message));
@@ -703,7 +706,8 @@ export async function openVoting(
 
   const resolutionId = String(formData.get("resolution_id") ?? "").trim();
   const title = String(formData.get("resolution_title") ?? "").trim();
-  const rosterRaw = String(formData.get("voter_principal_ids") ?? "");
+  // A multi-select sends one value per chosen principal; the typed fallback one value with lines.
+  const rosterRaw = formData.getAll("voter_principal_ids").map(String).join("\n");
   const quorumRaw = String(formData.get("quorum_threshold") ?? "").trim();
 
   if (!resolutionId) return boardFail("It is not clear which resolution this applies to. Reload the page and try again.");

@@ -131,6 +131,8 @@ export type Workspace = {
   updated_at: string;
   created_by_principal_id: string;
   updated_by_principal_id: string;
+  /** Optimistic-concurrency version; a change sends it back as If-Match "v<n>". */
+  record_version?: number;
 };
 
 /**
@@ -424,17 +426,22 @@ export function provisionTenant(
 }
 
 /** Lifecycle transition. Returns 204 with no body. */
+// The registry refuses a change to an existing tenant, entity, workspace,
+// hierarchy or jurisdiction assignment without If-Match (428) and a stale one
+// with 412. `ifMatch` is the record's ETag, "v<record_version>".
+
 export function transitionTenantLifecycle(
   tenantId: string,
   targetState: string,
   identity: Identity,
   correlationId?: string,
+  ifMatch?: string,
 ): Promise<ApiWriteResult<void>> {
   return apiPost<void>(
     "tenantRegistry",
     `/v1/tenants/${tenantId}/lifecycle`,
     { target_state: targetState, correlation_id: correlationId ?? "" },
-    { identity, correlationId },
+    { identity, correlationId, ifMatch },
   );
 }
 
@@ -465,12 +472,13 @@ export function transitionEntityStatus(
   newStatus: string,
   identity: Identity,
   correlationId?: string,
+  ifMatch?: string,
 ): Promise<ApiWriteResult<void>> {
   return apiPost<void>(
     "tenantRegistry",
     `/v1/entities/${entityId}/status`,
     { new_status: newStatus, correlation_id: correlationId ?? "" },
-    { identity, correlationId },
+    { identity, correlationId, ifMatch },
   );
 }
 
@@ -500,10 +508,12 @@ export function updateEntity(
   input: UpdateEntityInput,
   identity: Identity,
   correlationId?: string,
+  ifMatch?: string,
 ): Promise<ApiWriteResult<LegalEntity>> {
   return apiPatch<LegalEntity>("tenantRegistry", `/v1/entities/${entityId}`, input, {
     identity,
     correlationId,
+    ifMatch,
   });
 }
 
@@ -563,11 +573,13 @@ export function endDateHierarchy(
   endDate: string,
   identity: Identity,
   correlationId?: string,
+  ifMatch?: string,
 ): Promise<ApiWriteResult<void>> {
   return apiDelete<void>("tenantRegistry", `/v1/entity-hierarchies/${hierarchyId}`, {
     query: { end_date: endDate },
     identity,
     correlationId,
+    ifMatch,
   });
 }
 
@@ -609,11 +621,13 @@ export function endDateJurisdictionAssignment(
   endDate: string,
   identity: Identity,
   correlationId?: string,
+  ifMatch?: string,
 ): Promise<ApiWriteResult<void>> {
   return apiDelete<void>("tenantRegistry", `/v1/entity-jurisdictions/${assignmentId}`, {
     query: { end_date: endDate },
     identity,
     correlationId,
+    ifMatch,
   });
 }
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useSyncExternalStore } from "react";
+import { JurisdictionSelect } from "./JurisdictionSelect";
 import {
   Plus,
   Calculator,
@@ -19,6 +20,7 @@ import { exportToCSV } from "@/lib/export";
 import type { TaxHealthResponse } from "@/app/api/backend/tax-health/route";
 import type { JurisdictionOptions } from "./jurisdiction-options";
 import { NewTaxRuleForm, DeterminationForm } from "./TaxRuleForms";
+import { PickList } from "@/components/admin/shared/PickList";
 
 // ── Modal shell ───────────────────────────────────────────────────────────────
 function ModalShell({
@@ -36,7 +38,7 @@ function ModalShell({
 }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4 animate-in fade-in duration-150">
-      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+      <div className="max-h-[calc(90vh/var(--ui-zoom))] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
           <div className="flex items-center gap-2">
             <span className={`flex h-7 w-7 items-center justify-center rounded-lg ${tone}`}>
@@ -100,7 +102,7 @@ type FilingResult = {
  * it always failed. Validation consults evidence-requirements-svc and may
  * leave the draft BLOCKED, which is reported rather than finalized.
  */
-function FilingAssemblyPanel({ onClose }: { onClose: () => void }) {
+function FilingAssemblyPanel({ onClose, jurisdictions }: { onClose: () => void; jurisdictions: JurisdictionOptions }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<FilingResult | null>(null);
@@ -173,7 +175,7 @@ function FilingAssemblyPanel({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4 animate-in fade-in duration-150">
-      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+      <div className="max-h-[calc(90vh/var(--ui-zoom))] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
           <div className="flex items-center gap-2">
             <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-100 dark:bg-amber-500/20">
@@ -207,14 +209,45 @@ function FilingAssemblyPanel({ onClose }: { onClose: () => void }) {
             <div className="p-5 space-y-3">
               <div className="grid grid-cols-2 gap-3">
                 {([
-                  ["jurisdiction_id", "Jurisdiction ID", "text"],
+                  ["jurisdiction_id", "Jurisdiction", "text"],
                   ["filing_type", "Filing type", "text"],
                   ["period_key", "Period", "text"],
                   ["due_date", "Due date", "date"],
                 ] as const).map(([k, label, type]) => (
                   <div key={k}>
-                    <label htmlFor={`fil-${k}`} className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">{label}</label>
-                    <input id={`fil-${k}`} type={type} value={form[k]} onChange={set(k)} className="w-full rounded-lg border border-slate-200 p-2 text-xs dark:bg-slate-800 dark:border-slate-700" />
+                    {k === "filing_type" ? (
+                      <>
+                        <label htmlFor="fil-filing_type" className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">{label}</label>
+                        <PickList
+                          id="fil-filing_type"
+                          name="filing_type"
+                          kind="evidence-domains"
+                          // filing-preparation-svc accepts any filing type; the evidence
+                          // requirement domains are offered as the known ones.
+                          allowOther
+                          value={form.filing_type}
+                          onChange={(v) => setForm((f) => ({ ...f, filing_type: v }))}
+                          className="w-full rounded-lg border border-slate-200 p-2 text-xs dark:bg-slate-800 dark:border-slate-700"
+                          empty="No evidence requirement is defined for this entity."
+                        />
+                      </>
+                    ) : k === "jurisdiction_id" ? (
+                      <JurisdictionSelect
+                        id="fil-jurisdiction_id"
+                        name="jurisdiction_id"
+                        label={label}
+                        options={jurisdictions}
+                        value={form.jurisdiction_id}
+                        onChange={(v) => setForm((f) => ({ ...f, jurisdiction_id: v }))}
+                        labelClassName="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1"
+                        className="w-full rounded-lg border border-slate-200 p-2 text-xs dark:bg-slate-800 dark:border-slate-700"
+                      />
+                    ) : (
+                      <>
+                        <label htmlFor={`fil-${k}`} className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">{label}</label>
+                        <input id={`fil-${k}`} type={type} value={form[k]} onChange={set(k)} className="w-full rounded-lg border border-slate-200 p-2 text-xs dark:bg-slate-800 dark:border-slate-700" />
+                      </>
+                    )}
                   </div>
                 ))}
               </div>
@@ -223,8 +256,19 @@ function FilingAssemblyPanel({ onClose }: { onClose: () => void }) {
                 <textarea id="fil-payload" rows={4} value={form.payload_data} onChange={set("payload_data")} className="w-full rounded-lg border border-slate-200 p-2 text-xs dark:bg-slate-800 dark:border-slate-700 font-mono" />
               </div>
               <div>
-                <label htmlFor="fil-evidence" className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Evidence manifest reference (optional)</label>
-                <input id="fil-evidence" type="text" value={form.evidence_manifest_ref} onChange={set("evidence_manifest_ref")} className="w-full rounded-lg border border-slate-200 p-2 text-xs dark:bg-slate-800 dark:border-slate-700" />
+                <label htmlFor="fil-evidence" className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Evidence manifest (optional)</label>
+                {/* evidence-manifest-svc's GENERATED manifests of the entity. filing-preparation-svc
+                    stores the reference unchecked, so it is picked, not typed. */}
+                <PickList
+                  id="fil-evidence"
+                  name="evidence_manifest_ref"
+                  kind="evidence-manifests"
+                  blank="None"
+                  empty="No generated evidence manifest for this entity yet."
+                  value={form.evidence_manifest_ref}
+                  onChange={(v) => setForm((f) => ({ ...f, evidence_manifest_ref: v }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs dark:bg-slate-800 dark:border-slate-700"
+                />
               </div>
               {error && (
                 <div className="flex items-center gap-2.5 rounded-lg border border-red-200 bg-red-50 p-3 dark:border-red-500/20 dark:bg-red-500/10">
@@ -392,7 +436,7 @@ export function TaxActionHeader({ jurisdictions }: { jurisdictions: Jurisdiction
       {/* Overlay portals */}
       {modal === "new-rule" && <NewRuleModal jurisdictions={jurisdictions} onClose={() => setModal(null)} />}
       {modal === "determination" && <DeterminationWizard jurisdictions={jurisdictions} onClose={() => setModal(null)} />}
-      {modal === "filing" && <FilingAssemblyPanel onClose={() => setModal(null)} />}
+      {modal === "filing" && <FilingAssemblyPanel jurisdictions={jurisdictions} onClose={() => setModal(null)} />}
 
       <div className="rounded-xl border border-slate-200 bg-white/90 backdrop-blur-md shadow-sm dark:border-slate-800 dark:bg-slate-900/90 overflow-hidden">
         {/* Top toolbar */}

@@ -8,7 +8,7 @@
 // Note on caching: in Next.js 16 fetch is uncached by default, so dashboard
 // panels always read live state without an explicit no-store.
 
-import { REQUEST_TIMEOUT_MS, serviceLabel, serviceUrl, type ServiceName, type ApiService } from "./config";
+import { REQUEST_TIMEOUT_MS, WRITE_TIMEOUT_MS, serviceLabel, serviceUrl, type ServiceName, type ApiService } from "./config";
 import { envelopeHeaders, type EnvelopeOptions, type Identity } from "./envelope";
 
 export type { ServiceName, ApiService };
@@ -87,9 +87,18 @@ type GetOptions = EnvelopeOptions & {
   /** Query parameters. Undefined and empty values are dropped. */
   query?: Record<string, string | number | undefined>;
   identity?: Identity;
+  /**
+   * Called with the response headers of a successful read. API-3 services
+   * answer a record's version as its ETag; a console that sends If-Match on
+   * the next command reads it here (see lib/api/jurisdictions/core.ts).
+   */
+  onHeaders?: (headers: Headers) => void;
 };
 
-type WriteOptions = EnvelopeOptions & { identity?: Identity };
+type WriteOptions = EnvelopeOptions & { 
+  identity?: Identity;
+  extraHeaders?: Record<string, string>;
+};
 
 /**
  * GET a JSON resource from a backend service.
@@ -155,6 +164,7 @@ export async function apiGet<T>(
     };
   }
 
+  options.onHeaders?.(response.headers);
   try {
     return { ok: true, data: (await response.json()) as T };
   } catch {
@@ -185,8 +195,11 @@ export async function apiGet<T>(
 async function readErrorDetail(response: Response): Promise<{ detail: string; body?: unknown }> {
   return response
     .json()
-    .then((body: { error?: string; field?: string; message?: string; detail?: string; error_code?: string; error_message?: string }) => ({
-      detail: [body.error, body.field, body.message, body.detail, body.error_code, body.error_message]
+    .then((body: { error?: string; code?: string; field?: string; message?: string; detail?: string; error_code?: string; error_message?: string }) => ({
+      // API-2 problem details carry the machine code in `code`, not `error`;
+      // without it every caller matching a code (.includes("access_denied"))
+      // saw only the human detail and fell through to a generic message.
+      detail: [body.error ?? body.code, body.field, body.message, body.detail, body.error_code, body.error_message]
         .filter(Boolean)
         .join(": "),
       // Returned alongside the folded string, not instead of it: a caller that
@@ -293,6 +306,8 @@ async function apiWrite<T>(
 ): Promise<ApiWriteResult<T>> {
   const url = absoluteURL ? path : serviceUrl(service) + path;
 
+  const { extraHeaders, ...envelopeOptions } = options;
+
   let response: Response;
   try {
     response = await fetch(url, {
@@ -304,10 +319,11 @@ async function apiWrite<T>(
         // envelope carries an idempotency key (INV-08). DELETE included: it is
         // idempotent at the HTTP level but not at the accounting level, and the
         // registry's end-dating routes use it.
-        ...envelopeHeaders({ ...options, materialWrite: true }),
+        ...envelopeHeaders({ ...envelopeOptions, materialWrite: true }),
+        ...extraHeaders,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(WRITE_TIMEOUT_MS),
     });
   } catch (cause) {
     const isTimeout = cause instanceof DOMException && cause.name === "TimeoutError";
@@ -316,7 +332,7 @@ async function apiWrite<T>(
       error: {
         kind: isTimeout ? "timeout" : "unreachable",
         message: isTimeout
-          ? `${serviceLabel(service)} did not respond within ${REQUEST_TIMEOUT_MS}ms`
+          ? `${serviceLabel(service)} did not confirm within ${WRITE_TIMEOUT_MS}ms; the change may still have been applied, so check before retrying`
           : `${serviceLabel(service)} is unreachable at ${serviceUrl(service)}`,
       },
     };

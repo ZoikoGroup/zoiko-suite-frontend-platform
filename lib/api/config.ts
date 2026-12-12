@@ -62,9 +62,10 @@ const DEFAULTS = {
   orgStructure:               "http://127.0.0.1:8116",  // org-structure-svc
   offboardingSeverance:       "http://127.0.0.1:8117",  // offboarding-severance-svc
   workforceCompliance:        "http://127.0.0.1:8118",  // workforce-compliance-svc
-  // Was 8139, colliding with migrationIntegrity below (which has a real
-  // container running locally; this one doesn't). Reassigned to a free port.
-  performanceReview:          "http://127.0.0.1:8182",  // performance-review-svc
+  workforceConsole:           "http://127.0.0.1:8193",  // workforce-console-svc
+  // Compose publishes performance-review-svc on 8139. (8182 is
+  // reconciliation-engine-svc there, so this must not point at it.)
+  performanceReview:          "http://127.0.0.1:8139",  // performance-review-svc
 
   // ── BLOCK 6 · Legal, Corporate & Commercial ─────────────────────────────
   contracts:                  "http://127.0.0.1:8119",  // contract-lifecycle-svc
@@ -74,9 +75,9 @@ const DEFAULTS = {
   corporateActions:           "http://127.0.0.1:8123",  // corporate-actions-svc
   counterparty:               "http://127.0.0.1:8124",  // counterparty-management-svc
   purchaseRequest:            "http://127.0.0.1:8100",  // purchase-request-svc
-  purchaseOrder:              "http://127.0.0.1:8150",  // purchase-order-svc
+  purchaseOrder:              "http://127.0.0.1:8129",  // purchase-order-svc (compose publishes 8129; 8150 is source-authority-svc)
   spendControls:              "http://127.0.0.1:8131",  // spend-controls-svc
-  vendorDueDiligence:         "http://127.0.0.1:8132",  // vendor-due-diligence-svc
+  vendorDueDiligence:         "http://127.0.0.1:8135",  // vendor-due-diligence-svc (compose publishes 8135; 8132 is compliance-status-svc)
   procurementWorkflow:        "http://127.0.0.1:8134",  // procurement-workflow-svc
 
   // ── BLOCK 7 · Tax & Compliance ──────────────────────────────────────────
@@ -84,10 +85,11 @@ const DEFAULTS = {
   taxDetermination:           "http://127.0.0.1:8126",  // tax-determination-svc
   vatGst:                     "http://127.0.0.1:8127",  // vat-gst-svc
   corporateTax:               "http://127.0.0.1:8128",  // corporate-tax-svc
-  withholdingTax:             "http://127.0.0.1:8129",  // withholding-tax-svc
+  withholdingTax:             "http://127.0.0.1:8202",  // withholding-tax-svc (compose host 8202 -> container 8129; host 8129 is purchase-order-svc)
   filingPreparation:          "http://127.0.0.1:8130",  // filing-preparation-svc
   evidence:                   "http://127.0.0.1:8130",  // evidence-requirements-svc (same host)
-  filingTracker:              "http://127.0.0.1:8151",  // filing-tracker-svc
+  evidenceManifest:           "http://127.0.0.1:8095",  // evidence-manifest-svc
+  filingTracker:              "http://127.0.0.1:8204",  // filing-tracker-svc (compose maps 8204 -> 8131)
   complianceStatus:           "http://127.0.0.1:8152",  // compliance-status-svc
   exceptionEscalation:        "http://127.0.0.1:8133",  // exception-escalation-svc
 
@@ -96,9 +98,9 @@ const DEFAULTS = {
   forecasting:                "http://127.0.0.1:8135",  // forecasting-svc
   complianceRiskScoring:      "http://127.0.0.1:8136",  // compliance-risk-scoring-svc
   reconciliationIntel:        "http://127.0.0.1:8137",  // reconciliation-intelligence-svc
-  reportingOrchestration:     "http://127.0.0.1:8138",  // reporting-orchestration-svc
+  reportingOrchestration:     "http://127.0.0.1:8194",  // reporting-orchestration-svc (compose host port; container 8138)
   decisionSupport:            "http://127.0.0.1:8154",  // decision-support-svc
-  migrationIntegrity:         "http://127.0.0.1:8139",  // migration-integrity-svc
+  migrationIntegrity:         "http://127.0.0.1:8195",  // migration-integrity-svc (compose host port; container 8139, since 8139 is performance-review-svc)
 
   // ── BLOCK 9 · Security & Trust ──────────────────────────────────────────
   mtlsManagement:             "http://127.0.0.1:8140",  // mtls-management-svc
@@ -112,14 +114,18 @@ const DEFAULTS = {
   // ── BLOCK 10 · Integration & Extensibility ──────────────────────────────
   connectivityBridge:         "http://127.0.0.1:8144",  // connectivity-api-bridge-svc
   bankingConnector:           "http://127.0.0.1:8145",  // banking-connector-svc
+  paymentStatus:              "http://127.0.0.1:8163",  // payment-status-svc (settlement and finality)
   hrisConnector:              "http://127.0.0.1:8146",  // hris-connector-svc
   taxAuthorityInterface:      "http://127.0.0.1:8147",  // tax-authority-interface-svc
-  esignature:                 "http://127.0.0.1:8148",  // esignature-integration-svc
+  // Host 8200, not 8148: the backend compose maps 8200 -> container 8148 because
+  // retention-registry-svc publishes 8148 on the host. 8148 here reached the
+  // retention registry, not e-signature.
+  esignature:                 "http://127.0.0.1:8200",  // esignature-integration-svc
   externalDataFeed:           "http://127.0.0.1:8149",  // external-data-feed-svc
 
   // ── Integration & Intelligence Aliases ──────────────────────────────────
   connectivityApiBridge:      "http://127.0.0.1:8144",  // connectivity-api-bridge-svc
-  esignatureIntegration:      "http://127.0.0.1:8148",  // esignature-integration-svc
+  esignatureIntegration:      "http://127.0.0.1:8200",  // esignature-integration-svc
   reconciliationIntelligence: "http://127.0.0.1:8137",  // reconciliation-intelligence-svc
 
   // ── Additional Domain Services ──────────────────────────────────────────
@@ -128,17 +134,22 @@ const DEFAULTS = {
   // 816x/817x values they had were never bound by anything.
   jurisdictionRules:          "http://127.0.0.1:8082",  // jurisdiction-rules-svc
   notification:               "http://127.0.0.1:8133",  // notification-svc
-  payeeBankingIdentity:       "http://127.0.0.1:8163",  // payee-banking-identity-svc
+  payeeBankingIdentity:       "http://127.0.0.1:8166",  // payee-banking-identity-svc
   privacyConsent:             "http://127.0.0.1:8165",  // privacy-consent-svc
   privacyTransfer:            "http://127.0.0.1:8166",  // privacy-transfer-svc
-  retentionRegistry:          "http://127.0.0.1:8167",  // retention-registry-svc
+  // Evidence & Audit ports below are the ones deployments/docker-compose.yml
+  // publishes. retention-registry-svc was 8167 (asset-management-svc's port) and
+  // source-authority-svc was 8171 (financial-control-svc's), so both pages read
+  // "unreachable" against a backend that was up.
+  retentionRegistry:          "http://127.0.0.1:8148",  // retention-registry-svc
   searchIndexer:              "http://127.0.0.1:8096",  // search-indexer-svc
   opensearch:                 "http://127.0.0.1:9200",  // opensearch (direct)
-  sourceAuthority:            "http://127.0.0.1:8171",  // source-authority-svc
+  sourceAuthority:            "http://127.0.0.1:8150",  // source-authority-svc
 
   // ── Workflow Services ────────────────────────────────────────────────────
   workflow:                   "http://127.0.0.1:8090",  // workflow-svc
-  workflowHistory:            "http://127.0.0.1:8173",  // workflow-history-svc
+  // 8097, not 8173 (fiscal-calendar-svc's port).
+  workflowHistory:            "http://127.0.0.1:8097",  // workflow-history-svc
 
   // ── Gateway ──────────────────────────────────────────────────────────────
   gateway:                    "http://127.0.0.1:8000",
@@ -196,6 +207,7 @@ const GATEWAY_PREFIX: Record<ServiceName, string> = {
   leaveAbsence:               "/leave-absence-svc",
   orgStructure:               "/org-structure-svc",
   offboardingSeverance:       "/offboarding-severance-svc",
+  workforceConsole:           "/workforce-console-svc",
   workforceCompliance:        "/workforce-compliance-svc",
   performanceReview:          "/performance-review-svc",
 
@@ -220,6 +232,7 @@ const GATEWAY_PREFIX: Record<ServiceName, string> = {
   withholdingTax:             "/withholding-tax-svc",
   filingPreparation:          "/filing-preparation-svc",
   evidence:                   "/evidence-requirements-svc",
+  evidenceManifest:           "/evidence-manifest-svc",
   filingTracker:              "/filing-tracker-svc",
   complianceStatus:           "/compliance-status-svc",
   exceptionEscalation:        "/exception-escalation-svc",
@@ -243,6 +256,7 @@ const GATEWAY_PREFIX: Record<ServiceName, string> = {
   // Block 10
   connectivityBridge:         "/connectivity-api-bridge-svc",
   bankingConnector:           "/banking-connector-svc",
+  paymentStatus:              "/payment-status-svc",
   hrisConnector:              "/hris-connector-svc",
   taxAuthorityInterface:      "/tax-authority-interface-svc",
   esignature:                 "/esignature-integration-svc",
@@ -289,6 +303,20 @@ export function serviceUrl(service: ServiceName): string {
 }
 
 /**
+ * The local port a service is registered on (its DEFAULTS address), or null when
+ * the address carries none. This is the registry's port, not a live reading: an
+ * environment override (ZOIKO_*_URL) may point the service elsewhere.
+ */
+export function servicePort(service: ServiceName): number | null {
+  try {
+    const port = new URL(DEFAULTS[service]).port;
+    return port ? Number(port) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The local port of every registered service. The developer dispatch routes
  * accept only these, so they cannot be pointed at an arbitrary local port.
  */
@@ -313,3 +341,10 @@ function stripTrailingSlash(url?: string): string {
 
 /** Per-request timeout. Dashboard panels degrade to an empty state on timeout. */
 export const REQUEST_TIMEOUT_MS = Number(process.env.ZOIKO_API_TIMEOUT_MS ?? 1500);
+
+/**
+ * Timeout for state-changing requests. Longer than reads: a write that is cut off
+ * client-side may still commit, so a short timeout reports failure for work that
+ * succeeded. Writes carry an idempotency key, so a retry after a timeout is safe.
+ */
+export const WRITE_TIMEOUT_MS = Number(process.env.ZOIKO_API_WRITE_TIMEOUT_MS ?? 15000);

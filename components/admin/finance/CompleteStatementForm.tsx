@@ -12,12 +12,14 @@ import {
 } from "@/app/admin/finance/state";
 
 /** One bank account + date on this page of the register, with how much of it is
- *  still untouched. */
+ *  still undecided (untouched, awaiting a checker, or a status this build does not know)
+ *  and how many lines are exceptions (decided, but unexplained, not matched). */
 export type StatementGroup = {
   bankAccountId: string;
   statementDate: string;
   total: number;
-  unmatched: number;
+  undecided: number;
+  exceptions: number;
 };
 
 /**
@@ -82,9 +84,11 @@ export function CompleteStatementForm({ groups }: { groups: StatementGroup[] }) 
               value={`${group.bankAccountId}|${group.statementDate}`}
             >
               {group.statementDate} · {group.bankAccountId.slice(0, 8)}… ·{" "}
-              {group.unmatched === 0
-                ? `${group.total} line${group.total === 1 ? "" : "s"}, all resolved`
-                : `${group.unmatched} of ${group.total} still unmatched`}
+              {group.undecided === 0
+                ? `${group.total} line${group.total === 1 ? "" : "s"}, all decided${
+                    group.exceptions > 0 ? ` (${group.exceptions} unexplained exception${group.exceptions === 1 ? "" : "s"})` : ""
+                  }`
+                : `${group.undecided} of ${group.total} still undecided`}
             </option>
           ))}
         </select>
@@ -105,7 +109,7 @@ export function CompleteStatementForm({ groups }: { groups: StatementGroup[] }) 
           {pending ? "Completing…" : "Declare reconciled"}
         </Button>
         <p className="text-xs text-slate-500 dark:text-slate-400">
-          Refused while any line is still UNMATCHED. An exception counts as resolved.
+          Refused while any line is UNMATCHED or awaiting confirmation. Exceptions do not block it and are not matches.
         </p>
       </div>
 

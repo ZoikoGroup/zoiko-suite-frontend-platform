@@ -1,327 +1,194 @@
 import type { Metadata } from "next";
-import { Suspense } from "react";
 import Link from "next/link";
+import { Info, Plus, Upload } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Breadcrumbs } from "@/components/admin/shared/Breadcrumbs";
+import { ControlsFooter } from "@/components/admin/console";
+import { SignInAgain } from "@/components/admin/authorization/kit";
+import { currentSession } from "@/lib/authz-inbox";
+import { getWorkflow } from "@/lib/api/workflow";
 import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  CardContent,
-  Skeleton,
-} from "@/components/ui";
-import { PageHeader, LookupById } from "@/components/admin/shared";
-import { FIELD, LABEL } from "@/components/admin/shared/form";
+  BASE,
+  filterOf,
+  href,
+  isFiltered,
+  loadConsole,
+  loadLinks,
+  pageOf,
+  queryOf,
+  type Query,
+} from "@/components/admin/obligations/console/data";
+import { filterRows, inTab, tabCounts, tabOf } from "@/components/admin/obligations/console/model";
+import { ObligationKpis, ObligationPanels } from "@/components/admin/obligations/console/overview";
 import {
-  ObligationRegisterPanel,
-  RaiseObligationForm,
-  TransitionObligationForm,
-  AddFilingRequirementForm,
-  JurisdictionField,
-} from "@/components/admin/obligations";
-import { OBLIGATION_STATUSES, OBLIGATION_TYPES } from "@/lib/api/obligations";
-import { lookupObligation, lookupFilingRequirements } from "./actions";
+  EXPORT_FORM,
+  Pager,
+  RegisterTable,
+  RegisterTabs,
+  RegisterToolbar,
+  entityOptions,
+  jurisdictionOptions,
+} from "@/components/admin/obligations/console/register";
+import { DetailsCard, MissingCard } from "@/components/admin/obligations/console/drawer";
+import { AddObligationPanel } from "@/components/admin/obligations/console/create";
 
-export const metadata: Metadata = { title: "Obligations" };
+export const metadata: Metadata = { title: "Obligations | Zoiko Suite" };
 
-type PageProps = { searchParams: Promise<Record<string, string | string[] | undefined>> };
-
-function one(value: string | string[] | undefined): string | undefined {
-  const first = Array.isArray(value) ? value[0] : value;
-  return first?.trim() ? first.trim() : undefined;
-}
-
-/**
- * A date input gives "YYYY-MM-DD"; the service requires full RFC3339 and 400s on
- * anything else, naming the field. Converting here rather than passing the raw
- * value through means a filter never fails for a reason the reader cannot see.
- */
-function toRfc3339(date: string | undefined): string | undefined {
-  return date ? `${date}T00:00:00Z` : undefined;
-}
-
-function TableSkeleton() {
+function Notice({ tone = "amber", children }: { tone?: "amber" | "slate"; children: React.ReactNode }) {
   return (
-    <div className="space-y-2">
-      {Array.from({ length: 4 }).map((_, i) => (
-        <Skeleton key={i} className="h-12 w-full rounded-lg" />
-      ))}
+    <div
+      className={cn(
+        "rounded-xl border px-4 py-3 text-[12.5px]",
+        tone === "amber"
+          ? "border-amber-200 bg-amber-50/70 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
+          : "border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-300",
+      )}
+    >
+      {children}
     </div>
   );
 }
 
-const SUBMIT_BUTTON =
-  "h-9 shrink-0 rounded-lg bg-navy-900 px-3 text-sm font-medium text-white shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:bg-navy-800 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy-500 focus-visible:ring-offset-2 dark:bg-navy-600 dark:hover:bg-navy-500 dark:focus-visible:ring-offset-slate-900";
+export default async function ObligationsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const query: Query = queryOf(await searchParams);
 
-export default async function ObligationsPage({ searchParams }: PageProps) {
-  const params = await searchParams;
+  const current = await currentSession();
+  if (!current) {
+    return (
+      <div className="mx-auto max-w-3xl rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <SignInAgain returnTo={BASE} />
+      </div>
+    );
+  }
+  const identity = current.identity;
+  const data = await loadConsole(identity);
+  const { model } = data;
 
-  const jurisdictionId = one(params.jurisdiction_id);
-  const obligationType = one(params.obligation_type);
-  const status = one(params.status);
-  const dueBeforeDate = one(params.due_before);
-  const dueAfterDate = one(params.due_after);
-  const allEntities = one(params.scope) === "all";
+  // Tabs count over the search and filters; the table shows the chosen tab.
+  const filtered = filterRows(model.rows, filterOf(query));
+  const counts = tabCounts(filtered);
+  const tab = tabOf(query.tab);
+  const rows = filtered.filter((r) => inTab(r, tab));
+  const { page, size } = pageOf(query);
+  const pages = Math.max(1, Math.ceil(rows.length / size));
+  const at = Math.min(page, pages);
+  const shown = rows.slice((at - 1) * size, at * size);
+
+  // The mock opens with the first row in the card; ?drawer=closed keeps it shut.
+  const openId = query.id ?? (query.drawer !== "closed" ? shown[0]?.id : undefined);
+  const open = openId ? model.rows.find((r) => r.id === openId) : undefined;
+  const [links, reviewer] = await Promise.all([
+    open ? loadLinks(identity, open) : Promise.resolve({ data: [], error: null }),
+    (async () => {
+      const w = open?.reviews[0];
+      if (!w) return null;
+      const r = await getWorkflow(w.workflow_instance_id, identity);
+      const id = r.ok ? r.data.stages?.find((s) => s.stage_status === "PENDING")?.approver_principal_id ?? r.data.stages?.[0]?.approver_principal_id : null;
+      return id ? data.names.get(id) ?? null : null;
+    })(),
+  ]);
+  const people = data.people.map((p) => ({ value: p.id, label: p.name }));
+  const card = open ? (
+    <DetailsCard row={open} links={links} reviewer={reviewer} query={query} people={people} viewer={identity.principalId} />
+  ) : query.id ? (
+    <MissingCard query={query} />
+  ) : null;
+
+  const readError = data.obligations.error;
 
   return (
-    <div>
-      <PageHeader
-        title="Obligations"
-        description="The statutory, regulatory and contractual duties this platform is tracking — what is owed, to which jurisdiction, by when, and whether it has been discharged. Every obligation is bound to a legal entity and a jurisdiction, and carries a reference back to whatever created it."
-      />
-
-      <Card className="mb-6 border-navy-200 dark:border-navy-500/30">
-        <CardHeader>
-          <div>
-            <CardTitle>Read this register knowing three things</CardTitle>
-            <CardDescription>
-              Each one changes how a row should be interpreted, and none is visible in the data
-            </CardDescription>
+    <div className="space-y-3">
+      <header className="mb-1 animate-fade-up">
+        <Breadcrumbs />
+        <div className="mt-1.5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2">
+            <h1 className="text-[28px] font-bold leading-tight tracking-tight text-navy-950 sm:text-[32px] dark:text-white">Obligations Console</h1>
+            <span
+              className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-3.5 py-1.5 text-[13.5px] font-medium text-navy-950 ring-1 ring-blue-100 dark:bg-blue-500/10 dark:text-blue-200 dark:ring-blue-500/30"
+              title="Every figure below is read live from obligations-svc, workflow-svc, jurisdiction-rules-svc and policy-svc as you."
+            >
+              <Info className="h-4 w-4" />
+              obligations-svc · live data
+            </span>
           </div>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-            <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-3 dark:border-amber-500/30 dark:bg-amber-500/5">
-              <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">
-                Nothing sweeps deadlines
-              </p>
-              <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                No scheduler moves a row to OVERDUE when its due date passes — the service says so
-                itself and expects an external caller to drive it. So an obligation can be weeks
-                past due and still read OPEN. The register counts those separately rather than
-                trusting the status field.
-              </p>
-            </div>
-            <div className="rounded-lg border border-rose-200 bg-rose-50/50 p-3 dark:border-rose-500/30 dark:bg-rose-500/5">
-              <p className="text-xs font-semibold text-rose-800 dark:text-rose-300">
-                No tenant isolation
-              </p>
-              <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                This service reads no tenant header and has no row-level security. The legal-entity
-                filter is a filter, not a boundary: an unfiltered read returns every entity&apos;s
-                obligations. There is also no authorization check on any write.
-              </p>
-            </div>
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800/60">
-              <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                Codes are global and dedup is partial
-              </p>
-              <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                Reusing an obligation code returns the stored record rather than writing. Dedup
-                compares only entity, jurisdiction, type and due date — so a repeat with a
-                different severity is accepted as a match and the new severity is discarded.
-              </p>
-            </div>
-          </div>
-          <p className="border-t border-slate-100 pt-4 text-sm leading-relaxed text-slate-600 dark:border-slate-800 dark:text-slate-300">
-            <strong className="font-medium text-slate-800 dark:text-slate-100">
-              What this service does enforce, it enforces properly.
-            </strong>{" "}
-            Every obligation must be jurisdiction-bound, and the jurisdiction is validated against
-            jurisdiction-rules-svc on the write path — an unknown ID is refused, and an unreachable
-            validator refuses the write too rather than storing an unvalidated jurisdiction. The
-            status state machine is real, CLOSED is genuinely terminal, and{" "}
-            <code className="rounded bg-slate-100 px-1 py-0.5 text-xs dark:bg-slate-800">
-              source_reference
-            </code>{" "}
-            is mandatory, so an obligation that cannot be traced to what created it cannot be
-            recorded at all.
-          </p>
-        </CardContent>
-      </Card>
-
-      <Card className="mb-6">
-        <CardHeader>
-          <div>
-            <CardTitle>Obligation register</CardTitle>
-            <CardDescription>
-              {allEntities
-                ? "Every legal entity. This is the unfiltered read — it crosses entity boundaries because the service has none."
-                : "Scoped to your session legal entity. That is a filter, not an isolation boundary."}
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-5">
-          <form className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6 lg:items-end">
-            <div>
-              <label htmlFor="status" className={LABEL}>
-                Status
-              </label>
-              <select id="status" name="status" defaultValue={status ?? ""} className={FIELD}>
-                <option value="">Any status</option>
-                {OBLIGATION_STATUSES.map((value) => (
-                  <option key={value} value={value}>
-                    {value.replace(/_/g, " ")}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="obligation_type" className={LABEL}>
-                Type
-              </label>
-              <select
-                id="obligation_type"
-                name="obligation_type"
-                defaultValue={obligationType ?? ""}
-                className={FIELD}
+          <div className="flex shrink-0 flex-wrap items-center gap-3">
+            {/* Exports the ticked rows, or every row under the current tab and filters when none is ticked. */}
+            <form id={EXPORT_FORM} action={`${BASE}/export`} method="get">
+              {Object.entries({ ...filterOf(query), tab }).map(([k, v]) => (v ? <input key={k} type="hidden" name={k} value={v} /> : null))}
+              <button
+                type="submit"
+                className="inline-flex h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 text-[15px] font-medium text-navy-950 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
               >
-                <option value="">Any type</option>
-                {OBLIGATION_TYPES.map((value) => (
-                  <option key={value} value={value}>
-                    {value.replace(/_/g, " ")}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="due_after" className={LABEL}>
-                Due after
-              </label>
-              <input
-                id="due_after"
-                name="due_after"
-                type="date"
-                defaultValue={dueAfterDate ?? ""}
-                className={FIELD}
-              />
-            </div>
-            <div>
-              <label htmlFor="due_before" className={LABEL}>
-                Due before
-              </label>
-              <input
-                id="due_before"
-                name="due_before"
-                type="date"
-                defaultValue={dueBeforeDate ?? ""}
-                className={FIELD}
-              />
-            </div>
-            <div>
-              <label htmlFor="scope" className={LABEL}>
-                Scope
-              </label>
-              <select id="scope" name="scope" defaultValue={allEntities ? "all" : "entity"} className={FIELD}>
-                <option value="entity">My legal entity</option>
-                <option value="all">All entities</option>
-              </select>
-            </div>
-            {/* A GET form submits only its own fields, so the jurisdiction filter
-                set from a register link would be cleared by filtering on status.
-                Carried as a hidden field to keep it. */}
-            {jurisdictionId && (
-              <input type="hidden" name="jurisdiction_id" value={jurisdictionId} />
-            )}
-            <button type="submit" className={SUBMIT_BUTTON}>
-              Filter register
-            </button>
-          </form>
-
-          {(status || obligationType || dueBeforeDate || dueAfterDate || jurisdictionId) && (
+                <Upload className="h-4 w-4" />
+                Export
+              </button>
+            </form>
             <Link
-              href="/admin/obligations"
-              className="inline-block text-xs font-medium text-navy-700 underline-offset-2 hover:underline dark:text-navy-300"
+              href={href(query, { new: query.new === "1" ? undefined : "1" })}
+              scroll={false}
+              className="inline-flex h-11 items-center gap-2 rounded-lg bg-gold-500 px-5 text-[15px] font-semibold text-white shadow-sm shadow-gold-600/20 hover:bg-gold-600"
             >
-              Clear all filters
+              <Plus className="h-5 w-5" />
+              Add Obligation
             </Link>
-          )}
-
-          <div className="border-t border-slate-100 pt-5 dark:border-slate-800">
-            <Suspense
-              key={`${status ?? ""}:${obligationType ?? ""}:${dueBeforeDate ?? ""}:${dueAfterDate ?? ""}:${jurisdictionId ?? ""}:${allEntities}`}
-              fallback={<TableSkeleton />}
-            >
-              <ObligationRegisterPanel
-                allEntities={allEntities}
-                jurisdictionId={jurisdictionId}
-                obligationType={obligationType}
-                status={status}
-                dueBefore={toRfc3339(dueBeforeDate)}
-                dueAfter={toRfc3339(dueAfterDate)}
-              />
-            </Suspense>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+        <p className="mt-1 text-[15px] text-navy-950/80 dark:text-slate-400">Track regulatory, contractual and internal obligations across entities and jurisdictions.</p>
+      </header>
 
-      <Card className="mb-6">
-        <CardHeader>
-          <div>
-            <CardTitle>Raise an obligation</CardTitle>
-            <CardDescription>
-              Live, writable. Every field is mandatory — there is no partial obligation, because a
-              duty without a deadline, an owner, or a traceable source cannot be acted on.
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <RaiseObligationForm jurisdictionField={<JurisdictionField />} />
-        </CardContent>
-      </Card>
+      <AddObligationPanel data={data} query={query} defaultEntity={identity.legalEntityId} />
 
-      <Card className="mb-6">
-        <CardHeader>
-          <div>
-            <CardTitle>Move an obligation&apos;s status</CardTitle>
-            <CardDescription>
-              The state machine is real and CLOSED is terminal. A request for the status a row is
-              already in is accepted and changes nothing — reported as such rather than as a
-              success.
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <TransitionObligationForm />
-        </CardContent>
-      </Card>
+      {readError && <Notice><span className="font-semibold">The obligation register could not be read.</span> {readError.message}</Notice>}
+      {!readError && data.entityErrors.length > 0 && (
+        <Notice>
+          <span className="font-semibold">Part of the register could not be read:</span>{" "}
+          {data.entityErrors.map((e) => `${e.name} (${e.error.status === 403 ? "no read grant" : e.error.message})`).join("; ")}.
+        </Notice>
+      )}
+      {data.scopedToSession && !readError && (
+        <Notice tone="slate">Showing your session&apos;s legal entity only: the tenant-wide summary needs OBLIGATION_READ at platform scope.</Notice>
+      )}
+      {data.truncated && <Notice tone="slate">The register is larger than one view reads; figures cover the first 2,000 obligations of each legal entity.</Notice>}
 
-      <Card className="mb-6">
-        <CardHeader>
-          <div>
-            <CardTitle>Record a filing requirement</CardTitle>
-            <CardDescription>
-              Filing requirements live beneath an obligation. They are created PENDING and stay
-              PENDING — nothing in this service advances them, so this records that a filing is
-              required, never that it was made.
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <AddFilingRequirementForm />
-          <p className="border-t border-slate-100 pt-4 text-xs leading-relaxed text-slate-500 dark:border-slate-800 dark:text-slate-400">
-            Note: filing against a CLOSED obligation is permitted. There is no guard, and it
-            succeeds — the obligation lifecycle does not gate its filings.
-          </p>
-        </CardContent>
-      </Card>
+      <ObligationKpis data={data} />
 
-      <Card>
-        <CardHeader>
-          <div>
-            <CardTitle>Read a stored record</CardTitle>
-            <CardDescription>
-              For following an ID out of a log or checking whether a write landed.
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <LookupById
-            action={lookupObligation}
-            inputName="obligation_id"
-            label="Obligation ID"
-            placeholder="From the register above"
-            hint="The full stored record, including closed_at and the source pointers."
-          />
-          <LookupById
-            action={lookupFilingRequirements}
-            inputName="filings_obligation_id"
-            label="Filing requirements for an obligation"
-            placeholder="From the register above"
-            hint="A 404 here means no such obligation; an obligation with no filings returns an empty list instead, so the two are distinguishable."
-            buttonLabel="List filings"
-          />
-        </CardContent>
-      </Card>
+      {/* Mock layout: the two panels and the register on the left, the
+          details card on the right from the panels to the register's foot. */}
+      <div className={cn("grid min-w-0 grid-cols-1 items-stretch gap-3", card && "xl:grid-cols-[minmax(0,1fr)_21rem]")}>
+        <div className="flex min-w-0 flex-col gap-3">
+          <ObligationPanels data={data} query={query} />
+          <section aria-label="Obligation register" className="min-w-0 overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04)] dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="px-4 pt-4 text-[20px] font-bold tracking-tight text-navy-950 dark:text-slate-100">Obligation Register</h2>
+            <div className="mt-2">
+              <RegisterTabs query={query} counts={counts} tab={tab} />
+            </div>
+            <RegisterToolbar query={query} entities={entityOptions(model.rows, data.entities)} jurisdictions={jurisdictionOptions(model.rows, data.jurisdictions)} />
+            {rows.length > 0 ? (
+              <>
+                <RegisterTable rows={shown} query={query} selectedId={open?.id} />
+                <Pager query={query} page={at} size={size} total={rows.length} />
+              </>
+            ) : (
+              <div className="px-5 py-14 text-center text-[13px] text-slate-500 dark:text-slate-400" data-testid="ob-empty">
+                {readError
+                  ? "Nothing to show: the register could not be read."
+                  : isFiltered(query)
+                    ? "No obligation matches this search and these filters."
+                    : tab === "all"
+                      ? "No open obligation is recorded yet. Start with Add Obligation."
+                      : "Nothing in this view."}
+              </div>
+            )}
+          </section>
+        </div>
+        {card && <div className="min-w-0 xl:row-span-1">{card}</div>}
+      </div>
+
+      <ControlsFooter right="obligations-svc · live data">
+        Required controls: every obligation is bound to a legal entity and an active jurisdiction · its source document is recorded · writes are
+        authorized on the obligation&apos;s own entity · edits name the version they were read at (If-Match) · a control is confirmed in policy-svc
+        before it is linked, and links are ended, never deleted · a review is decided by someone other than the requester
+      </ControlsFooter>
     </div>
   );
 }

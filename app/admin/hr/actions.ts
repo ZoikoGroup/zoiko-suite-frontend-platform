@@ -2,7 +2,11 @@
 
 import { cookies } from "next/headers";
 import { refresh } from "next/cache";
-import { SESSION_COOKIE, decodeSession, type SessionIdentity } from "@/lib/auth";
+import {
+  SESSION_COOKIE,
+  decodeSession,
+  type SessionIdentity,
+} from "@/lib/auth";
 import {
   createEmployee,
   submitLeaveRequest,
@@ -28,7 +32,7 @@ export type HrActionState = {
 };
 
 export async function createEmployeeAction(
-  formData: FormData
+  formData: FormData,
 ): Promise<HrActionState> {
   let identity: SessionIdentity;
   try {
@@ -43,13 +47,18 @@ export async function createEmployeeAction(
   const jobTitle = String(formData.get("job_title") ?? "").trim();
   const departmentId = String(formData.get("department_id") ?? "").trim();
   const workerType = String(formData.get("worker_type") ?? "FULL_TIME").trim();
-  const hireDate = String(formData.get("hire_date") ?? "").trim() || new Date().toISOString().split("T")[0];
+  const hireDate =
+    String(formData.get("hire_date") ?? "").trim() ||
+    new Date().toISOString().split("T")[0];
 
   if (!firstName || !lastName) {
     return { ok: false, message: "First name and last name are required." };
   }
   if (!email || !email.includes("@")) {
-    return { ok: false, message: "A valid corporate email address is required." };
+    return {
+      ok: false,
+      message: "A valid corporate email address is required.",
+    };
   }
 
   const res = await createEmployee(
@@ -62,7 +71,7 @@ export async function createEmployeeAction(
       worker_type: workerType,
       hire_date: hireDate,
     },
-    identity
+    identity,
   );
 
   if (!res.ok) {
@@ -78,7 +87,7 @@ export async function createEmployeeAction(
 }
 
 export async function submitLeaveRequestAction(
-  formData: FormData
+  formData: FormData,
 ): Promise<HrActionState> {
   let identity: SessionIdentity;
   try {
@@ -87,8 +96,11 @@ export async function submitLeaveRequestAction(
     return { ok: false, message: "Your session has expired — sign in again." };
   }
 
-  const employeeId = String(formData.get("employee_id") ?? "").trim() || identity.principalId;
-  const leaveTypeId = String(formData.get("leave_type_id") ?? "ANNUAL_LEAVE").trim();
+  const employeeId =
+    String(formData.get("employee_id") ?? "").trim() || identity.principalId;
+  const leaveTypeId = String(
+    formData.get("leave_type_id") ?? "ANNUAL_LEAVE",
+  ).trim();
   const startDate = String(formData.get("start_date") ?? "").trim();
   const endDate = String(formData.get("end_date") ?? "").trim();
   const totalHours = Number(formData.get("total_hours") ?? 40);
@@ -107,7 +119,7 @@ export async function submitLeaveRequestAction(
       total_hours: totalHours,
       reason: reason || undefined,
     },
-    identity
+    identity,
   );
 
   if (!res.ok) {
@@ -123,7 +135,7 @@ export async function submitLeaveRequestAction(
 }
 
 export async function createDepartmentAction(
-  formData: FormData
+  formData: FormData,
 ): Promise<HrActionState> {
   let identity: SessionIdentity;
   try {
@@ -132,7 +144,9 @@ export async function createDepartmentAction(
     return { ok: false, message: "Your session has expired — sign in again." };
   }
 
-  const code = String(formData.get("code") ?? "").trim().toUpperCase();
+  const code = String(formData.get("code") ?? "")
+    .trim()
+    .toUpperCase();
   const name = String(formData.get("name") ?? "").trim();
   const managerId = String(formData.get("manager_id") ?? "").trim();
 
@@ -147,7 +161,7 @@ export async function createDepartmentAction(
       manager_id: managerId || undefined,
       legal_entity_id: identity.legalEntityId,
     },
-    identity
+    identity,
   );
 
   if (!res.ok) {
@@ -163,7 +177,7 @@ export async function createDepartmentAction(
 }
 
 export async function initiateTerminationAction(
-  formData: FormData
+  formData: FormData,
 ): Promise<HrActionState> {
   let identity: SessionIdentity;
   try {
@@ -173,13 +187,20 @@ export async function initiateTerminationAction(
   }
 
   const employeeId = String(formData.get("employee_id") ?? "").trim();
-  const terminationType = String(formData.get("termination_type") ?? "VOLUNTARY").trim();
-  const reasonCode = String(formData.get("reason_code") ?? "RESIGNATION").trim();
+  const terminationType = String(
+    formData.get("termination_type") ?? "VOLUNTARY",
+  ).trim();
+  const reasonCode = String(
+    formData.get("reason_code") ?? "RESIGNATION",
+  ).trim();
   const lastWorkingDay = String(formData.get("last_working_day") ?? "").trim();
   const reasonDetails = String(formData.get("reason_details") ?? "").trim();
 
   if (!employeeId || !lastWorkingDay) {
-    return { ok: false, message: "Employee ID and last working day are required." };
+    return {
+      ok: false,
+      message: "Employee ID and last working day are required.",
+    };
   }
 
   const res = await initiateTermination(
@@ -191,11 +212,14 @@ export async function initiateTerminationAction(
       effective_from: new Date().toISOString(),
       reason_details: reasonDetails || undefined,
     },
-    identity
+    identity,
   );
 
   if (!res.ok) {
-    return { ok: false, message: "Failed to record offboarding in offboarding-severance-svc." };
+    return {
+      ok: false,
+      message: "Failed to record offboarding in offboarding-severance-svc.",
+    };
   }
 
   refresh();

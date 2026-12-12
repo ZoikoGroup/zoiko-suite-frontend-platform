@@ -236,7 +236,7 @@ export function TenantLifecycleHistory({ events }: { events: TenantLifecycleEven
               {TENANT_COMMAND_LABELS[e.command_name] ?? e.command_name}
             </span>
             <span className="text-xs text-slate-500 dark:text-slate-400">
-              {new Date(e.occurred_at).toLocaleString()}
+              {new Date(e.occurred_at).toLocaleString("en-GB", { timeZone: "UTC" })}
             </span>
           </div>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">

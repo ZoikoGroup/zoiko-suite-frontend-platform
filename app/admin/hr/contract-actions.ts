@@ -2,7 +2,11 @@
 
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
-import { SESSION_COOKIE, decodeSession, type SessionIdentity } from "@/lib/auth";
+import {
+  SESSION_COOKIE,
+  decodeSession,
+  type SessionIdentity,
+} from "@/lib/auth";
 import {
   issueEmploymentContract,
   amendEmploymentContract,
@@ -34,36 +38,56 @@ export type ContractActionState = {
 
 export async function issueContractAction(
   _previous: ContractActionState,
-  formData: FormData
+  formData: FormData,
 ): Promise<ContractActionState> {
   let identity: SessionIdentity;
   try {
     identity = await requireIdentity();
   } catch {
-    return { status: "error", message: "Session expired — please log in again." };
+    return {
+      status: "error",
+      message: "Session expired — please log in again.",
+    };
   }
 
   const legalEntityId = String(formData.get("legal_entity_id") ?? "").trim();
   const employeeId = String(formData.get("employee_id") ?? "").trim();
-  const contractType = String(formData.get("contract_type") ?? "FULL_TIME").trim() as ContractType;
+  const contractType = String(
+    formData.get("contract_type") ?? "FULL_TIME",
+  ).trim() as ContractType;
   const title = String(formData.get("title") ?? "").trim();
   const salaryStr = String(formData.get("base_salary_amount") ?? "").trim();
-  const currency = String(formData.get("currency") ?? "GBP").trim().toUpperCase();
-  const payFrequency = String(formData.get("pay_frequency") ?? "MONTHLY").trim() as PayFrequency;
+  const currency = String(formData.get("currency") ?? "GBP")
+    .trim()
+    .toUpperCase();
+  const payFrequency = String(
+    formData.get("pay_frequency") ?? "MONTHLY",
+  ).trim() as PayFrequency;
   const effectiveFrom = String(formData.get("effective_from") ?? "").trim();
-  const effectiveTo = String(formData.get("effective_to") ?? "").trim() || undefined;
+  const effectiveTo =
+    String(formData.get("effective_to") ?? "").trim() || undefined;
 
   if (!legalEntityId || !employeeId || !title || !salaryStr || !effectiveFrom) {
-    return { status: "error", message: "Legal entity, employee ID, title, salary, and effective date are all required." };
+    return {
+      status: "error",
+      message:
+        "Legal entity, employee ID, title, salary, and effective date are all required.",
+    };
   }
 
   const baseSalaryAmount = parseFloat(salaryStr);
   if (isNaN(baseSalaryAmount) || baseSalaryAmount <= 0) {
-    return { status: "error", message: "Negative Rule: Base salary amount must be greater than zero." };
+    return {
+      status: "error",
+      message: "Negative Rule: Base salary amount must be greater than zero.",
+    };
   }
 
   if (effectiveTo && effectiveTo < effectiveFrom) {
-    return { status: "error", message: "Negative Rule: effective_to precedes effective_from." };
+    return {
+      status: "error",
+      message: "Negative Rule: effective_to precedes effective_from.",
+    };
   }
 
   const correlationId = "corr-ctr-" + Date.now();
@@ -81,11 +105,14 @@ export async function issueContractAction(
       effective_to: effectiveTo,
       correlation_id: correlationId,
     },
-    identity
+    identity,
   );
 
   if (!res.ok) {
-    return { status: "error", message: res.error.message || "Failed to issue employment contract." };
+    return {
+      status: "error",
+      message: res.error.message || "Failed to issue employment contract.",
+    };
   }
 
   revalidatePath("/admin/hr");
@@ -99,13 +126,16 @@ export async function issueContractAction(
 
 export async function amendContractAction(
   _previous: ContractActionState,
-  formData: FormData
+  formData: FormData,
 ): Promise<ContractActionState> {
   let identity: SessionIdentity;
   try {
     identity = await requireIdentity();
   } catch {
-    return { status: "error", message: "Session expired — please log in again." };
+    return {
+      status: "error",
+      message: "Session expired — please log in again.",
+    };
   }
 
   const contractId = String(formData.get("contract_id") ?? "").trim();
@@ -115,12 +145,23 @@ export async function amendContractAction(
   const effectiveFrom = String(formData.get("effective_from") ?? "").trim();
 
   if (!contractId || !amendmentReason || !effectiveFrom) {
-    return { status: "error", message: "Contract ID, amendment reason, and effective from date are required." };
+    return {
+      status: "error",
+      message:
+        "Contract ID, amendment reason, and effective from date are required.",
+    };
   }
 
   const baseSalaryAmount = salaryStr ? parseFloat(salaryStr) : undefined;
-  if (baseSalaryAmount !== undefined && (isNaN(baseSalaryAmount) || baseSalaryAmount <= 0)) {
-    return { status: "error", message: "Negative Rule: Amended salary amount must be greater than zero." };
+  if (
+    baseSalaryAmount !== undefined &&
+    (isNaN(baseSalaryAmount) || baseSalaryAmount <= 0)
+  ) {
+    return {
+      status: "error",
+      message:
+        "Negative Rule: Amended salary amount must be greater than zero.",
+    };
   }
 
   const res = await amendEmploymentContract(
@@ -131,11 +172,14 @@ export async function amendContractAction(
       amendment_reason: amendmentReason,
       effective_from: effectiveFrom,
     },
-    identity
+    identity,
   );
 
   if (!res.ok) {
-    return { status: "error", message: res.error.message || "Failed to amend contract." };
+    return {
+      status: "error",
+      message: res.error.message || "Failed to amend contract.",
+    };
   }
 
   revalidatePath("/admin/hr");
@@ -149,25 +193,38 @@ export async function amendContractAction(
 
 export async function terminateContractAction(
   _previous: ContractActionState,
-  formData: FormData
+  formData: FormData,
 ): Promise<ContractActionState> {
   let identity: SessionIdentity;
   try {
     identity = await requireIdentity();
   } catch {
-    return { status: "error", message: "Session expired — please log in again." };
+    return {
+      status: "error",
+      message: "Session expired — please log in again.",
+    };
   }
 
   const contractId = String(formData.get("contract_id") ?? "").trim();
   const terminationDate = String(formData.get("termination_date") ?? "").trim();
 
   if (!contractId || !terminationDate) {
-    return { status: "error", message: "Contract ID and termination date are required." };
+    return {
+      status: "error",
+      message: "Contract ID and termination date are required.",
+    };
   }
 
-  const res = await terminateEmploymentContract(contractId, terminationDate, identity);
+  const res = await terminateEmploymentContract(
+    contractId,
+    terminationDate,
+    identity,
+  );
   if (!res.ok) {
-    return { status: "error", message: res.error.message || "Failed to terminate contract." };
+    return {
+      status: "error",
+      message: res.error.message || "Failed to terminate contract.",
+    };
   }
 
   revalidatePath("/admin/hr");
@@ -181,26 +238,35 @@ export async function terminateContractAction(
 
 export async function lookupContractAction(
   _previous: LookupState,
-  formData: FormData
+  formData: FormData,
 ): Promise<LookupState> {
   let identity: SessionIdentity;
   try {
     identity = await requireIdentity();
   } catch {
-    return { status: "error", message: "Session expired — please log in again." };
+    return {
+      status: "error",
+      message: "Session expired — please log in again.",
+    };
   }
 
   const contractId = String(formData.get("lookup_contract_id") ?? "").trim();
   const employeeId = String(formData.get("lookup_employee_id") ?? "").trim();
 
   if (!contractId && !employeeId) {
-    return { status: "error", message: "Provide either a Contract ID or an Employee ID." };
+    return {
+      status: "error",
+      message: "Provide either a Contract ID or an Employee ID.",
+    };
   }
 
   if (contractId) {
     const res = await getEmploymentContract(contractId, identity);
     if (!res.ok) {
-      return { status: "error", message: res.error.message || "Contract not found." };
+      return {
+        status: "error",
+        message: res.error.message || "Contract not found.",
+      };
     }
     return {
       status: "found",
@@ -210,7 +276,10 @@ export async function lookupContractAction(
   } else {
     const res = await getActiveContractByEmployee(employeeId, identity);
     if (!res.ok) {
-      return { status: "error", message: res.error.message || "Active contract for employee not found." };
+      return {
+        status: "error",
+        message: res.error.message || "Active contract for employee not found.",
+      };
     }
     return {
       status: "found",

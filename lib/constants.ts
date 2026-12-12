@@ -12,7 +12,9 @@ import {
   CircleDollarSign,
   BrainCircuit,
   LayoutGrid,
+  Network,
   FileArchive,
+  Snowflake,
   Users,
   Store,
   Fingerprint,
@@ -39,6 +41,9 @@ import {
   ListChecks,
   TriangleAlert,
   UserCheck,
+  History,
+  FileText,
+  Banknote,
 } from "lucide-react";
 
 export type DomainKey =
@@ -233,8 +238,16 @@ export const BUSINESS_DOMAINS: BusinessDomain[] = [
     description:
       "Identity context, tenant and entity registry, gateway auth, delegated authority, access control, secrets, configuration and notifications.",
     icon: Fingerprint,
-    destinations: [{ label: "Delegated Authority", href: "/admin/delegations" }],
-    gap: "Identity, tenants, access control, secrets, settings and notifications have no page.",
+    destinations: [
+      { label: "Identity Context", href: "/admin/identity" },
+      { label: "Tenants & Entities", href: "/admin/tenants" },
+      { label: "Feature Flags & Config", href: "/admin/settings" },
+      { label: "Secret Vault", href: "/admin/secrets" },
+      { label: "Gateway Authentication", href: "/admin/gateway" },
+      { label: "Notifications", href: "/admin/notifications" },
+      { label: "Delegated Authority", href: "/admin/delegations" },
+      { label: "Roles & Access", href: "/admin/access-control" },
+    ],
   },
   {
     section: "3.2",
@@ -243,8 +256,14 @@ export const BUSINESS_DOMAINS: BusinessDomain[] = [
     description:
       "The non-bypassable control spine: authorization, policy, jurisdiction rules, workflow, obligations, evidence requirements and the decision log.",
     icon: Landmark,
-    destinations: [{ label: "Evidence Requirements", href: "/admin/evidence" }],
-    gap: "Policies, jurisdictions, obligations and the governance decision log have no page.",
+    destinations: [
+      { label: "Jurisdictions & Rules", href: "/admin/jurisdictions" },
+      { label: "Governance Log", href: "/admin/governance" },
+      { label: "Policies & Controls", href: "/admin/policies" },
+      { label: "Obligations", href: "/admin/obligations" },
+      { label: "Authorization", href: "/admin/authorization" },
+      { label: "Workflows & Approvals", href: "/admin/workflows" },
+    ],
   },
   {
     section: "3.3",
@@ -253,8 +272,14 @@ export const BUSINESS_DOMAINS: BusinessDomain[] = [
     description:
       "Audit event store, document vault, evidence manifests, workflow history, schema and retention registries, source authority and kill switches.",
     icon: FileArchive,
-    destinations: [{ label: "Source Authority", href: "/admin/source-authority" }],
-    gap: "Audit events, documents, schemas and retention have no page.",
+    destinations: [
+      { label: "Evidence & Audit", href: "/admin/evidence" },
+      { label: "Source Authority", href: "/admin/source-authority" },
+      { label: "Audit Event Store", href: "/admin/audit-events" },
+      { label: "Document Vault", href: "/admin/documents" },
+      { label: "Retention & Holds", href: "/admin/retention" },
+    ],
+    gap: "The schema registry has no page.",
   },
   {
     section: "3.4",
@@ -272,8 +297,10 @@ export const BUSINESS_DOMAINS: BusinessDomain[] = [
     description:
       "Employee master, employment contracts, payroll runs, compensation, benefits, payroll tax, leave, org structure and workforce compliance.",
     icon: Users,
-    destinations: [],
-    gap: "HR and payroll pages were removed; only their server actions remain.",
+    destinations: [
+      { label: "HR & Workforce", href: "/admin/hr" },
+      { label: "Payroll", href: "/admin/payroll" },
+    ],
   },
   {
     section: "3.6",
@@ -377,11 +404,10 @@ const DOMAIN_1_IDENTITY: typeof SECONDARY_NAV = [
 const DOMAIN_2_GOVERNANCE: typeof SECONDARY_NAV = [
   { label: "Jurisdictions & Rules", href: "/admin/jurisdictions", icon: Globe2 },       // jurisdiction-rules-svc
   { label: "Governance Log", href: "/admin/governance", icon: ScrollText },             // governance-decision-log-svc
-  { label: "Policies", href: "/admin/policies", icon: Gavel },                          // policy-svc
+  { label: "Policies & Controls", href: "/admin/policies", icon: Gavel },               // policy-svc
   { label: "Obligations", href: "/admin/obligations", icon: ClipboardList },            // obligations-svc
   { label: "Authorization", href: "/admin/authorization", icon: LockKeyhole },          // authorization-svc
   { label: "Workflows & Approvals", href: "/admin/workflows", icon: Workflow },         // workflow-svc
-  { label: "Evidence", href: "/admin/evidence", icon: ClipboardCheck },                 // evidence-requirements-svc
 ];
 
 /**
@@ -389,13 +415,13 @@ const DOMAIN_2_GOVERNANCE: typeof SECONDARY_NAV = [
  * collapsed rail shows for the whole group.
  */
 export const NAV_SECTIONS: { title: string; icon: LucideIcon; items: typeof SECONDARY_NAV }[] = [
-  // Overview and My Work pages are "Coming soon" shells. The live Overview
-  // dashboard stays at /admin, reached from the logo.
+  // The Executive Dashboard is the console's first page (/admin, also the
+  // logo's target); /admin/overview/executive-dashboard forwards there.
   {
     title: "Overview",
     icon: House,
     items: [
-      { label: "Executive Dashboard", href: "/admin/overview/executive-dashboard", icon: LayoutDashboard },
+      { label: "Executive Dashboard", href: "/admin", icon: LayoutDashboard },
       { label: "Domain Health", href: "/admin/overview/domain-health", icon: Activity },
     ],
   },
@@ -410,11 +436,33 @@ export const NAV_SECTIONS: { title: string; icon: LucideIcon; items: typeof SECO
   },
   { title: "Identity, Scope & Foundation", icon: Fingerprint, items: DOMAIN_1_IDENTITY },
   { title: "Governance Platform", icon: Landmark, items: DOMAIN_2_GOVERNANCE },
+  // The whole Evidence & Audit domain in one group, so every page in it is reached
+  // from one place. (The designs scatter these across other groups; we keep them
+  // together on purpose.)
+  {
+    title: "Evidence & Audit",
+    icon: FileArchive,
+    items: [
+      // evidence-requirements-svc, evidence-manifest-svc and workflow-history-svc
+      { label: "Evidence", href: "/admin/evidence", icon: ClipboardCheck },
+      { label: "Audit Event Store", href: "/admin/audit-events", icon: History },
+      { label: "Document Vault", href: "/admin/documents", icon: FileText },
+      { label: "Retention & Holds", href: "/admin/retention", icon: Snowflake },
+    ],
+  },
   {
     title: "Finance & Treasury",
     icon: Wallet,
     items: [
       { label: "Finance & Payments", href: "/admin/finance", icon: CircleDollarSign },
+    ],
+  },
+  {
+    title: "Payroll & Workforce",
+    icon: Users,
+    items: [
+      { label: "HR & Workforce", href: "/admin/hr", icon: Users },
+      { label: "Payroll", href: "/admin/payroll", icon: Banknote },
     ],
   },
   {
@@ -466,6 +514,9 @@ export const NAV_SECTIONS: { title: string; icon: LucideIcon; items: typeof SECO
     icon: Settings2,
     items: [
       { label: "Business Domains", href: "/admin/platform", icon: LayoutGrid },
+      // Every domain and service with its owner, port and live readiness
+      // (Architecture & Services Control Center design v2.2).
+      { label: "Services Control Center", href: "/admin/platform/control-center", icon: Network },
       { label: "Service Inputs", href: "/admin/service-inputs", icon: Sliders },
     ],
   },

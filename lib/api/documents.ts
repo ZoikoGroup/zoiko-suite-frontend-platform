@@ -26,7 +26,8 @@
 //  5. VERSIONS ARE APPEND-ONLY. A new version is a new row and a bump of
 //     current_version; a version is never rewritten, and nothing is deleted.
 
-import { apiGet, apiPost, type ApiResult, type ApiWriteResult, type Identity } from "./client";
+import { apiGet, apiPost, type ApiError, type ApiResult, type ApiWriteResult, type Identity } from "./client";
+import { parseDocumentsSummary, type DocumentsSummary } from "./document-summary";
 
 export const CLASSIFICATIONS = ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"] as const;
 export type Classification = (typeof CLASSIFICATIONS)[number];
@@ -179,7 +180,8 @@ export async function createDocument(params: {
       ...(params.retentionPolicy ? { retention_policy: params.retentionPolicy } : {}),
       ...(params.residencyRegionCode ? { residency_region_code: params.residencyRegionCode } : {}),
     },
-    { identity: params.identity },
+    // The vault refuses a write that does not say why the content is being filed.
+    { identity: params.identity, purposeContext: "records.document.filing" },
   );
 }
 
@@ -194,6 +196,76 @@ export async function addVersion(params: {
     "documentVault",
     `/v1/documents/${encodeURIComponent(params.documentId)}/versions`,
     { content_type: params.contentType, content_base64: params.contentBase64 },
+    { identity: params.identity, purposeContext: "records.document.version" },
+  );
+}
+
+/** What the vault says about one version's stored bytes, recomputed now. */
+export type DigestVerification = {
+  document_id: string;
+  version: number;
+  checksum_sha256: string;
+  verified: boolean;
+};
+
+/** One classification record. Classification is its own append-only history, apart from the label on the document. */
+export type RecordClassification = {
+  classification_id: string;
+  document_id: string;
+  classification_value: Classification;
+  status: string;
+  source: string;
+  confidence?: number | null;
+  proposed_by_principal_id: string;
+  proposed_at: string;
+  confirmed_by_principal_id?: string | null;
+  confirmed_at?: string | null;
+  superseded_by_classification_id?: string | null;
+  effective_at: string;
+};
+
+/**
+ * Counts behind the console's figures for one legal entity. An aggregate, so it
+ * records no access-log row: it discloses no single document.
+ */
+export async function getDocumentsSummary(params: {
+  identity: Identity;
+  legalEntityId: string;
+}): Promise<{ ok: true; summary: DocumentsSummary } | { ok: false; error: ApiError }> {
+  const res = await apiGet<unknown>("documentVault", "/v1/documents/summary", {
+    identity: params.identity,
+    query: { legal_entity_id: params.legalEntityId },
+  });
+  if (!res.ok) return { ok: false, error: res.error };
+  const parsed = parseDocumentsSummary(res.data);
+  if (!parsed.ok) return { ok: false, error: { kind: "malformed", message: parsed.error } };
+  return parsed;
+}
+
+/**
+ * Recompute the SHA-256 of one version's stored bytes and compare it with the
+ * checksum recorded when it was filed.
+ */
+export async function verifyDigest(params: {
+  identity: Identity;
+  documentId: string;
+  version?: number;
+}): Promise<ApiResult<DigestVerification>> {
+  return apiGet<DigestVerification>(
+    "documentVault",
+    `/v1/documents/${encodeURIComponent(params.documentId)}/verify-digest`,
+    { identity: params.identity, query: { version: params.version } },
+  );
+}
+
+/** Every classification record for a document, oldest first. */
+export async function listClassificationHistory(params: {
+  identity: Identity;
+  documentId: string;
+}): Promise<ApiResult<RecordClassification[]>> {
+  return apiGet<RecordClassification[]>(
+    "documentVault",
+    `/v1/documents/${encodeURIComponent(params.documentId)}/classification/history`,
     { identity: params.identity },
   );
 }

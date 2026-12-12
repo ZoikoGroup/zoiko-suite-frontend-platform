@@ -90,6 +90,15 @@ function reply(message: string): Env | "abort" {
       actions: [{ type: "OPEN_OFFICIAL_ROUTE", route_key: "pricing" }],
     });
   }
+  if (m.includes("uptime")) {
+    return env({
+      status: "ABSTAIN",
+      intent_id: "I12",
+      text: "I couldn't verify that from approved ZoikoSuite sources, so I won't guess.",
+      answer_class: "HANDOFF_UNKNOWN",
+      reason: "VALIDATION_FAILED",
+    });
+  }
   if (m.includes("invoices")) {
     return env({
       status: "REFUSED_ACTION",
@@ -222,12 +231,26 @@ for (const vp of VIEWPORTS) {
       expect(s.sw).toBeLessThanOrEqual(s.cw);
 
       const vh = vp.height;
-      for (const loc of [dialog.getByRole("button", { name: "Close chat" }), dialog.getByRole("textbox", { name: "Message" }), dialog.getByRole("button", { name: "Send message" })]) {
+      // Below 768 px the header has its own "Close chat" (X). From 768 px the
+      // open launcher is the close button (a full-size X beside the panel) and
+      // MENU carries a "Close chat" item, so the in-header X is narrow-only by design.
+      const wide = vp.width >= 768;
+      const closeControl = wide ? launcher : dialog.getByRole("button", { name: "Close chat" });
+      await expect(closeControl).toHaveAccessibleName("Close chat");
+      for (const loc of [closeControl, dialog.getByRole("button", { name: "Menu", exact: true }), dialog.getByRole("textbox", { name: "Message" }), dialog.getByRole("button", { name: "Send message" })]) {
         await expect(loc).toBeVisible();
         const b = (await loc.boundingBox())!;
         expect(b.y).toBeGreaterThanOrEqual(0);
         expect(b.y + b.height).toBeLessThanOrEqual(vh + 1);
         expect(b.x + b.width).toBeLessThanOrEqual(vp.width + 1);
+      }
+      // Close target: 44 px on touch and for the launcher, never below WCAG 2.2's 24 px.
+      const cb = (await closeControl.boundingBox())!;
+      expect(Math.min(cb.width, cb.height)).toBeGreaterThanOrEqual(vp.touch || wide ? 44 : 24);
+      if (wide) {
+        await dialog.getByRole("button", { name: "Menu", exact: true }).click();
+        await expect(dialog.getByRole("menuitem", { name: "Close chat" })).toBeVisible();
+        await page.keyboard.press("Escape");
       }
       await page.screenshot({ path: `${shotDir}/viewport-${vp.width}x${vp.height}.png` });
     });
@@ -262,9 +285,11 @@ test.describe("target sizes on a pointer desktop (1280x800)", () => {
     const launcher = (await page.getByTestId("assistant-launcher").boundingBox())!;
     for (const c of await size(page, ".za-header .za-control")) expect(Math.min(c.w, c.h), c.name ?? "").toBeGreaterThanOrEqual(32);
     const chips = await size(page, "[data-testid=assistant-welcome] .za-chip");
-    expect(chips.map((c) => c.name)).toEqual(["Pricing and trial", "Explore modules", "Book a demo", "Security and trust"]);
+    // The leading icon is decorative (aria-hidden); compare the label text.
+    expect(chips.map((c) => (c.name ?? "").replace(/^[^\p{L}]+/u, ""))).toEqual(["Explore platform", "Compare plans", "Book demo", "Security & trust"]);
     for (const c of chips) expect(c.h).toBeGreaterThanOrEqual(40);
-    await expect(dialog.getByRole("button", { name: "More topics" })).toBeVisible();
+    // Doc 02 T01: exactly four quick actions, so nothing is hidden behind "More topics".
+    await expect(dialog.getByRole("button", { name: "More topics" })).toHaveCount(0);
     await ask(page, "What does Legal and Contracts do?");
     expect((await dialog.locator(".za-cta").boundingBox())!.height).toBeGreaterThanOrEqual(44);
     const send = (await dialog.getByRole("button", { name: "Send message" }).boundingBox())!;
@@ -273,8 +298,12 @@ test.describe("target sizes on a pointer desktop (1280x800)", () => {
     // Panel and launcher both visible, not overlapping (W01).
     const panel = (await dialog.boundingBox())!;
     expect(overlaps(panel, launcher)).toBe(false);
-    expect(Math.round(panel.width)).toBe(400);
-    await dialog.getByRole("button", { name: "Expand chat" }).click();
+    // 480 px by design (--za-panel-width in assistant.css): fits the wordmark,
+    // title and MENU label on one line. Expand now lives in MENU.
+    expect(Math.round(panel.width)).toBe(480);
+    await dialog.getByRole("button", { name: "Menu", exact: true }).click();
+    for (const item of await size(page, ".za-menu [role=menuitem]")) expect(item.h, item.name ?? "").toBeGreaterThanOrEqual(32);
+    await dialog.getByRole("menuitem", { name: "Expand chat" }).click();
     await expect.poll(async () => Math.round((await dialog.boundingBox())!.width)).toBe(560);
   });
 });
@@ -379,13 +408,17 @@ test.describe("scrolling", () => {
     const convo = dialog.getByTestId("assistant-conversation");
     await ask(page, "Give me the long version");
     const answer = dialog.getByTestId("assistant-answer").last();
-    // Doc 01 §12: an answer shows its first 120 words, then an optional expand.
-    await expect(answer).not.toContainText("Line 28");
+    // Answers over 120 words open clamped with "Show more" (Doc 01 default
+    // length); the full text is one click away.
+    await expect(answer).toContainText("Line 1 of");
     const a = (await answer.boundingBox())!;
     const c = (await convo.boundingBox())!;
-    expect(a.y).toBeGreaterThanOrEqual(c.y - 1); // the START of the answer is visible on arrival
+    expect(a.y).toBeGreaterThanOrEqual(c.y - 1); // the START of the answer is visible
     expect(a.y).toBeLessThan(c.y + 80);
-    await answer.getByRole("button", { name: "Show more" }).click();
+    await expect(answer).not.toContainText("Line 28");
+    const more = answer.getByRole("button", { name: "Show more" });
+    await expect(more).toHaveAttribute("aria-expanded", "false");
+    await more.click();
     await expect(answer).toContainText("Line 28");
 
     await ask(page, "and the long one again");
@@ -425,7 +458,11 @@ test.describe("scrolling", () => {
     await dialog.getByRole("button", { name: "Try again" }).click();
     await expect(dialog.getByTestId("assistant-answer")).toBeVisible();
     await expect(dialog.getByTestId("visitor-bubble")).toHaveCount(1);
-    await expect(dialog).toHaveScreenshot("retry-single-bubble.png", { animations: "disabled" });
+    // Pixel baselines exist for Windows only (fonts render differently on
+    // Linux CI); the no-duplicate assertions above run everywhere.
+    if (process.platform === "win32") {
+      await expect(dialog).toHaveScreenshot("retry-single-bubble.png", { animations: "disabled" });
+    }
   });
 });
 
@@ -465,7 +502,7 @@ test.describe("states S00-S09 and reduced motion", () => {
     await expect(s3.locator(".za-source")).toHaveCount(2);
     await expect(s3.locator(".za-source").first()).not.toContainText("zoikosuite.com"); // no raw domain
     await expect(s3.locator(".za-cta")).toHaveCount(1);
-    await expect(s3.getByRole("button", { name: "Yes, this was helpful" })).toBeVisible();
+    await expect(s3.getByRole("button", { name: "This was helpful" })).toBeVisible();
 
     await ask(page, "What plans are available?"); // S04
     await expect(dialog.getByRole("list", { name: "Choose an answer" }).getByRole("button")).toHaveText(["United States", "United Kingdom", "Other", "Show general overview"]);
@@ -474,7 +511,14 @@ test.describe("states S00-S09 and reduced motion", () => {
     const s5 = dialog.getByTestId("assistant-answer").last();
     await expect(s5).toContainText("I couldn't verify that");
     await expect(s5.locator(".za-badge[data-tone=warn]")).toContainText("Unverified");
-    await expect(s5.getByRole("button", { name: "Try again" })).toBeVisible();
+    // Missing evidence is release state: a retry would repeat the reply, so S05
+    // offers the official route instead (canRetry in AssistantWidget.tsx).
+    await expect(s5.getByRole("button", { name: "Try again" })).toHaveCount(0);
+    await expect(s5.locator(".za-cta")).toHaveCount(1);
+    await ask(page, "What is your uptime guarantee?"); // S05, retryable (validation failed)
+    const s5b = dialog.getByTestId("assistant-answer").last();
+    await expect(s5b.locator(".za-badge[data-tone=warn]")).toContainText("Unverified");
+    await expect(s5b.getByRole("button", { name: "Try again" })).toBeVisible();
 
     await ask(page, "Show my overdue invoices"); // S06
     const s6 = dialog.getByTestId("assistant-answer").last();
@@ -496,7 +540,7 @@ test.describe("states S00-S09 and reduced motion", () => {
     fail = false;
     await s8.getByRole("button", { name: "Try again" }).click();
     await expect(dialog.getByTestId("assistant-unavailable")).toHaveCount(0);
-    await expect(dialog.getByTestId("visitor-bubble")).toHaveCount(6); // the retry reused its bubble
+    await expect(dialog.getByTestId("visitor-bubble")).toHaveCount(7); // the retry reused its bubble
 
     await context.setOffline(true);
     await expect(dialog.getByTestId("assistant-offline")).toBeVisible();
@@ -592,6 +636,9 @@ for (const scheme of ["light", "dark"] as const) {
     });
 
     test(`visual snapshots (${scheme})`, async ({ page }) => {
+      // Screenshot-only test: baselines are Windows (*-win32.png). Generate
+      // Linux baselines in the Playwright Linux image to run it in CI too.
+      test.skip(process.platform !== "win32", "screenshot baselines are Windows-only");
       // Reduced motion: the expand applies instantly, so text is not caught mid-reflow.
       await page.emulateMedia({ reducedMotion: "reduce" });
       await mockApi(page);
@@ -619,7 +666,8 @@ for (const scheme of ["light", "dark"] as const) {
       await dialog.getByTestId("assistant-end").getByRole("button", { name: "Retention notice" }).click();
       await expect(dialog.getByRole("region", { name: "Privacy and AI notice" })).toBeVisible();
       await expect(dialog).toHaveScreenshot(`privacy-${scheme}.png`, { animations: "disabled", mask: [dialog.getByTestId("assistant-reference")] });
-      await dialog.getByRole("button", { name: "Expand chat" }).click();
+      await dialog.getByRole("button", { name: "Menu", exact: true }).click();
+      await dialog.getByRole("menuitem", { name: "Expand chat" }).click();
       await expect.poll(async () => Math.round((await dialog.boundingBox())!.width)).toBe(560);
       await page.mouse.move(5, 5); // no hover style under the pointer after the panel grows
       await dialog.getByTestId("assistant-conversation").evaluate((el) => {
@@ -681,3 +729,246 @@ for (const width of [1280, 768, 375]) {
     });
   }
 }
+
+// WCAG 1.4.4 / Doc 07 §15 (QA-T051/T052): text-only zoom to 200 %. The widget
+// sizes text in rem, so doubling the root font size doubles every text size
+// without changing the viewport; nothing may be clipped or scroll sideways.
+test.describe("text-only zoom 200%", () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  test("text doubles; no horizontal scroll; composer, send and answer stay reachable", async ({ page }) => {
+    await mockApi(page);
+    await page.goto("/assistant");
+    await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
+    await page.getByTestId("assistant-launcher").click();
+    const dialog = page.getByRole("dialog", { name: "ZoikoSuite Assistant" });
+    await expect(dialog.getByTestId("assistant-welcome")).toBeVisible();
+    await ask(page, "What does Legal and Contracts do?");
+    const answer = dialog.getByTestId("assistant-answer").last();
+    await expect(answer).toBeVisible();
+    const px = await answer.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    expect(px).toBeGreaterThanOrEqual(29); // 15 px body text at 200 %
+
+    const doc = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
+    expect(doc.sw).toBeLessThanOrEqual(doc.cw);
+    const panel = await dialog.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
+    expect(panel.sw).toBeLessThanOrEqual(panel.cw);
+    for (const name of ["Message", "Send message"]) {
+      const el = name === "Message" ? dialog.getByRole("textbox", { name }) : dialog.getByRole("button", { name });
+      await expect(el).toBeInViewport();
+    }
+  });
+});
+
+// ---- Doc 07 §15 automated accessibility checks (QA-T050, T051, T053, T056) ----
+
+/** Never leave the test machine: official links open on a stub page. */
+async function stubExternal(page: Page) {
+  await page.context().route(/^https:\/\/(?!localhost)/, (r) => r.fulfill({ status: 200, contentType: "text/html", body: "<title>stub</title>" }));
+}
+
+/** Shift+Tab from the current focus until a focused element matches `selector` (or focus leaves the dialog). */
+async function shiftTabTo(page: Page, selector: string, max = 80): Promise<boolean> {
+  for (let i = 0; i < max; i++) {
+    await page.keyboard.press("Shift+Tab");
+    const state = await page.evaluate((sel) => {
+      const el = document.activeElement;
+      const inDialog = !!el?.closest('[role="dialog"]');
+      return { inDialog, hit: !!el && inDialog && el.matches(sel) };
+    }, selector);
+    if (state.hit) return true;
+    if (!state.inDialog) return false;
+  }
+  return false;
+}
+
+type Focused = { name: string; w: number; h: number; obscured: string; inline: boolean; outside: boolean };
+
+/** Every control reachable by Shift+Tab from the composer, measured as it takes focus. */
+async function walkFocus(page: Page): Promise<Focused[]> {
+  const seen: Focused[] = [];
+  await page.getByRole("textbox", { name: "Message" }).focus();
+  for (let i = 0; i < 120; i++) {
+    await page.keyboard.press("Shift+Tab");
+    const s = await page.evaluate((): Focused | null => {
+      const el = document.activeElement as HTMLElement | null;
+      if (!el || !el.closest('[role="dialog"]') || el.getAttribute("aria-label") === "Message") return null;
+      const r = el.getBoundingClientRect();
+      // WCAG 2.4.11: the focused control is not hidden by the sticky header,
+      // composer or a banner. Hit-test its centre.
+      const cx = Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1);
+      const cy = Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1);
+      const top = document.elementFromPoint(cx, cy);
+      const covered = !!top && top !== el && !el.contains(top) && !top.contains(el);
+      return {
+        name: (el.getAttribute("aria-label") || el.textContent || el.tagName).trim().slice(0, 40),
+        w: Math.round(r.width),
+        h: Math.round(r.height),
+        obscured: covered ? String(top!.className || top!.tagName).slice(0, 40) : "",
+        // WCAG 2.5.8 exception: a link inside a sentence.
+        inline: el.tagName === "A" && !!el.closest("p, li") && !el.matches(".za-source, .za-cta, .za-chip"),
+        outside: r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth,
+      };
+    });
+    if (!s) break;
+    seen.push(s);
+  }
+  return seen;
+}
+
+test.describe("keyboard reaches sources and official routes (QA-T050)", () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  test("a source link and the official route open with Enter and are recorded", async ({ page }) => {
+    await stubExternal(page);
+    await mockApi(page);
+    const recorded: string[] = [];
+    page.on("request", (r) => {
+      const p = new URL(r.url()).pathname;
+      if (p.endsWith("/analytics") || p.endsWith("/handoffs")) recorded.push(`${p.split("/").pop()}:${r.postData() ?? ""}`);
+    });
+    await page.goto("/assistant");
+    await page.getByTestId("assistant-launcher").focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
+    await page.keyboard.type("What does Legal and Contracts do?");
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "ZoikoSuite Assistant" });
+    await expect(dialog.getByTestId("assistant-answer").last().locator("a.za-cta")).toBeVisible();
+
+    await page.getByRole("textbox", { name: "Message" }).focus();
+    expect(await shiftTabTo(page, "a.za-source")).toBe(true);
+    const [source] = await Promise.all([page.waitForEvent("popup"), page.keyboard.press("Enter")]);
+    await source.close();
+    await expect.poll(() => recorded.some((r) => r.startsWith("analytics:") && r.includes("source_opened"))).toBe(true);
+
+    await page.getByRole("textbox", { name: "Message" }).focus();
+    expect(await shiftTabTo(page, "a.za-cta")).toBe(true);
+    const [route] = await Promise.all([page.waitForEvent("popup"), page.keyboard.press("Enter")]);
+    await route.close();
+    await expect.poll(() => recorded.some((r) => r.startsWith("handoffs:"))).toBe(true);
+    // Focus stays in the assistant after the new tab opens; Esc still closes it.
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("assistant-launcher")).toBeFocused();
+  });
+});
+
+test.describe("screen-reader announcements (QA-T051)", () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  test("the live region says busy, then the whole answer once, then a failure; the log itself is silent", async ({ page }) => {
+    let fail = false;
+    await mockApi(page, { delayMs: 600, failTurns: () => fail });
+    const dialog = await open(page);
+    const announcer = page.getByTestId("assistant-announcer");
+    await expect(announcer).toHaveAttribute("aria-live", "polite");
+    await expect(dialog.getByRole("log")).toHaveAttribute("aria-live", "off"); // no double reading
+    await ask(page, "What does Legal and Contracts do?");
+    await expect(announcer).toContainText("Looking for verified information");
+    const answer = dialog.getByTestId("assistant-answer").last();
+    await expect(answer).toBeVisible();
+    await expect(announcer).toContainText("Assistant said:");
+    const first = ((await answer.locator("p").first().textContent()) ?? "").trim().slice(0, 30);
+    expect(first.length).toBeGreaterThan(5);
+    await expect(announcer).toContainText(first);
+    fail = true;
+    await ask(page, "Tell me about Tax");
+    await expect(dialog.getByTestId("assistant-unavailable")).toBeVisible();
+    await expect(announcer).not.toContainText("Assistant said:");
+    await expect(announcer).not.toHaveText("");
+  });
+});
+
+for (const vp of [
+  { name: "desktop 1280x800", width: 1280, height: 800, touch: false },
+  { name: "mobile 375x812", width: 375, height: 812, touch: true },
+]) {
+  test.describe(`focus not obscured and target size, ${vp.name} (QA-T053)`, () => {
+    test.use({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.touch, isMobile: vp.touch });
+
+    test("every focusable control is visible when focused and at least 24x24 px", async ({ page }) => {
+      await mockApi(page);
+      const dialog = await open(page);
+      const qs = ["What does Legal and Contracts do?", "What plans are available?", "Are you SOC 2 certified?", "I'd like a demo"];
+      for (const [i, q] of qs.entries()) {
+        await ask(page, q);
+        await expect(dialog.getByTestId("assistant-answer")).toHaveCount(i + 1);
+      }
+      const seen = await walkFocus(page);
+      expect(seen.length, "focusable controls walked").toBeGreaterThan(10);
+      for (const s of seen) {
+        expect(s.outside, `${s.name}: scrolled into view when focused`).toBe(false);
+        expect(s.obscured, `${s.name}: covered by ${s.obscured}`).toBe("");
+        if (!s.inline) expect(Math.min(s.w, s.h), `${s.name}: ${s.w}x${s.h}`).toBeGreaterThanOrEqual(24);
+      }
+    });
+  });
+}
+
+// QA-T056: translations run 30-50 % longer than English. Every text node in
+// the assistant is padded by half its length as it renders; at 320 px and on
+// desktop nothing may scroll sideways or push the composer, send button or
+// header controls out of the panel.
+test.describe("long translated strings (QA-T056)", () => {
+  for (const vp of [
+    { width: 320, height: 640 },
+    { width: 1280, height: 800 },
+  ]) {
+    test(`pseudo-localised +50% at ${vp.width}px: no clipping or sideways scroll`, async ({ page }) => {
+      await page.setViewportSize(vp);
+      await page.addInitScript(() => {
+        const done = new WeakSet<Node>();
+        const pad = (n: Node) => {
+          if (n.nodeType !== Node.TEXT_NODE || done.has(n)) return;
+          const t = n.textContent ?? "";
+          if (t.trim().length < 2 || !n.parentElement?.closest('[role="dialog"], [data-testid="assistant-launcher"]')) return;
+          done.add(n);
+          // Translated words, not one unbroken run: "xxxxxxx xxxxxxx …".
+          const extra = Math.ceil(t.trim().length / 2);
+          n.textContent = `${t} ${Array.from({ length: Math.ceil(extra / 8) }, () => "xxxxxxx").join(" ")}`;
+        };
+        const walk = (root: Node) => {
+          if (root.nodeType === Node.TEXT_NODE) return pad(root);
+          const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+          for (let n = w.nextNode(); n; n = w.nextNode()) pad(n);
+        };
+        new MutationObserver((ms) => {
+          for (const m of ms) {
+            m.addedNodes.forEach(walk);
+            if (m.type === "characterData") pad(m.target);
+          }
+        }).observe(document, { subtree: true, childList: true, characterData: true });
+      });
+      await mockApi(page);
+      await page.goto("/assistant");
+      await page.getByTestId("assistant-launcher").click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog.getByTestId("assistant-welcome")).toBeVisible();
+      await ask(page, "What does Legal and Contracts do?");
+      await expect(dialog.getByTestId("assistant-answer").last()).toContainText("xxxx");
+      // A long compound word (German-style) in the visitor's own message must wrap too.
+      await ask(page, "Datenschutzgrundverordnungsanforderungsdokumentation?");
+      await expect(dialog.getByTestId("visitor-bubble").last()).toContainText("Datenschutz");
+      const doc = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
+      expect(doc.sw).toBeLessThanOrEqual(doc.cw);
+      // Name what sticks out, so a failure says which element does not wrap.
+      const offenders = await dialog.evaluate((d) => {
+        const right = d.getBoundingClientRect().right + 1;
+        return Array.from(d.querySelectorAll<HTMLElement>("*"))
+          .filter((e) => e.getBoundingClientRect().right > right && e.getClientRects().length > 0)
+          .filter((e) => !e.parentElement || e.parentElement.getBoundingClientRect().right <= right)
+          .map((e) => `${e.tagName.toLowerCase()}.${String(e.className).split(" ")[0]} "${(e.textContent ?? "").trim().slice(0, 30)}"`);
+      });
+      expect(offenders, "elements wider than the panel").toEqual([]);
+      const panel = await dialog.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
+      expect(panel.sw).toBeLessThanOrEqual(panel.cw);
+      const box = (await dialog.boundingBox())!;
+      const controls =[dialog.getByRole("textbox"), dialog.getByRole("button", { name: /Send message/ }), ...(await dialog.locator(".za-header .za-control").filter({ visible: true }).all())];
+      for (const loc of controls) {
+        const r = (await loc.boundingBox())!;
+        expect(r.x >= box.x - 1 && r.x + r.width <= box.x + box.width + 1, "control stays inside the panel").toBe(true);
+        await expect(loc).toBeInViewport();
+      }
+    });
+  }
+});

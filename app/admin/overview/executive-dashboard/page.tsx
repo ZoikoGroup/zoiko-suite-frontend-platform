@@ -1,15 +1,18 @@
-import type { Metadata } from "next";
-import { ComingSoon } from "@/components/admin/shared";
+import { redirect } from "next/navigation";
 
-export const metadata: Metadata = {
-  title: "Executive Dashboard | Zoiko Suite",
-};
-
-export default function ExecutiveDashboardPage() {
-  return (
-    <ComingSoon
-      title="Executive Dashboard"
-      description="Platform governance status across all legal entities, jurisdictions and domains."
-    />
-  );
+/**
+ * The Executive Dashboard is the console's first page and lives at /admin.
+ * This older address keeps working: it forwards there with its query intact.
+ */
+export default async function ExecutiveDashboardRedirect({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(await searchParams)) {
+    for (const one of Array.isArray(v) ? v : v === undefined ? [] : [v]) params.append(k, one);
+  }
+  const s = params.toString();
+  redirect(s ? `/admin?${s}` : "/admin");
 }

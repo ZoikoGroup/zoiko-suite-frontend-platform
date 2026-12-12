@@ -2,6 +2,8 @@
 // fields. Pure types and constants: imported by the Server Actions and by the
 // client form alike.
 
+import type { PickListKind } from "@/lib/pick-lists";
+
 /** One label/value pair of the record the service returned. */
 export type RecordField = [label: string, value: string];
 
@@ -33,7 +35,7 @@ export type FieldOption = { value: string; label: string };
 export type FieldSpec = {
   name: string;
   label: string;
-  kind: "text" | "number" | "date" | "select" | "checkbox" | "textarea" | "password" | "hidden" | "url" | "email";
+  kind: "text" | "number" | "date" | "datetime-local" | "select" | "checkbox" | "textarea" | "password" | "hidden" | "url" | "email";
   required?: boolean;
   options?: FieldOption[];
   hint?: string;
@@ -41,6 +43,12 @@ export type FieldSpec = {
   /** Only for a value that is genuinely the caller's (e.g. the sender's own name) or a hidden reference. */
   initial?: string;
   step?: string;
+  min?: string;
+  max?: string;
+  /** Pick the value from another service's register (GET /api/pick-lists/<kind>). */
+  pickList?: PickListKind;
+  /** With pickList: a value the register does not offer may still be entered. */
+  allowOther?: boolean;
 };
 
 /** Options from enum values, shown as they are sent. */

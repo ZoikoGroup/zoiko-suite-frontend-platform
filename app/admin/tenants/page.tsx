@@ -1,769 +1,311 @@
+// Identity, Scope & Foundation → Tenants & Entities, laid out on the user's
+// mock (1800×1190 at 1:1 CSS px; content 1454 wide): header, 5 KPI cards
+// (281×135, gap 12), three panels (258px at 521/525/380fr), and the register
+// card (49px tabs over a 61px toolbar, 33px head, 36px rows and the pager,
+// beside the 307px details card), then the controls line.
+//
+// Everything is live with the reader's own session
+// (components/admin/tenants/console/data.ts) and computed in
+// lib/tenants-console.ts, so every figure is counted from rows its link
+// opens; a source that could not be read is named under "Partial data" and its
+// figures show "—", never zero. All state is in the URL (?tab, ?q, ?status,
+// ?region, ?kind, ?page, ?rows, ?id, ?pane). Changes go through short dialogs
+// to the registry, which decides. Every other registry tool (hostnames, profile
+// versions, ownership, parties, tax identities…) is on /admin/tenants/registry.
+
 import type { Metadata } from "next";
-import { Suspense } from "react";
-import { cookies } from "next/headers";
-import { Building2, Layers } from "lucide-react";
+import Link from "next/link";
+import type { ReactNode } from "react";
+import { redirect } from "next/navigation";
+import { ChevronRight, CircleAlert, Download, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { currentSession } from "@/lib/authz-inbox";
 import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  CardContent,
-  Skeleton,
-} from "@/components/ui";
-import { PageHeader, PanelEmptyState } from "@/components/admin/shared";
-import { JurisdictionField } from "@/components/admin/obligations/JurisdictionField";
-import {
-  AssignJurisdictionForm,
-  CreateEntityForm,
-  CreateHierarchyForm,
-  CreateResidencyPolicyForm,
-  CreateWorkspaceForm,
-  EndDateHierarchyForm,
-  EndDateJurisdictionForm,
-  EntityStatusForm,
-  EntityTable,
-  HierarchyTable,
-  ProvisionTenantForm,
-  TenantLifecycleForm,
-  TenantOverview,
-  UpdateEntityForm,
-  WorkspaceTable,
-  // ORG-02 §4.2 — named lifecycle commands, defaults, host bindings.
-  TenantCommandPanel,
-  TenantLifecycleHistory,
-  ChangeDefaultsForm,
-  BindHostForm,
-  HostBindingTable,
-  // ORG-03 §4.3 — profile versions, as-of, registry quarantine.
-  AmendProfileForm,
-  ProfileVersionTable,
-  EntityAsOfForm,
-  RegistryNumberSearchForm,
-  RegistryConflictPanel,
-} from "@/components/admin/tenants";
-import { SESSION_COOKIE, decodeSession, toIdentity, type SessionIdentity } from "@/lib/auth";
-import {
-  getTenant,
-  listEntities,
-  listHierarchies,
-  listResidencyRegions,
-  listWorkspaces,
-  resolveTenantRegion,
-  type EntityHierarchy,
-  type LegalEntity,
-  type ResidencyRegion,
-  type ResolvedTenantRegion,
-  type Workspace,
-} from "@/lib/api/tenants";
-import {
-  listEntityVersions,
-  listRegistryConflicts,
-  listTenantHostBindings,
-  listTenantLifecycleHistory,
-  type EntityRegistryConflict,
-  type LegalEntityProfileVersion,
-  type TenantHostBinding,
-  type TenantLifecycleEvent,
-} from "@/lib/api/tenants-org";
+  PAGE_SIZES,
+  attentionOf,
+  boundaryRows,
+  entityRows,
+  eventRows,
+  href,
+  isFiltered,
+  kpisOf,
+  pageOf,
+  paneOf,
+  parseKey,
+  hasRecord,
+  regionBoxes,
+  regionOptions,
+  regionPolicyGap,
+  sizeOf,
+  tabCounts,
+  tabOf,
+  tenantRows,
+  treeOf,
+  type Query,
+} from "@/lib/tenants-console";
+import { loadTenants } from "@/components/admin/tenants/console/data";
+import { TenantsKpis } from "@/components/admin/tenants/console/kpis";
+import { AttentionPanel, HierarchyPanel, IsolationPanel } from "@/components/admin/tenants/console/panels";
+import { BoundaryTable, EXPORT_FORM, EntityTable, HistoryTable, Pager, RegisterTabs, TenantTable, Toolbar, type PagerModel } from "@/components/admin/tenants/console/register";
+import { DetailCard } from "@/components/admin/tenants/console/drawer";
+import { AddMenu } from "@/components/admin/tenants/console/actions-client";
+import { pageList } from "@/components/admin/delegations/console/register";
+import { CARD, INK, LINK, MUTED, OUTLINE } from "@/components/admin/delegations/console/palette";
 
 export const metadata: Metadata = { title: "Tenants & Entities | Zoiko Suite" };
 
-function RegisterSkeleton() {
-  return (
-    <div className="space-y-2">
-      {Array.from({ length: 4 }).map((_, i) => (
-        <Skeleton key={i} className="h-12 w-full rounded-lg" />
-      ))}
+const VIEWS: { label: string; hint: string; patch: Query }[] = [
+  { label: "Tenant & all workspaces", hint: "Everything registered under your tenant", patch: { tab: undefined } },
+  { label: "Entities needing review", hint: "Duplicates, pending approvals, no data region", patch: { tab: "entities", status: "review" } },
+  { label: "Active legal entities", hint: "Trading entities only", patch: { tab: "entities", status: "active" } },
+  { label: "Boundaries without a region", hint: "Residency policies that pin nothing", patch: { tab: "boundaries", status: "review" } },
+  { label: "Open change requests", hint: "Waiting for a second approver", patch: { tab: "history", status: "open" } },
+];
+
+export default async function TenantsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const current = await currentSession();
+  if (!current) redirect("/login");
+  const { identity } = current;
+  const me = identity.principalId;
+
+  const params = await searchParams;
+  const query: Query = Object.fromEntries(Object.entries(params).map(([k, v]) => [k, Array.isArray(v) ? v[0] : v]));
+  const tab = tabOf(query);
+  query.tab = tab === "tenants" ? undefined : tab;
+
+  const data = await loadTenants(identity);
+  const { model, input } = data;
+  const counts = tabCounts(model);
+
+  // The rows of the current view.
+  const rows =
+    tab === "tenants"
+      ? { kind: "tenants" as const, list: tenantRows(model, query) }
+      : tab === "entities"
+        ? { kind: "entities" as const, list: entityRows(model, query) }
+        : tab === "boundaries"
+          ? { kind: "boundaries" as const, list: boundaryRows(model, query) }
+          : { kind: "history" as const, list: eventRows(model, query) };
+  const total = rows.list.length;
+  const size = sizeOf(query);
+  const pages = Math.max(1, Math.ceil(total / size));
+  const page = Math.min(pageOf(query), pages);
+  const from = (page - 1) * size;
+
+  // The open record: ?id=<kind>:<uuid>; else the first row of the view; ?id=none closes it.
+  const firstKey =
+    rows.kind === "history"
+      ? (rows.list[from]?.subject?.key || undefined)
+      : (rows.list[from] as { key: string } | undefined)?.key;
+  const parsed = query.id === "none" ? null : parseKey(query.id ?? firstKey);
+  const picked = parsed && hasRecord(model, parsed) ? parsed : null;
+  const pane = picked ? paneOf(query, picked.kind) : "overview";
+  const closeHref = href(query, { id: "none", pane: undefined });
+
+  const at = (p: number) => href(query, { page: String(p) });
+  const noun = { tenants: "tenants & workspaces", entities: "legal entities", boundaries: "boundaries", history: "changes" }[tab];
+  const pager: PagerModel | null =
+    total === 0
+      ? null
+      : {
+          from: from + 1,
+          to: Math.min(total, from + size),
+          total,
+          noun,
+          page,
+          pages: pageList(page, pages).map((n) => (n === "gap" ? { n } : { n, href: at(n) })),
+          prevHref: page > 1 ? at(page - 1) : null,
+          nextHref: page < pages ? at(page + 1) : null,
+          size,
+          sizes: PAGE_SIZES.map((n) => ({ n, href: href(query, { rows: String(n), page: undefined }) })),
+        };
+
+  // Empty states, in plain words.
+  const emptyBox = (body: ReactNode) => (
+    <div className={cn("px-6 py-12 text-center text-[12px]", MUTED)} data-testid="te-empty">
+      {body}
     </div>
   );
-}
-
-/**
- * Unwrap a list response.
- *
- * The registry's list routes answer with a bare array, but some services on this
- * platform wrap theirs in a single-key envelope. This tolerates both rather than
- * rendering an empty table when the shape is merely different — and returns []
- * on failure, because the caller decides how to report a failed read.
- */
-function unwrapList<T>(
-  result: { ok: true; data: unknown } | { ok: false },
-  key: string,
-): T[] {
-  if (!result.ok) return [];
-  if (Array.isArray(result.data)) return result.data as T[];
-  const wrapped = (result.data as Record<string, unknown> | null)?.[key];
-  return Array.isArray(wrapped) ? (wrapped as T[]) : [];
-}
-
-/**
- * How many entities the hierarchy panel reads relationships for.
- *
- * There is no tenant-wide hierarchy route — relationships are only reachable
- * per entity — so a complete graph costs one request per entity. This bounds
- * that, and the panel says when it has bounded it rather than presenting a
- * partial graph as the whole one.
- */
-const HIERARCHY_ENTITY_LIMIT = 25;
-
-async function sessionIdentity(): Promise<Partial<SessionIdentity>> {
-  const store = await cookies();
-  const session = decodeSession(store.get(SESSION_COOKIE)?.value);
-  // Partial rather than a thrown error when there is no session: this runs in a
-  // page, and the panels below render "no tenant on this session" instead of
-  // crashing the route.
-  return session ? toIdentity(session) : {};
-}
-
-/**
- * The tenant panel.
- *
- * There is no "list tenants" endpoint and deliberately so — reads are scoped by
- * row-level security to the caller's own tenant, so a list would either return
- * one row or leak. The console reads the session tenant directly.
- */
-async function TenantPanel() {
-  const identity = await sessionIdentity();
-
-  if (!identity.tenantId) {
-    return (
-      <PanelEmptyState
-        icon={Building2}
-        label="No tenant on this session"
-        hint="The session carries no tenant ID, so there is nothing to scope a read to. Provision a tenant below to create one."
-      />
+  let empty: ReactNode;
+  if (data.unread && tab === "tenants") empty = emptyBox("Your tenant could not be read, so there is nothing to list. The reason is under “Partial data” above.");
+  else if (isFiltered(query))
+    empty = emptyBox(
+      <>
+        Nothing matches this search or these filters.{" "}
+        <Link href={href({ tab: query.tab, rows: query.rows })} scroll={false} className={cn("font-medium", LINK)}>
+          Clear them
+        </Link>
+      </>,
     );
-  }
+  else if (tab === "entities") empty = emptyBox("No legal entity yet. Add one with “Add tenant / entity”.");
+  else if (tab === "boundaries") empty = emptyBox("No residency policy could be read for this tenant.");
+  else if (tab === "history") empty = emptyBox("No changes recorded yet.");
+  else empty = emptyBox("Nothing to list.");
 
-  const [tenantResult, regionResult] = await Promise.all([
-    getTenant(identity.tenantId, identity),
-    resolveTenantRegion(identity.tenantId, identity),
-  ]);
-
-  if (!tenantResult.ok) {
-    return (
-      <PanelEmptyState
-        icon={Building2}
-        label={
-          tenantResult.error.status === 404
-            ? "This session's tenant is not in the registry"
-            : "Tenant registry unavailable"
-        }
-        hint={tenantResult.error.message}
-        tone={tenantResult.error.status === 404 ? "neutral" : "warning"}
-      />
+  const view =
+    rows.kind === "tenants" ? (
+      <TenantTable rows={rows.list.slice(from, from + size)} query={query} selected={query.id ?? firstKey} empty={empty} />
+    ) : rows.kind === "entities" ? (
+      <EntityTable rows={rows.list.slice(from, from + size)} query={query} selected={query.id ?? firstKey} empty={empty} />
+    ) : rows.kind === "boundaries" ? (
+      <BoundaryTable rows={rows.list.slice(from, from + size)} query={query} selected={query.id ?? firstKey} empty={empty} />
+    ) : (
+      <HistoryTable rows={rows.list.slice(from, from + size)} query={query} empty={empty} />
     );
-  }
 
-  // 409 here is the documented "policy has no region yet" state, not a failure.
-  const region: Parameters<typeof TenantOverview>[0]["region"] = regionResult.ok
-    ? { kind: "resolved", value: regionResult.data as ResolvedTenantRegion }
-    : regionResult.error.status === 409
-      ? { kind: "unresolved" }
-      : { kind: "unavailable" };
+  const drawer = picked ? (
+    <DetailCard
+      kind={picked.kind}
+      id={picked.id}
+      model={model}
+      input={input}
+      query={{ ...query, id: query.id ?? firstKey }}
+      pane={pane}
+      me={me}
+      closeHref={closeHref}
+      keys={{ change: crypto.randomUUID() }}
+    />
+  ) : null;
 
-  return (
-    <div className="space-y-6">
-      <TenantOverview tenant={tenantResult.data} region={region} />
-      <div className="border-t border-slate-200 pt-5 dark:border-slate-800">
-        <h3 className="mb-3 text-sm font-medium text-slate-900 dark:text-slate-100">
-          Lifecycle commands
-        </h3>
-        <TenantCommandPanel
-          tenantId={tenantResult.data.tenant_id}
-          lifecycleState={tenantResult.data.lifecycle_state}
-          recordVersion={tenantResult.data.record_version ?? 0}
-        />
-      </div>
+  // Options for the "Add" dialogs.
+  const policyOptions = model.boundaries.map((b) => [b.id, `${b.name}${b.region ? ` · ${b.region.name}` : " · no region"}${b.isDefault ? " (tenant default)" : ""}`] as [string, string]);
+  const calendarUse = new Map<string, string[]>();
+  for (const e of input.entities) if (e.fiscal_calendar_id) calendarUse.set(e.fiscal_calendar_id, [...(calendarUse.get(e.fiscal_calendar_id) ?? []), e.entity_code]);
+  const calendars = [...calendarUse.entries()].map(([id, codes]) => [id, `Same as ${codes.slice(0, 3).join(", ")}${codes.length > 3 ? "…" : ""}`] as [string, string]);
+  const jurisdictions = [...input.jurisdictions.values()].map((j) => [j.id, `${j.name} (${j.code})`] as [string, string]).sort((a, b) => a[1].localeCompare(b[1]));
+  const entityOptions = model.entities.map((e) => [e.id, `${e.name} (${e.ref})`] as [string, string]);
 
-      <details className="border-t border-slate-200 pt-5 dark:border-slate-800">
-        <summary className="cursor-pointer text-xs text-slate-500 dark:text-slate-400">
-          Generic lifecycle transition
-        </summary>
-        <div className="mt-3">
-          <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">
-            This route sets a target state without naming a command, so the lifecycle history records
-            where the tenant ended up but not which governance command put it there. Prefer the named
-            commands above wherever one applies.
-          </p>
-          <TenantLifecycleForm
-            tenantId={tenantResult.data.tenant_id}
-            currentState={tenantResult.data.lifecycle_state}
-          />
-        </div>
-      </details>
-
-      <div className="border-t border-slate-200 pt-5 dark:border-slate-800">
-        <h3 className="mb-3 text-sm font-medium text-slate-900 dark:text-slate-100">Defaults</h3>
-        <ChangeDefaultsForm
-          tenantId={tenantResult.data.tenant_id}
-          currentLocale={tenantResult.data.primary_locale}
-          currentTimezone={tenantResult.data.primary_timezone}
-          recordVersion={tenantResult.data.record_version ?? 0}
-        />
-      </div>
-    </div>
-  );
-}
-
-/**
- * Lifecycle evidence and hostname bindings.
- *
- * Together because both answer questions about the tenant rather than about its
- * contents: what has happened to it, and which hostnames resolve to it.
- */
-async function TenantEvidencePanel() {
-  const identity = await sessionIdentity();
-  if (!identity.tenantId) return null;
-
-  const [historyResult, bindingsResult] = await Promise.all([
-    listTenantLifecycleHistory(identity.tenantId, identity),
-    listTenantHostBindings(identity.tenantId, identity),
-  ]);
-
-  const history = unwrapList<TenantLifecycleEvent>(historyResult, "events");
-  const bindings = unwrapList<TenantHostBinding>(bindingsResult, "bindings");
+  const boxes = regionBoxes(model);
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h3 className="mb-3 text-sm font-medium text-slate-900 dark:text-slate-100">
-          Lifecycle history
-        </h3>
-        {!historyResult.ok ? (
-          <PanelEmptyState
-            icon={Building2}
-            label="Lifecycle history unavailable"
-            hint={historyResult.error.message}
-            tone="warning"
-          />
-        ) : (
-          <TenantLifecycleHistory events={history} />
-        )}
-      </div>
-
-      <div className="border-t border-slate-200 pt-5 dark:border-slate-800">
-        <h3 className="mb-3 text-sm font-medium text-slate-900 dark:text-slate-100">Hostnames</h3>
-        <HostBindingTable bindings={bindings} />
-        <div className="mt-4">
-          <BindHostForm tenantId={identity.tenantId} />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/**
- * ORG-03 profile versioning.
- *
- * Reads the version history of the first entity only. A tenant-wide version
- * view would cost one request per entity, so the panel names the entity it is
- * showing rather than presenting one entity history as the tenant one.
- */
-async function ProfileVersionPanel() {
-  const identity = await sessionIdentity();
-  if (!identity.tenantId) return null;
-
-  const entitiesResult = await listEntities(identity.tenantId, identity);
-  const entities = unwrapList<LegalEntity>(entitiesResult, "entities");
-  if (entities.length === 0) return null;
-
-  const options = entities.map((e) => ({
-    legal_entity_id: e.legal_entity_id,
-    entity_code: e.entity_code,
-    legal_name: e.legal_name,
-  }));
-  const versionsByEntity: Record<string, number> = {};
-  for (const e of entities) versionsByEntity[e.legal_entity_id] = e.record_version ?? 0;
-
-  const first = entities[0];
-  const versionsResult = await listEntityVersions(first.legal_entity_id, identity);
-  const versions = unwrapList<LegalEntityProfileVersion>(versionsResult, "versions");
-
-  return (
-    <div className="space-y-6">
-      <div>
-        <h3 className="mb-1 text-sm font-medium text-slate-900 dark:text-slate-100">
-          Profile history &mdash; {first.entity_code}
-        </h3>
-        <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">
-          Showing {first.legal_name}. Amending a profile adds a version; it never edits one in place,
-          which is why a lookup as of a past date still returns the name that date was booked under.
+    <div className="@container" data-testid="te-page">
+      {/* Breadcrumb + scope */}
+      <div className="flex min-h-[22px] items-center justify-between gap-3">
+        <p className="flex items-center gap-[6px] text-[12px] leading-[16px]">
+          <span className={MUTED}>Identity, Scope &amp; Foundation</span>
+          <ChevronRight className="h-[12px] w-[12px] text-[#9aa2ad]" aria-hidden />
+          <span className={cn("font-semibold", INK)}>Tenants &amp; Entities</span>
         </p>
-        <ProfileVersionTable versions={versions} />
-      </div>
-
-      <div className="border-t border-slate-200 pt-5 dark:border-slate-800">
-        <h3 className="mb-3 text-sm font-medium text-slate-900 dark:text-slate-100">
-          Record a profile change
-        </h3>
-        <AmendProfileForm entities={options} entityVersions={versionsByEntity} />
-      </div>
-
-      <div className="border-t border-slate-200 pt-5 dark:border-slate-800">
-        <h3 className="mb-3 text-sm font-medium text-slate-900 dark:text-slate-100">
-          Reconstruct as of a date
-        </h3>
-        <EntityAsOfForm entities={options} />
-      </div>
-    </div>
-  );
-}
-
-/** The NP5 quarantine, plus the registry search that helps avoid creating one. */
-async function RegistryIntegrityPanel() {
-  const identity = await sessionIdentity();
-  if (!identity.tenantId) return null;
-
-  const conflictsResult = await listRegistryConflicts(identity, true);
-  const conflicts = unwrapList<EntityRegistryConflict>(conflictsResult, "conflicts");
-
-  return (
-    <div className="space-y-6">
-      <div>
-        <h3 className="mb-3 text-sm font-medium text-slate-900 dark:text-slate-100">
-          Find an entity by registry number
-        </h3>
-        <RegistryNumberSearchForm />
-      </div>
-
-      <div className="border-t border-slate-200 pt-5 dark:border-slate-800">
-        <h3 className="mb-3 text-sm font-medium text-slate-900 dark:text-slate-100">
-          Quarantined duplicates
-        </h3>
-        {!conflictsResult.ok ? (
-          <PanelEmptyState
-            icon={Layers}
-            label="Quarantine unavailable"
-            hint={conflictsResult.error.message}
-            tone="warning"
-          />
-        ) : (
-          <RegistryConflictPanel conflicts={conflicts} />
-        )}
-      </div>
-    </div>
-  );
-}
-
-/** Entity register plus the two forms that need the entity list. */
-async function EntityPanel() {
-  const identity = await sessionIdentity();
-  if (!identity.tenantId) return null;
-
-  const [entitiesResult, tenantResult, regionsResult] = await Promise.all([
-    listEntities(identity.tenantId, identity),
-    getTenant(identity.tenantId, identity),
-    listResidencyRegions(identity),
-  ]);
-
-  const entities = unwrapList<LegalEntity>(entitiesResult, "entities");
-  const regions = unwrapList<ResidencyRegion>(regionsResult, "regions");
-  const residencyPolicyId = tenantResult.ok ? tenantResult.data.default_data_residency_policy_id : "";
-
-  const options = Array.isArray(entities)
-    ? entities.map((e) => ({
-      id: e.legal_entity_id,
-      label: `${e.entity_code} — ${e.legal_name}`,
-      status: e.entity_status,
-    }))
-    : [];
-
-  return (
-    <div className="space-y-6">
-      {!entitiesResult.ok ? (
-        <PanelEmptyState
-          icon={Building2}
-          label="Entity register unavailable"
-          hint={entitiesResult.error.message}
-          tone="warning"
-        />
-      ) : (
-        <EntityTable entities={entities} />
-      )}
-
-      <Card>
-        <CardHeader>
-          <div>
-            <CardTitle>Create a legal entity</CardTitle>
-            <CardDescription>
-              The jurisdiction is validated against jurisdiction-rules-svc before anything is written, and
-              fails closed — an unknown ID is refused, and so is a write attempted while that service is
-              unreachable. A residency policy is mandatory: the data model does not permit an entity without
-              one.
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <CreateEntityForm
-            tenantId={identity.tenantId}
-            residencyPolicyId={residencyPolicyId}
-            jurisdictionField={
-              <JurisdictionField
-                id="entity_primary_jurisdiction"
-                name="primary_jurisdiction_id"
-                label="Primary jurisdiction"
-                consumer="tenant-entity-registry-svc"
-              />
-            }
-          />
-        </CardContent>
-      </Card>
-
-      {options.length > 0 ? (
-        <Card>
-          <CardHeader>
-            <div>
-              <CardTitle>Update an entity</CardTitle>
-              <CardDescription>
-                Only the descriptive fields. Entity type, jurisdiction, fiscal calendar, residency policy and
-                entity code are fixed at creation because posted transactions reference them, and status moves
-                through its own transition below. Blank means &ldquo;leave alone&rdquo;, so clearing a trading
-                name is an explicit choice rather than an empty box.
-              </CardDescription>
-            </div>
-          </CardHeader>
-          <CardContent>
-            <UpdateEntityForm entities={options} />
-          </CardContent>
-        </Card>
-      ) : null}
-
-      {options.length > 0 ? (
-        <Card>
-          <CardHeader>
-            <div>
-              <CardTitle>Change an entity&apos;s status</CardTitle>
-              <CardDescription>
-                DISSOLVED is terminal. A transition that the state machine does not allow is refused rather
-                than applied, and a successful one publishes entity.status.changed on the event backbone.
-              </CardDescription>
-            </div>
-          </CardHeader>
-          <CardContent>
-            <EntityStatusForm entities={options} />
-          </CardContent>
-        </Card>
-      ) : null}
-
-      {options.length > 0 ? (
-        <Card>
-          <CardHeader>
-            <div>
-              <CardTitle>Assign a jurisdiction</CardTitle>
-              <CardDescription>
-                An entity can hold several jurisdictions — primary, secondary, tax-only, filing-only. These
-                assignments are what downstream tax, payroll and filing services resolve rules against.
-              </CardDescription>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-6">
-            <AssignJurisdictionForm
-              entities={options}
-              jurisdictionField={
-                <JurisdictionField
-                  id="assign_jurisdiction"
-                  name="jurisdiction_id"
-                  label="Jurisdiction"
-                  consumer="tenant-entity-registry-svc"
-                />
-              }
-            />
-            <div className="border-t border-slate-200 pt-5 dark:border-slate-800">
-              <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">
-                End-dating uses DELETE but removes nothing — the assignment keeps its history and gains an
-                effective_to, per the no-hard-delete doctrine.
-              </p>
-              <EndDateJurisdictionForm />
-            </div>
-          </CardContent>
-        </Card>
-      ) : null}
-
-      <Card>
-        <CardHeader>
-          <div>
-            <CardTitle>Create a data residency policy</CardTitle>
-            <CardDescription>
-              Regions are IaC-managed and read-only here. Provisioning always creates a default policy with no
-              region, which is why a new tenant&apos;s hosting region reads as unresolved until one is assigned.
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <CreateResidencyPolicyForm
-            tenantId={identity.tenantId}
-            regions={regions}
-            regionsUnavailable={!regionsResult.ok}
-          />
-        </CardContent>
-      </Card>
-    </div>
-  );
-}
-
-/**
- * Workspaces under this tenant.
- *
- * Separate from the entity panel because a workspace is not entity-scoped by
- * necessity — it may hang from the tenant with no entity at all — and folding it
- * into the entity register would imply otherwise.
- */
-async function WorkspacePanel() {
-  const identity = await sessionIdentity();
-  if (!identity.tenantId) return null;
-
-  const [workspacesResult, entitiesResult] = await Promise.all([
-    listWorkspaces(identity.tenantId, identity),
-    listEntities(identity.tenantId, identity),
-  ]);
-
-  const workspaces = unwrapList<Workspace>(workspacesResult, "workspaces");
-  const entities = unwrapList<LegalEntity>(entitiesResult, "entities");
-
-  const options = entities.map((e) => ({
-    id: e.legal_entity_id,
-    label: `${e.entity_code} — ${e.legal_name}`,
-    status: e.entity_status,
-  }));
-
-  return (
-    <div className="space-y-6">
-      {!workspacesResult.ok ? (
-        <PanelEmptyState
-          icon={Layers}
-          label="Workspace register unavailable"
-          hint={workspacesResult.error.message}
-          tone="warning"
-        />
-      ) : (
-        <WorkspaceTable workspaces={workspaces} />
-      )}
-
-      <Card>
-        <CardHeader>
-          <div>
-            <CardTitle>Create a workspace</CardTitle>
-            <CardDescription>
-              The billing classification is mandatory and refused fail-closed if unrecognised — whether a
-              workspace can ever produce a live Zoiko charge is not inferred from its name or its age. The
-              non-commercial classes must never charge regardless of what entitlement says.
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <CreateWorkspaceForm tenantId={identity.tenantId} entities={options} />
-        </CardContent>
-      </Card>
-    </div>
-  );
-}
-
-/**
- * Entity hierarchy.
- *
- * The registry exposes relationships only per entity, so the full graph costs
- * one read per entity. That is bounded here, and the bound is stated rather than
- * left to look like a complete picture.
- */
-async function HierarchyPanel() {
-  const identity = await sessionIdentity();
-  if (!identity.tenantId) return null;
-
-  const entitiesResult = await listEntities(identity.tenantId, identity);
-  const entities = unwrapList<LegalEntity>(entitiesResult, "entities");
-
-  if (entities.length === 0) return null;
-
-  const scanned = entities.slice(0, HIERARCHY_ENTITY_LIMIT);
-  const results = await Promise.all(
-    scanned.map((e) => listHierarchies(e.legal_entity_id, identity)),
-  );
-
-  // The same relationship comes back from both of its endpoints, so the merged
-  // set is deduplicated by hierarchy_id rather than rendered twice.
-  const byId = new Map<string, EntityHierarchy>();
-  for (const r of results) {
-    for (const h of unwrapList<EntityHierarchy>(r, "hierarchies")) {
-      byId.set(h.hierarchy_id, h);
-    }
-  }
-  const hierarchies = [...byId.values()];
-  const anyFailed = results.some((r) => !r.ok);
-  const truncated = entities.length > scanned.length;
-
-  const options = entities.map((e) => ({
-    id: e.legal_entity_id,
-    label: `${e.entity_code} — ${e.legal_name}`,
-    status: e.entity_status,
-  }));
-
-  return (
-    <Card className="mb-6">
-      <CardHeader>
-        <div>
-          <CardTitle>Entity hierarchy</CardTitle>
-          <CardDescription>
-            Parent/child relationships between this tenant&apos;s legal entities, effective-dated. The same
-            pair may hold several relationship types at once — an ownership edge and a reporting edge are
-            different facts about the same two entities.
-            {truncated
-              ? ` Read for the first ${scanned.length} of ${entities.length} entities, so relationships involving only the remainder are not shown.`
-              : ""}
-            {anyFailed
-              ? " At least one entity's relationships could not be read, so this graph may be incomplete."
-              : ""}
-          </CardDescription>
+        <div className="flex items-center gap-2">
+          {data.problems.length > 0 && (
+            <details className="relative" data-testid="te-problems">
+              <summary className="flex h-[22px] cursor-pointer list-none items-center gap-1 rounded-[5px] bg-amber-50 px-2 text-[10.5px] font-semibold text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/30 [&::-webkit-details-marker]:hidden">
+                <CircleAlert aria-hidden className="h-3.5 w-3.5" /> Partial data
+              </summary>
+              <div className="absolute right-0 top-[calc(100%+6px)] z-40 w-[360px] rounded-xl border border-amber-200 bg-white p-3 text-[12px] leading-relaxed text-slate-700 shadow-xl dark:border-amber-500/30 dark:bg-slate-900 dark:text-slate-200">
+                <p className="mb-1 font-semibold text-amber-800 dark:text-amber-200">Some figures could not be read:</p>
+                <ul className="list-disc space-y-1 pl-4">
+                  {data.problems.map((p) => (
+                    <li key={p}>{p}</li>
+                  ))}
+                </ul>
+              </div>
+            </details>
+          )}
+          <span
+            data-testid="te-scope"
+            title="Read live from the tenant & entity registry with your own access. Row-level security shows your tenant only."
+            className="hidden h-[22px] shrink-0 items-center rounded-[4px] border border-[#e3e4e8] @min-[40rem]:inline-flex bg-[#f3f4f8] px-[8px] text-[9.5px] font-semibold uppercase tracking-[0.06em] text-[#5b6472] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+          >
+            {data.unread ? "Registry unavailable" : "Live data · your tenant only"}
+          </span>
         </div>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        <HierarchyTable hierarchies={hierarchies} entities={entities} />
+      </div>
 
-        {options.length > 1 ? (
-          <div className="border-t border-slate-200 pt-5 dark:border-slate-800">
-            <CreateHierarchyForm tenantId={identity.tenantId} entities={options} />
+      {/* Title + commands */}
+      <header className="mt-[8px] flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <div className="min-w-0">
+          <h1 className={cn("text-[30px] font-bold leading-[38px] tracking-[-0.03em]", INK)}>Tenants &amp; Entities</h1>
+          <p className={cn("mt-[4px] text-[13px] leading-[18px]", MUTED)}>Govern tenant boundaries, legal-entity structures, jurisdictions and the full organization lifecycle.</p>
+        </div>
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-[10px] @min-[64rem]:mt-[12px] @min-[64rem]:shrink-0">
+          <button
+            type="submit"
+            form={EXPORT_FORM}
+            title="Download the rows you ticked, or the whole current view, as a CSV file."
+            className={cn("inline-flex h-[38px] w-[94px] items-center justify-center gap-[9px] rounded-[7px] text-[12.5px] font-semibold", OUTLINE)}
+            data-testid="te-export"
+          >
+            <Download className="h-[15px] w-[15px]" aria-hidden /> Export
+          </button>
+          <details className="relative" data-testid="te-views">
+            <summary className={cn("inline-flex h-[38px] w-[91px] cursor-pointer list-none items-center justify-center gap-[9px] rounded-[7px] text-[12.5px] font-semibold [&::-webkit-details-marker]:hidden", OUTLINE)}>
+              <SlidersHorizontal className="h-[15px] w-[15px]" aria-hidden /> Views
+            </summary>
+            <div className="absolute right-0 top-[calc(100%+6px)] z-40 w-[290px] rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+              <p className={cn("px-3 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-[0.05em]", MUTED)}>Saved views</p>
+              {VIEWS.map((v) => (
+                <Link key={v.label} href={href({ rows: query.rows }, v.patch)} scroll={false} className="block rounded-lg px-3 py-2 hover:bg-slate-50 dark:hover:bg-slate-800">
+                  <span className={cn("block text-[13px] font-semibold", INK)}>{v.label}</span>
+                  <span className={cn("block text-[12px]", MUTED)}>{v.hint}</span>
+                </Link>
+              ))}
+            </div>
+          </details>
+          <AddMenu
+            o={{
+              jurisdictions,
+              policies: policyOptions,
+              calendars,
+              entities: entityOptions,
+              defaultPolicy: input.tenant?.default_data_residency_policy_id,
+              defaultCurrency: input.tenant?.default_currency_code,
+              entityKey: crypto.randomUUID(),
+              workspaceKey: crypto.randomUUID(),
+            }}
+          />
+        </div>
+      </header>
+
+      {/* KPI row */}
+      <div className="mt-[17px]">
+        <TenantsKpis k={kpisOf(input, model, data.read)} />
+      </div>
+
+      {/* Panels */}
+      <div className="mt-[15px] grid grid-cols-1 gap-[14px] @min-[64rem]:grid-cols-2 @min-[80rem]:grid-cols-[minmax(0,521fr)_minmax(0,525fr)_minmax(0,380fr)]">
+        <IsolationPanel boxes={boxes.boxes} more={boxes.more} gap={regionPolicyGap(model)} home={model.homeRegion?.code ?? null} query={query} />
+        <HierarchyPanel tree={treeOf(model)} query={query} />
+        <AttentionPanel items={attentionOf(input, model)} readable={!data.unread} query={query} />
+      </div>
+
+      {/* Register */}
+      <section aria-label="Tenants and entities register" className={cn(CARD, "mt-[15px] flex flex-col overflow-hidden @min-[80rem]:min-h-[534px]")}>
+        <RegisterTabs query={query} tab={tab} counts={counts} />
+        <div className={cn("grid min-h-0 flex-1 grid-cols-1", drawer && "@min-[80rem]:grid-cols-[minmax(0,1fr)_307px]")}>
+          <div className="flex min-w-0 flex-col">
+            <Toolbar query={query} tab={tab} regions={regionOptions(model)} />
+            {view}
+            {pager && <Pager m={pager} />}
           </div>
-        ) : (
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            A relationship needs two different entities. Create a second legal entity to record one.
-          </p>
-        )}
+          {drawer && (
+            <div className="relative border-t border-[#e9eaec] @min-[80rem]:border-l @min-[80rem]:border-t-0 dark:border-slate-800">
+              <div className="@min-[80rem]:absolute @min-[80rem]:inset-0">{drawer}</div>
+            </div>
+          )}
+        </div>
+      </section>
+      {query.id && query.id !== "none" && !drawer && (
+        <p role="status" className={cn("mt-3 text-[12px]", MUTED)}>
+          That record is not in the registry you can see.{" "}
+          <Link href={closeHref} scroll={false} className={LINK}>
+            Dismiss
+          </Link>
+        </p>
+      )}
 
-        {hierarchies.length > 0 ? (
-          <div className="border-t border-slate-200 pt-5 dark:border-slate-800">
-            <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">
-              End-dating uses DELETE but removes nothing — the relationship keeps its history and gains an
-              effective_to.
-            </p>
-            <EndDateHierarchyForm />
-          </div>
-        ) : null}
-      </CardContent>
-    </Card>
-  );
-}
+      {/* The export form: ticked rows (ids) or, with none ticked, the current view. */}
+      <form id={EXPORT_FORM} action="/admin/tenants/export" method="get" className="hidden">
+        {Object.entries({ tab: query.tab, q: query.q, status: query.status, region: query.region, kind: query.kind }).map(([k, v]) => (v ? <input key={k} type="hidden" name={k} value={v} /> : null))}
+      </form>
 
-export default function TenantsPage() {
-  return (
-    <div>
-      <PageHeader
-        title="Tenants & Entities"
-        description="The authoritative registry every other service depends on: a tenant_id from here scopes row-level security platform-wide, and a legal_entity_id is the scope authorization decisions are evaluated against."
-      />
-
-      <Card className="mb-6">
-        <CardHeader>
-          <div>
-            <CardTitle>This tenant</CardTitle>
-            <CardDescription>
-              Read live from tenant-entity-registry-svc, scoped by row-level security to the session&apos;s own
-              tenant. Status and lifecycle are separate fields — a tenant is created ACTIVE in status while
-              still ONBOARDING in lifecycle, and only lifecycle has a state machine.
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <Suspense fallback={<RegisterSkeleton />}>
-            <TenantPanel />
-          </Suspense>
-        </CardContent>
-      </Card>
-
-      <Card className="mb-6">
-        <CardHeader>
-          <div>
-            <CardTitle>Provision a tenant</CardTitle>
-            <CardDescription>
-              The one call with no tenant to scope to — it is what creates one — so it is authorized against a
-              platform scope rather than a tenant. A principal needs TENANT_PROVISION granted there, not
-              against any tenant.
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <ProvisionTenantForm />
-        </CardContent>
-      </Card>
-
-      <Card className="mb-6">
-        <CardHeader>
-          <div>
-            <CardTitle>Lifecycle evidence &amp; hostnames</CardTitle>
-            <CardDescription>
-              Every lifecycle change is recorded with the command that caused it, who made it, why, and
-              who approved it where a second approver was required. Hostnames bound here are what let the
-              registry refuse a request whose host and claimed tenant disagree.
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <Suspense fallback={<RegisterSkeleton />}>
-            <TenantEvidencePanel />
-          </Suspense>
-        </CardContent>
-      </Card>
-
-      <Suspense fallback={<RegisterSkeleton />}>
-        <EntityPanel />
-      </Suspense>
-
-      <Card className="mb-6 mt-6">
-        <CardHeader>
-          <div>
-            <CardTitle>Legal profile versions</CardTitle>
-            <CardDescription>
-              A legal entity name, registry identity and registered office are effective-dated. A change
-              creates a new version and closes the previous one; nothing is overwritten, so a historical
-              read still returns the identity that period was booked under.
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <Suspense fallback={<RegisterSkeleton />}>
-            <ProfileVersionPanel />
-          </Suspense>
-        </CardContent>
-      </Card>
-
-      <Card className="mb-6">
-        <CardHeader>
-          <div>
-            <CardTitle>Registry integrity</CardTitle>
-            <CardDescription>
-              Two active entities in one jurisdiction cannot hold the same registration number. An attempt
-              to create one is refused and quarantined with its details intact &mdash; never merged, and
-              never written and flagged afterwards.
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <Suspense fallback={<RegisterSkeleton />}>
-            <RegistryIntegrityPanel />
-          </Suspense>
-        </CardContent>
-      </Card>
-
-      <Suspense fallback={<RegisterSkeleton />}>
-        <HierarchyPanel />
-      </Suspense>
-
-      <Card className="mb-6 mt-6">
-        <CardHeader>
-          <div>
-            <CardTitle>Workspaces</CardTitle>
-            <CardDescription>
-              A workspace sits beneath the tenant and may optionally scope to one legal entity. Its billing
-              classification decides whether it can ever produce a live charge, which is why it is a column
-              here rather than a detail buried a click away.
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <Suspense fallback={<RegisterSkeleton />}>
-            <WorkspacePanel />
-          </Suspense>
-        </CardContent>
-      </Card>
+      {/* Controls line */}
+      <p className={cn("mt-[12px] flex items-center gap-[6px] text-[11px]", MUTED)}>
+        <ShieldCheck className="h-[13px] w-[13px]" aria-hidden />
+        Required controls: tenant isolation by row-level security · maker-checker on termination and renames · residency pinned per entity · no hard deletes · full lifecycle history
+      </p>
     </div>
   );
 }
+
+
