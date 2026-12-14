@@ -14,11 +14,13 @@ import { SelectField } from "@/components/admin/authorization/ui";
 import { hrefAt, short, type FilterDef, type Query, type RegisterSpec, type Row } from "@/components/admin/authorization/console/register";
 import { identityCommand } from "@/app/admin/identity/actions";
 import { formatDateTime } from "@/lib/format";
-import type { ApiError } from "@/lib/api/client";
+import type { ApiError, ApiResult } from "@/lib/api/client";
 import type {
   AssuranceChange,
   AuthenticationEvent,
   FederationConnection,
+  FederationConnectionDetail,
+  FederationVersion,
   PasswordResetRequest,
   PrincipalDetail,
   SessionSummary,
@@ -26,6 +28,8 @@ import type {
   SupportRow,
 } from "@/lib/api/identity";
 import { ago, elevated, latestEventBy, latestSessionBy, supportState, type IdentityData } from "./data";
+import { canApproveSupport } from "@/lib/support-access";
+import { connectionState, nameOf } from "./federation";
 
 export const BASE = "/admin/identity";
 
@@ -58,6 +62,16 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
   DISABLED: { label: "Disabled", tone: "danger" },
 };
 
+/**
+ * The status the register shows. An active person whose password is locked
+ * after too many wrong tries reads "Locked": they cannot sign in until an
+ * administrator unlocks them (11 Dec 2026).
+ */
+function statusOf(p: PrincipalDetail): { label: string; tone: Tone } {
+  if (p.status === "ACTIVE" && p.password_locked) return { label: "Locked", tone: "danger" };
+  return STATUS[p.status] ?? { label: p.status, tone: "neutral" };
+}
+
 const TYPE: Record<string, string> = { HUMAN: "Person", SERVICE_ACCOUNT: "Service account", API_CLIENT: "API client" };
 
 function when(iso: string | null | undefined): string {
@@ -78,7 +92,7 @@ export function peopleRegister(data: IdentityData, ctx: Ctx, detail: PersonDetai
   const rows: Row[] = data.principals.rows.map((p) => {
     const s = sessions.get(p.principal_id);
     const e = events.get(p.principal_id);
-    const st = STATUS[p.status] ?? { label: p.status, tone: "neutral" as Tone };
+    const st = statusOf(p);
     const last = [s?.issued_at, e?.occurred_at].filter(Boolean).sort().pop();
     return {
       id: p.principal_id,
@@ -164,7 +178,7 @@ function PersonDrawer({
   query: Query;
 }) {
   const pane = links.pane || "effective";
-  const st = STATUS[p.status] ?? { label: p.status, tone: "neutral" as Tone };
+  const st = statusOf(p);
   const live = data.sessions.rows.filter((s) => s.principal_id === p.principal_id && s.state === "ACTIVE");
   const s = live[0];
   const self = p.principal_id === ctx.me;
@@ -234,18 +248,44 @@ function PersonDrawer({
             ]}
           />
         </div>
-        {!self && human && p.status === "ACTIVE" && (
-          <div className="flex flex-wrap gap-2 pt-3">
+        {!self && human && p.status === "ACTIVE" && p.password_locked && (
+          // Locked after too many wrong passwords: only an administrator lifts
+          // it. Offered only when the list says so; the person still needs
+          // their correct password afterwards.
+          <div className="pt-3 [&>button]:w-full">
             <ActionDialog
-              label="Reset second factor"
-              tone="danger"
-              title={`Reset ${p.display_name}'s second factor`}
-              description="Removes every authenticator they hold. They must enrol again before any privileged action. Needs your own fresh second factor."
+              label="Unlock account"
+              tone="accent"
+              title={`Unlock ${p.display_name}'s account`}
+              description="Their password was locked after too many wrong tries. Unlocking lets them sign in again with their correct password. Confirm it is really them first: whoever typed the wrong passwords may not be the account's owner. Needs your own fresh second factor."
               action={identityCommand}
-              hidden={{ command: "mfa_reset", id: p.principal_id }}
-              submitLabel="Reset second factor"
-              reasons="end"
+              refreshOnClose
+              hidden={{ command: "password_unlock", id: p.principal_id }}
+              submitLabel="Unlock account"
+              reasons="unlock"
             />
+          </div>
+        )}
+        {!self && human && p.status === "ACTIVE" && (
+          // A lone button (Merge without a factor to reset, or the reset with no
+          // merge candidate) spans the drawer, like the actions below it.
+          <div className="flex flex-wrap gap-2 pt-3 [&>button:only-of-type]:w-full">
+            {/* Offered only when they hold a factor to reset. An older service
+                that does not say (undefined) keeps the button: a lost device
+                must never wait on a missing flag. */}
+            {p.has_second_factor !== false && (
+              <ActionDialog
+                label="Reset second factor"
+                tone="danger"
+                title={`Reset ${p.display_name}'s second factor`}
+                description="Removes every authenticator they hold and ends every session they have. They must enrol again before any privileged action. Needs your own fresh second factor."
+                action={identityCommand}
+                refreshOnClose
+                hidden={{ command: "mfa_reset", id: p.principal_id }}
+                submitLabel="Reset second factor"
+                reasons="end"
+              />
+            )}
             <MergeDialog survivor={p} candidates={data.principals.rows} me={ctx.me} />
           </div>
         )}
@@ -265,6 +305,7 @@ function PersonDrawer({
             title={`Request a password reset for ${p.display_name}`}
             description="A second administrator must approve it before the reset link is sent."
             action={identityCommand}
+            refreshOnClose
             hidden={{ command: "reset_request", id: p.principal_id }}
             submitLabel="Request reset"
             reasons="change"
@@ -276,6 +317,7 @@ function PersonDrawer({
           title={`Suspend ${p.display_name}`}
           description="Every session they hold ends now, and authorization refuses them everywhere until access is restored."
           action={identityCommand}
+          refreshOnClose
           hidden={{ command: "status", id: p.principal_id, to: "SUSPENDED", expected_version: p.record_version }}
           submitLabel="Suspend"
           reasons="end"
@@ -290,6 +332,7 @@ function PersonDrawer({
         title={`Restore ${p.display_name}`}
         description="They can sign in again. Their roles are as they were."
         action={identityCommand}
+        refreshOnClose
         hidden={{ command: "status", id: p.principal_id, to: "ACTIVE", expected_version: p.record_version }}
         submitLabel="Restore"
         reasons="restore"
@@ -328,6 +371,7 @@ function MergeDialog({ survivor, candidates, me }: { survivor: PrincipalDetail; 
       title={`Merge a duplicate into ${survivor.display_name}`}
       description="The duplicate is retired: its sessions end, its external identities move here, and its ID resolves to this record for good. This cannot be undone. Needs your own fresh second factor."
       action={identityCommand}
+      refreshOnClose
       hidden={{ command: "merge", id: survivor.principal_id }}
       submitLabel="Merge"
       reasons="end"
@@ -409,9 +453,11 @@ function SessionDrawer({ s, ctx, close }: { s: SessionSummary; ctx: Ctx; close: 
             title="End this session"
             description="The envelope stops verifying at every relying service within the revocation window."
             action={identityCommand}
+            refreshOnClose
             hidden={{ command: "end_session", id: s.session_context_id }}
             submitLabel="End session"
-            reasons="end"
+            reasons="session_end"
+            reasonNote={false}
           />
         ) : (
           <DrawerNote>{s.invalidation_reason ? `Ended: ${s.invalidation_reason.replaceAll("_", " ").toLowerCase()}.` : "This session has expired."}</DrawerNote>
@@ -529,14 +575,14 @@ export function supportRegister(data: IdentityData, ctx: Ctx): RegisterSpec {
     return {
       id: s.support_context_id,
       idLabel: short(s.support_context_id),
-      search: `${s.ticket_ref} ${s.justification} ${s.support_principal_id} ${s.subject_principal_id ?? ""}`,
+      search: `${s.support_context_id} ${s.ticket_ref} ${s.justification} ${s.support_principal_id} ${s.subject_principal_id ?? ""}`,
       facets: { state: st },
       cells: [
         <TwoLine key="o" primary={names.get(s.support_principal_id) || short(s.support_principal_id)} secondary="support operator" />,
         <span key="s" className="text-[12px]">{s.subject_principal_id ? names.get(s.subject_principal_id) || short(s.subject_principal_id) : "Tenant-wide"}</span>,
         <span key="r" className="text-[12px]">{s.reason_code.replaceAll("_", " ").toLowerCase()}</span>,
         <Chip key="st" label={SUPPORT_STATE[st].label} tone={SUPPORT_STATE[st].tone} />,
-        <span key="a" className="text-[12px]">{names.get(s.approver_principal_id) || short(s.approver_principal_id)}</span>,
+        <span key="a" className="text-[12px]">{s.approver_principal_id ? names.get(s.approver_principal_id) || short(s.approver_principal_id) : "Any administrator"}</span>,
         <span key="e" className="text-[12px] text-slate-500">{when(s.expires_at)}</span>,
       ],
     };
@@ -563,34 +609,39 @@ export function supportRegister(data: IdentityData, ctx: Ctx): RegisterSpec {
 
 function SupportDrawer({ s, ctx, close, names }: { s: SupportRow; ctx: Ctx; close: string; names: Map<string, string> }) {
   const st = supportState(s, ctx.now);
-  const iAmApprover = s.approver_principal_id === ctx.me;
-  const iRequested = s.requested_by_principal_id === ctx.me || s.support_principal_id === ctx.me;
+  // A self-service request (11 Dec 2026) names no approver: any administrator
+  // other than the person asking and the helper may approve (lib/support-access).
   let actions: ReactNode;
-  if (st === "PENDING_APPROVAL" && iAmApprover && !iRequested) {
+  if (st === "PENDING_APPROVAL" && canApproveSupport(s, ctx.me)) {
     actions = (
       <ActionDialog
         label="Approve support access"
         tone="accent"
         title="Approve this support access"
-        description="The operator may act in this tenant for the requested window, starting now."
+        description="The operator may act in this tenant for the requested window, starting now. Your approval is recorded with your name and the time; the request's reason, ticket and justification stand as its grounds."
         action={identityCommand}
+        refreshOnClose
         hidden={{ command: "support_approve", id: s.support_context_id, expected_version: s.record_version }}
         submitLabel="Approve"
-        reasons="approve"
       />
     );
   } else if (st === "ACTIVE" || st === "PENDING_APPROVAL") {
     actions = (
       <>
         <DrawerNote>
-          {st === "PENDING_APPROVAL" ? `Only ${names.get(s.approver_principal_id) || "the named approver"} can approve this.` : "Live until it expires or is revoked."}
+          {st !== "PENDING_APPROVAL"
+            ? "Live until it expires or is revoked."
+            : s.approver_principal_id
+              ? `Only ${names.get(s.approver_principal_id) || "the named approver"} can approve this.`
+              : "Any administrator other than the person asking and the helper can approve this."}
         </DrawerNote>
         <ActionDialog
           label="Revoke"
           tone="danger"
           title="Revoke this support access"
           action={identityCommand}
-          hidden={{ command: "support_revoke", id: s.support_context_id }}
+          refreshOnClose
+          hidden={{ command: "support_revoke", id: s.support_context_id, expected_version: s.record_version }}
           submitLabel="Revoke"
           reasons="end"
         />
@@ -613,7 +664,17 @@ function SupportDrawer({ s, ctx, close, names }: { s: SupportRow; ctx: Ctx; clos
           { label: "Subject", value: s.subject_principal_id ? names.get(s.subject_principal_id) || s.subject_principal_id : "Tenant-wide" },
           { label: "Reason", value: s.reason_code.replaceAll("_", " ").toLowerCase() },
           { label: "Justification", value: s.justification },
-          { label: "Approver", value: names.get(s.approver_principal_id) || s.approver_principal_id },
+          ...(s.requested_by_principal_id
+            ? [
+                {
+                  label: "Requested by",
+                  value:
+                    (names.get(s.requested_by_principal_id) || s.requested_by_principal_id) +
+                    (s.subject_principal_id === s.requested_by_principal_id ? " (for themselves)" : ""),
+                },
+              ]
+            : []),
+          { label: "Approver", value: s.approver_principal_id ? names.get(s.approver_principal_id) || s.approver_principal_id : "Any administrator (not yet approved)" },
           { label: "Requested", value: when(s.granted_at) },
           { label: "Expires", value: when(s.expires_at) },
           ...(s.revoked_at ? [{ label: "Revoked", value: `${when(s.revoked_at)} · ${s.revocation_reason ?? ""}` }] : []),
@@ -705,6 +766,7 @@ function ResetDrawer({ r, ctx, close, who }: { r: PasswordResetRequest; ctx: Ctx
           title={`Approve the password reset for ${who(r.principal_id)}`}
           description="Once approved, the reset link is sent to them. Needs your own fresh second factor."
           action={identityCommand}
+          refreshOnClose
           hidden={{ command: "reset_decide", id: r.request_id, decision: "APPROVE" }}
           submitLabel="Approve"
           reasons="approve"
@@ -715,6 +777,7 @@ function ResetDrawer({ r, ctx, close, who }: { r: PasswordResetRequest; ctx: Ctx
           title={`Reject the password reset for ${who(r.principal_id)}`}
           description="No link is sent. The requester can raise a new request."
           action={identityCommand}
+          refreshOnClose
           hidden={{ command: "reset_decide", id: r.request_id, decision: "REJECT" }}
           submitLabel="Reject"
           reasons="reject"
@@ -751,26 +814,33 @@ function ResetDrawer({ r, ctx, close, who }: { r: PasswordResetRequest; ctx: Ctx
 
 // ── Federation ───────────────────────────────────────────────────────────────
 
-const CONNECTION_STATE: Record<string, { label: string; tone: Tone }> = {
-  ACTIVE: { label: "Active", tone: "success" },
-  PENDING_APPROVAL: { label: "Awaiting approval", tone: "warning" },
-  DEGRADED: { label: "Keys stale", tone: "danger" },
-  SUSPENDED: { label: "Suspended", tone: "warning" },
-  REVOKED: { label: "Revoked", tone: "neutral" },
-};
+// Filter keys: the connection's status, plus REJECTED for a connection whose only version was rejected
+// (the service keeps it PENDING_APPROVAL; connectionState names it).
+const CONNECTION_FILTER: [string, string][] = [
+  ["ACTIVE", "Active"],
+  ["PENDING_APPROVAL", "Awaiting approval"],
+  ["REJECTED", "Rejected"],
+  ["DEGRADED", "Keys stale"],
+  ["SUSPENDED", "Suspended"],
+  ["REVOKED", "Revoked"],
+];
 
-export function federationRegister(data: IdentityData, ctx: Ctx): RegisterSpec {
+export function federationRegister(data: IdentityData, ctx: Ctx, detail?: ApiResult<FederationConnectionDetail>): RegisterSpec {
   const f = data.federation;
+  const people = new Map(data.principals.rows.map((p) => [p.principal_id, p.display_name]));
   const rows: Row[] = f.rows.map((c) => {
-    const st = CONNECTION_STATE[c.status] ?? { label: c.status.replaceAll("_", " ").toLowerCase(), tone: "neutral" as Tone };
+    const st = connectionState(c);
     return {
       id: c.connection_id,
       idLabel: short(c.connection_id),
       search: `${c.name} ${c.connection_id} ${c.protocol}`,
-      facets: { status: c.status },
+      facets: { status: st.label === "Rejected" ? "REJECTED" : c.status },
       cells: [
         <TwoLine key="n" primary={c.name} secondary={c.protocol.toUpperCase()} />,
-        <Chip key="s" label={st.label} tone={st.tone} />,
+        <span key="s" className="flex flex-col items-start gap-0.5">
+          <Chip label={st.label} tone={st.tone} />
+          {st.change && <span className="text-[11px] text-amber-700 dark:text-amber-300">{st.change}</span>}
+        </span>,
         <span key="v" className="text-[12px] tabular-nums">{c.active_version ? `v${c.active_version}` : "None approved"}</span>,
         <span key="l" className="text-[12px] tabular-nums">{`v${c.latest_version}`}</span>,
         <span key="u" className="text-[12px] text-slate-500">{ago(c.updated_at, ctx.now)}</span>,
@@ -783,8 +853,10 @@ export function federationRegister(data: IdentityData, ctx: Ctx): RegisterSpec {
     idColumn: "Connection",
     columns: [{ label: "Identity provider" }, { label: "Status" }, { label: "Approved version" }, { label: "Latest version" }, { label: "Updated" }],
     rows,
-    filters: [{ name: "status", allLabel: "All statuses", options: Object.entries(CONNECTION_STATE).map(([k, v]) => [k, v.label] as const) }],
+    filters: [{ name: "status", allLabel: "All statuses", options: CONNECTION_FILTER }],
     searchPlaceholder: "Search connection name or ID",
+    // Federation off: there is nothing to search or filter (14 Dec 2026).
+    hideToolbar: !f.enabled,
     empty: f.enabled ? (
       "No enterprise identity provider is connected to this tenant."
     ) : (
@@ -799,13 +871,27 @@ export function federationRegister(data: IdentityData, ctx: Ctx): RegisterSpec {
     drawer: (id, links) => {
       const c = f.rows.find((x) => x.connection_id === id);
       if (!c) return null;
-      return <ConnectionDrawer c={c} close={links.close} />;
+      const d = detail?.ok && detail.data.connection_id === id ? detail.data : null;
+      return <ConnectionDrawer c={c} d={d} unreadable={detail && !detail.ok ? detail.error : null} people={people} close={links.close} />;
     },
   };
 }
 
-function ConnectionDrawer({ c, close }: { c: FederationConnection; close: string }) {
-  const st = CONNECTION_STATE[c.status] ?? { label: c.status, tone: "neutral" as Tone };
+function ConnectionDrawer({
+  c,
+  d,
+  unreadable,
+  people,
+  close,
+}: {
+  c: FederationConnection;
+  d: FederationConnectionDetail | null;
+  unreadable: ApiError | null;
+  people: Map<string, string>;
+  close: string;
+}) {
+  const st = connectionState(c);
+  const versions = d?.versions ?? [];
   return (
     <DetailDrawer
       heading="Federation connection"
@@ -813,10 +899,11 @@ function ConnectionDrawer({ c, close }: { c: FederationConnection; close: string
       icon={Building2}
       title={c.name}
       subtitle={c.connection_id}
-      status={st}
+      status={{ label: st.label, tone: st.tone }}
       actions={
         <DrawerNote>
-          Configuration and approval are governed at the federation API: a second person approves each version against the fingerprint they saw.
+          Configuration and approval are governed at the federation API: a second person approves each version against the fingerprint shown
+          here.
         </DrawerNote>
       }
     >
@@ -824,16 +911,50 @@ function ConnectionDrawer({ c, close }: { c: FederationConnection; close: string
         items={[
           { label: "Protocol", value: c.protocol.toUpperCase() },
           { label: "Approved version", value: c.active_version ? `v${c.active_version}` : "None approved — no logins admitted" },
-          { label: "Latest version", value: `v${c.latest_version}` },
+          { label: "Latest version", value: st.change ? `v${c.latest_version} · ${st.change.replace(/^v\d+ /, "")}` : `v${c.latest_version}` },
           ...(c.status_reason ? [{ label: "Status reason", value: c.status_reason }] : []),
-          { label: "Created by", value: <span className="font-mono text-[11px]">{c.created_by}</span> },
+          { label: "Created by", value: nameOf(people, c.created_by) },
           { label: "Created", value: when(c.created_at) },
           { label: "Updated", value: when(c.updated_at) },
         ]}
       />
+      {unreadable ? (
+        <DrawerNote>{`The versions could not be read (${unreadable.status ?? unreadable.kind}).`}</DrawerNote>
+      ) : (
+        versions.map((v: FederationVersion) => (
+          <section key={v.version} className="mt-4 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+            <h4 className="mb-2 flex items-center gap-2 text-[12.5px] font-semibold text-navy-950 dark:text-slate-100">
+              <Fingerprint className="h-3.5 w-3.5 text-gold-500" />
+              {`Version ${v.version}`}
+              <Chip label={v.status.replaceAll("_", " ").toLowerCase()} tone={VERSION_TONE[v.status] ?? "neutral"} />
+            </h4>
+            <DrawerFacts
+              items={[
+                { label: "Fingerprint", value: <span className="break-all font-mono text-[11px]">{v.fingerprint}</span> },
+                { label: "Issuer", value: <span className="break-all">{v.config.issuer}</span> },
+                { label: "Audience (client id)", value: v.config.audience },
+                { label: "Signing keys from", value: <span className="break-all">{v.config.jwks_uri}</span> },
+                { label: "Algorithms", value: (v.config.allowed_algs ?? []).join(", ") || "—" },
+                { label: "Second factor accepted", value: (v.config.mfa_amr_values ?? []).join(", ") || "None configured" },
+                {
+                  label: "If the keys are unreachable",
+                  value: v.config.outage_behavior === "CACHED_KEYS" ? `Use cached keys for ${v.config.key_grace_seconds ?? 0} s` : "Refuse sign-ins",
+                },
+                { label: "Proposed by", value: `${nameOf(people, v.created_by)} · ${when(v.created_at)}` },
+                ...(v.decided_by
+                  ? [{ label: v.status === "REJECTED" ? "Rejected by" : "Decided by", value: `${nameOf(people, v.decided_by)} · ${when(v.decided_at ?? "")}` }]
+                  : []),
+                ...(v.decision_reason ? [{ label: "Reason", value: v.decision_reason }] : []),
+              ]}
+            />
+          </section>
+        ))
+      )}
     </DetailDrawer>
   );
 }
+
+const VERSION_TONE: Record<string, Tone> = { APPROVED: "success", PENDING_APPROVAL: "warning", REJECTED: "danger", SUPERSEDED: "neutral" };
 
 /** Why a register is empty when identity-context-svc could not be read. */
 export function identityProblem(what: string) {

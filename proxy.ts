@@ -7,7 +7,15 @@ import {
   sessionCookieOptions,
   type SessionPayload,
 } from "@/lib/auth";
-import { envelopeExpired, envelopeNeedsRenewal, identityAnswering, isOutageSignIn, oidcConfig, renewSession } from "@/lib/oidc";
+import {
+  envelopeExpired,
+  envelopeNeedsRenewal,
+  identityAnswering,
+  isOutageSignIn,
+  oidcConfig,
+  renewSession,
+  sessionLiveness,
+} from "@/lib/oidc";
 import { describeEnsure, ensurePageServices, servicectlEnabled } from "@/lib/servicectl";
 import { firebaseAuthMode } from "@/lib/firebase/session";
 
@@ -100,7 +108,13 @@ async function envelopeState(session: SessionPayload): Promise<EnvelopeState> {
     return { kind: "ended", reason: "unverified" };
   }
 
-  if (!envelopeNeedsRenewal(session)) return { kind: "current" };
+  // A current envelope can belong to a session that has already ended: by an
+  // administrator, a risk escalation or a sign-out elsewhere. Ask identity
+  // (once per 10 s) so the console closes within seconds, not at the next
+  // renewal up to five minutes later. An outage keeps the session.
+  if (!envelopeNeedsRenewal(session)) {
+    return (await sessionLiveness(session)) === "ended" ? { kind: "ended", reason: "expired" } : { kind: "current" };
+  }
 
   if (session.refreshToken) {
     const outcome = await renewSession(session);

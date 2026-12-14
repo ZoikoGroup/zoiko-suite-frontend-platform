@@ -1,5 +1,6 @@
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { passCodeStep } from "./totp";
 
 // JR-FE-3 · /admin/jurisdictions against the live stack (see
 // playwright.jurisdictions.config.ts for what must be running). Every step
@@ -57,6 +58,7 @@ async function signIn(browser: Browser, who: Who): Promise<Page> {
   await page.fill("#email", USERS[who].email);
   await page.fill("#password", USERS[who].password);
   await page.click('button[type="submit"]');
+  await passCodeStep(page, USERS[who].email);
   await page.waitForURL(/\/admin(\/|\?|$)/, { timeout: 60_000, waitUntil: "commit" });
   return page;
 }

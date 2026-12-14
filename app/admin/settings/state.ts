@@ -31,3 +31,12 @@ export type ConfigActionState = Omit<FlagActionState, "flag"> & {
 };
 
 export const IDLE_CONFIG_STATE: ConfigActionState = { status: "idle", message: "" };
+
+/** Result of declaring a new feature or setting key. */
+export type RegisterKeyState = {
+  status: "idle" | "created" | "error";
+  message: string;
+  key?: string;
+};
+
+export const IDLE_REGISTER_STATE: RegisterKeyState = { status: "idle", message: "" };

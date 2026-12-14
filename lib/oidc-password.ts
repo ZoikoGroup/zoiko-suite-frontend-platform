@@ -37,6 +37,8 @@ const CSRF_COOKIE = "zoiko_login_csrf";
 
 export type RefusalReason =
   | "invalid_credentials"
+  /** Too many wrong passwords: locked until an administrator unlocks it (11 Dec 2026). */
+  | "account_locked"
   | "invalid_code"
   | "throttled"
   | "passkey_required"
@@ -48,7 +50,17 @@ export type PasswordSignInOutcome =
   | { kind: "signed_in"; session: SessionPayload }
   /** The account has two-step: ask for the code. `tx` must be kept for the next step. */
   | { kind: "second_factor"; tx: LoginTransaction }
-  | { kind: "refused"; reason: RefusalReason; tx?: LoginTransaction }
+  /**
+   * The account has no authenticator and the tenant requires one (new, or
+   * reset after a lost phone): show the secret and its QR code, then ask for
+   * the first code from the app. Nothing is signed in until that code works.
+   */
+  | { kind: "enrol"; tx: LoginTransaction; secret: string; otpauthUri: string }
+  /**
+   * `attemptsLeft` is set on a wrong password only when the identity service
+   * warns (2 or 1 tries left before the lock), never on the first tries.
+   */
+  | { kind: "refused"; reason: RefusalReason; tx?: LoginTransaction; attemptsLeft?: number }
   | { kind: "unavailable" }
   | { kind: "failed"; error: "signin_failed" | "context_unresolved" };
 
@@ -84,20 +96,23 @@ export async function beginPasswordSignIn(
   return submit(cfg, { ...tx, pending, csrf }, "/oauth2/login", { email, password });
 }
 
-/** Step two, for an account with two-step: submit the authenticator code. */
+/**
+ * Step two: submit the authenticator code — to the code step, or to the
+ * setup step when the authenticator is being set up inside this sign-in.
+ */
 export async function continueWithCode(
   cfg: OidcConfig,
   tx: LoginTransaction,
   code: string,
 ): Promise<PasswordSignInOutcome> {
   if (!tx.pending || !tx.csrf) return { kind: "refused", reason: "expired" };
-  return submit(cfg, tx, "/oauth2/login/mfa", { code });
+  return submit(cfg, tx, tx.step === "enrol" ? "/oauth2/login/enrol" : "/oauth2/login/mfa", { code });
 }
 
 async function submit(
   cfg: OidcConfig,
   tx: LoginTransaction,
-  path: "/oauth2/login" | "/oauth2/login/mfa",
+  path: "/oauth2/login" | "/oauth2/login/mfa" | "/oauth2/login/enrol",
   fields: Record<string, string>,
 ): Promise<PasswordSignInOutcome> {
   let res: Response;
@@ -131,9 +146,29 @@ async function submit(
       ...tx,
       pending: formValue(html, "pending") ?? tx.pending,
       csrf: formValue(html, "csrf") ?? tx.csrf,
+      step: "code",
     };
     if (path === "/oauth2/login/mfa" && error) return { kind: "refused", reason: "invalid_code", tx: next };
     return { kind: "second_factor", tx: next };
+  }
+  // No authenticator yet and the tenant requires one: set it up here. The
+  // secret is on the page only when the step starts; a wrong code re-shows
+  // the step without it (the reader keeps what they were first given).
+  if (html.includes('action="/oauth2/login/enrol"')) {
+    const next: LoginTransaction = {
+      ...tx,
+      pending: formValue(html, "pending") ?? tx.pending,
+      csrf: formValue(html, "csrf") ?? tx.csrf,
+      step: "enrol",
+    };
+    if (path === "/oauth2/login/enrol") return { kind: "refused", reason: "invalid_code", tx: next };
+    const secret = attrValue(html, "data-secret");
+    const otpauthUri = attrValue(html, "data-otpauth-uri");
+    if (!secret || !otpauthUri?.startsWith("otpauth://")) {
+      console.warn("[login] identity service asked for authenticator setup without its secret");
+      return { kind: "failed", error: "signin_failed" };
+    }
+    return { kind: "enrol", tx: next, secret, otpauthUri };
   }
   if (html.includes('id="pk"')) return { kind: "refused", reason: "passkey_required" };
   if (res.status === 429) return { kind: "refused", reason: "throttled" };
@@ -143,7 +178,15 @@ async function submit(
   if (/none is enrolled/i.test(text)) return { kind: "refused", reason: "mfa_not_enrolled" };
   if (/cannot sign in interactively/i.test(text)) return { kind: "refused", reason: "not_interactive" };
   if (/start again|expired/i.test(text)) return { kind: "refused", reason: "expired" };
-  if (res.status === 401 || /sign-in failed/i.test(text)) return { kind: "refused", reason: "invalid_credentials" };
+  // The page marks a lock and a warning on its error line (identity-context-svc
+  // internal/oidc explainRefusal); the plain refusal carries neither.
+  if (attrValue(html, "data-account-locked") === "true") return { kind: "refused", reason: "account_locked" };
+  if (res.status === 401 || /sign-in failed|wrong email or password/i.test(text)) {
+    const left = Number(attrValue(html, "data-attempts-left"));
+    return Number.isInteger(left) && left > 0
+      ? { kind: "refused", reason: "invalid_credentials", attemptsLeft: left }
+      : { kind: "refused", reason: "invalid_credentials" };
+  }
 
   console.warn("[login] identity service answered the sign-in unexpectedly", { status: res.status, text });
   return { kind: "failed", error: "signin_failed" };
@@ -180,9 +223,19 @@ function formValue(html: string, name: string): string | undefined {
   return html.match(new RegExp(`name="${name}" value="([^"]+)"`))?.[1];
 }
 
+/** An attribute's value on the hosted login page, with html/template's entity escaping undone. */
+function attrValue(html: string, name: string): string | undefined {
+  const raw = html.match(new RegExp(`${name}="([^"]*)"`))?.[1];
+  return raw
+    ?.replace(/&#43;/g, "+")
+    .replace(/&#39;/g, "'")
+    .replace(/&#34;|&quot;/g, '"')
+    .replace(/&amp;/g, "&");
+}
+
 /** The hosted page's error line, if it shows one. */
 function errorText(html: string): string | undefined {
-  const raw = html.match(/<p class="err" role="alert">([\s\S]*?)<\/p>/)?.[1] ?? html.match(/<p>([\s\S]*?)<\/p>/)?.[1];
+  const raw = html.match(/<p class="err" role="alert"[^>]*>([\s\S]*?)<\/p>/)?.[1] ?? html.match(/<p>([\s\S]*?)<\/p>/)?.[1];
   return raw
     ?.replace(/&#39;/g, "'")
     .replace(/&#34;|&quot;/g, '"')

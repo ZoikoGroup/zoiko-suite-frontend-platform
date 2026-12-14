@@ -1,4 +1,4 @@
-import { ToggleLeft, ToggleRight, Flag, CloudOff, ShieldAlert } from "lucide-react";
+import { Flag, CloudOff, ShieldAlert } from "lucide-react";
 import { Badge } from "@/components/ui";
 import { PanelEmptyState, CopyableId } from "@/components/admin/shared";
 import {
@@ -9,8 +9,8 @@ import {
 } from "@/lib/api/configuration";
 import { formatDateTime } from "@/lib/format";
 import { cookies } from "next/headers";
-import { SESSION_COOKIE, decodeSession } from "@/lib/auth";
-import { toggleFlag } from "@/app/admin/settings/actions";
+import { SESSION_COOKIE, decodeSession, toIdentity } from "@/lib/auth";
+import { FlagToggle } from "./FlagToggle";
 
 /**
  * Live feature flags from configuration-feature-flag-svc (:8086), with toggles.
@@ -34,7 +34,7 @@ export async function FeatureFlagTable() {
     );
   }
 
-  const result = await listFeatureFlags(session.tenantId);
+  const result = await listFeatureFlags(toIdentity(session));
 
   if (!result.ok) {
     return (
@@ -117,33 +117,13 @@ export async function FeatureFlagTable() {
                       travels with it: writing the flip back without a tenant
                       would move an organisation's own setting to the
                       environment-wide default. */}
-                  <form action={toggleFlag}>
-                    <input type="hidden" name="key" value={flag.key} />
-                    <input type="hidden" name="environment" value={flag.environment} />
-                    <input
-                      type="hidden"
-                      name="rollout_percentage"
-                      value={flag.rollout_percentage}
-                    />
-                    <input type="hidden" name="next_enabled" value={String(!flag.enabled)} />
-                    <input
-                      type="hidden"
-                      name="tenant_scoped"
-                      value={String(flag.tenant_id !== null)}
-                    />
-                    <button
-                      type="submit"
-                      className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-navy-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy-500 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
-                      aria-label={`Switch ${flag.enabled ? "off" : "on"} ${flag.key} in ${flag.environment}`}
-                    >
-                      {flag.enabled ? (
-                        <ToggleRight className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                      ) : (
-                        <ToggleLeft className="h-4 w-4" />
-                      )}
-                      {flag.enabled ? "Switch off" : "Switch on"}
-                    </button>
-                  </form>
+                  <FlagToggle
+                    flagKey={flag.key}
+                    environment={flag.environment}
+                    enabled={flag.enabled}
+                    rolloutPercentage={flag.rollout_percentage}
+                    tenantScoped={flag.tenant_id !== null}
+                  />
                 </td>
               </tr>
             );

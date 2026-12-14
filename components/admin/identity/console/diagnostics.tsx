@@ -129,6 +129,11 @@ export function DiagnosticsView({ d }: { d: Diagnostics }) {
   );
 }
 
+/** A dimension's source as a reader understands it: UNAVAILABLE means no risk-signal source is configured. */
+export function dimensionSource(source: string): string {
+  return source === "UNAVAILABLE" ? "no risk-signal source configured" : source;
+}
+
 function ExplainFacts({ e }: { e: ContextExplanation }) {
   return (
     <div className="mt-2">
@@ -138,7 +143,7 @@ function ExplainFacts({ e }: { e: ContextExplanation }) {
           { label: "Principal", value: <span className="font-mono text-[11px]">{e.principal_id}</span> },
           { label: "Legal entity", value: e.legal_entity_id || "Tenant-wide" },
           { label: "Ingress", value: e.ingress_source },
-          ...e.dimensions.map((x) => ({ label: `${x.dimension}. ${x.name}`, value: `${x.result} · from ${x.source}` })),
+          ...e.dimensions.map((x) => ({ label: `${x.dimension}. ${x.name}`, value: `${x.result} · from ${dimensionSource(x.source)}` })),
           { label: "Issued", value: formatDateTime(e.issued_at) },
           { label: "Expires", value: formatDateTime(e.expires_at) },
           ...(e.invalidated_at ? [{ label: "Ended", value: `${formatDateTime(e.invalidated_at)} · ${e.invalidation_reason ?? ""}` }] : []),

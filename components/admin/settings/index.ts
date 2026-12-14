@@ -1,4 +1,5 @@
 export { FeatureFlagForm } from "./FeatureFlagForm";
+export { RegisterKeyForm } from "./RegisterKeyForm";
 export { FeatureFlagTable } from "./FeatureFlagTable";
 export { ConfigEntryForm } from "./ConfigEntryForm";
 // Server component that reads configuration-feature-flag-svc's config entries.

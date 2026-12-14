@@ -1,15 +1,15 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
-import { ArrowRight, CloudOff } from "lucide-react";
+import { CloudOff } from "lucide-react";
 import { Card } from "@/components/ui";
 import { FilterSelect } from "@/components/admin/console/FilterSelect";
 import { cn } from "@/lib/utils";
-import { serviceDisplayName } from "@/lib/api/domain-health";
+import { serviceDisplayName, type DomainReading, type Probe } from "@/lib/api/domain-health";
+import { downFirst, everyService } from "@/lib/domain-health-timeline";
 import { HISTORY_RANGES, type AvailabilityHistory, type PromResult, type ServiceHistory } from "@/lib/api/prometheus";
-import { BASE, carried, href, type HealthQuery } from "./state";
+import { BASE, carried, type HealthQuery } from "./state";
 
-/** Rows shown before "All scraped services". */
-const ROWS = 8;
+/** Row label, history buckets, then the live "Now" cell. */
+const ROW_COLS = "grid grid-cols-[9.5rem_minmax(0,1fr)_1.5rem] gap-x-3 sm:grid-cols-[10.5rem_minmax(0,1fr)_1.5rem]";
 
 type Cell = "up" | "partial" | "down" | "none";
 
@@ -44,11 +44,27 @@ function tickAt(history: AvailabilityHistory, i: number, tick: number): string |
   return at.getUTCHours() === 0 ? at.toLocaleDateString("en-GB", { day: "2-digit", month: "short", timeZone: "UTC" }) : null;
 }
 
-function bucketTitle(s: ServiceHistory, i: number, history: AvailabilityHistory): string {
+function bucketTitle(s: ServiceHistory, i: number, history: AvailabilityHistory, scraped: boolean): string {
   const from = new Date(history.starts[i] * 1000).toISOString().slice(0, 16).replace("T", " ");
   const v = s.values[i];
-  const share = v === null ? "no samples" : `${(v * 100).toFixed(v === 1 || v === 0 ? 0 : 1)}% ready`;
+  const share = !scraped ? "not scraped by Prometheus, no history" : v === null ? "no samples" : `${(v * 100).toFixed(v === 1 || v === 0 ? 0 : 1)}% ready`;
   return `${s.job} · ${from} UTC +${history.stepSec / 3600}h · ${share}`;
+}
+
+/**
+ * The service's state at page load: its live /readyz probe, the same reading
+ * as the registry. A scraped job the page does not probe falls back to
+ * Prometheus's last scrape.
+ */
+function nowOf(s: ServiceHistory, p: Probe | undefined): { cell: Cell; title: string } {
+  if (p) {
+    if (p.state === "ready") return { cell: "up", title: `Now · ready${p.latencyMs !== undefined ? ` in ${p.latencyMs} ms` : ""} (live probe)` };
+    const why = p.state === "unreachable" ? `unreachable · ${p.reason ?? "no answer"}` : `not ready${p.httpStatus ? ` · HTTP ${p.httpStatus}` : ""}${p.reason ? ` · ${p.reason}` : ""}`;
+    return { cell: "down", title: `Now · ${why} (live probe)` };
+  }
+  if (s.target?.health === "up") return { cell: "up", title: "Now · up at Prometheus's last scrape" };
+  if (s.target?.health === "down") return { cell: "down", title: `Now · down at Prometheus's last scrape${s.target.lastError ? ` · ${s.target.lastError}` : ""}` };
+  return { cell: "none", title: "Now · not probed" };
 }
 
 function Legend({ right }: { right: ReactNode }) {
@@ -71,9 +87,26 @@ function Legend({ right }: { right: ReactNode }) {
   );
 }
 
-export function AvailabilityTimeline({ q, history }: { q: HealthQuery; history: PromResult<AvailabilityHistory> }) {
+export function AvailabilityTimeline({
+  q,
+  history,
+  domains,
+}: {
+  q: HealthQuery;
+  history: PromResult<AvailabilityHistory>;
+  domains: DomainReading[];
+}) {
   const range = HISTORY_RANGES[q.range];
   const scraped = history.ok ? history.data.series.length : 0;
+  // Every service the page probes gets a row, scraped or not, so the panel
+  // holds the whole estate. Not running now on top, whatever the domain; then
+  // the running ones. Running = the live probe the registry reads.
+  const probes = domains.flatMap((d) => d.probes).filter((p) => p.state !== "unconfigured");
+  const live = new Map(probes.map((p) => [p.service, p]));
+  const ready = new Set(probes.filter((p) => p.state === "ready").map((p) => p.service));
+  const rows = history.ok
+    ? downFirst(everyService(history.data.series, [...live.keys()], history.data.starts.length), ready, new Set(live.keys()))
+    : [];
 
   return (
     <Card className="flex min-w-0 flex-col p-5">
@@ -81,7 +114,7 @@ export function AvailabilityTimeline({ q, history }: { q: HealthQuery; history: 
         <div className="min-w-0">
           <h2 className="text-[16px] font-semibold tracking-tight text-navy-950 dark:text-slate-100">Service availability timeline</h2>
           <p className="mt-0.5 text-[12px] text-slate-500 dark:text-slate-400">
-            Share of each {q.range === "24h" ? "hour" : "6-hour window"} every scraped service was ready, from Prometheus
+            Share of each {q.range === "24h" ? "hour" : "6-hour window"} every service was ready, from Prometheus · Now is the live probe
           </p>
         </div>
         <form action={BASE} method="get" className="shrink-0">
@@ -112,52 +145,40 @@ export function AvailabilityTimeline({ q, history }: { q: HealthQuery; history: 
           </div>
           <Legend right="Prometheus not reachable" />
         </>
-      ) : scraped === 0 ? (
+      ) : rows.length === 0 ? (
         <>
           <div className="mt-5 flex flex-1 items-center justify-center rounded-lg border border-dashed border-slate-200 px-6 py-10 text-center text-[12px] text-slate-500 dark:border-slate-700 dark:text-slate-400">
-            Prometheus answered but scrapes no service, so there is no history yet.
+            No service is probed and Prometheus scrapes none, so there is nothing to show yet.
           </div>
-          <Legend right="0 scraped services" />
+          <Legend right="0 services" />
         </>
       ) : (
-        <TimelineGrid q={q} history={history.data} />
-      )}
-      {history.ok && scraped > 0 && (
-        <Legend
-          right={
-            <>
-              {range.label} · times in UTC ·{" "}
-              {scraped > ROWS ? (
-                <Link
-                  href={href(q, { rows: q.rows === "all" ? undefined : "all" })}
-                  scroll={false}
-                  className="inline-flex items-center gap-1 font-semibold text-navy-700 hover:underline dark:text-navy-300"
-                >
-                  {q.rows === "all" ? `${ROWS} least available` : `All ${scraped} services`}
-                  <ArrowRight className="h-3 w-3" />
-                </Link>
-              ) : (
-                `${scraped} scraped services`
-              )}
-            </>
-          }
-        />
+        <>
+          <TimelineGrid history={history.data} rows={rows} live={live} />
+          <Legend
+            right={
+              <span title={`${scraped} of ${rows.length} services are scraped by Prometheus; the rest have no history, only the live probe under Now`}>
+                {range.label} · times in UTC · {rows.length} services · {scraped} with history
+              </span>
+            }
+          />
+        </>
       )}
     </Card>
   );
 }
 
-function TimelineGrid({ q, history }: { q: HealthQuery; history: AvailabilityHistory }) {
+function TimelineGrid({ history, rows, live }: { history: AvailabilityHistory; rows: ServiceHistory[]; live: ReadonlyMap<string, Probe> }) {
   const { tick } = HISTORY_RANGES[history.range];
   const n = history.starts.length;
-  // Least available first, so the rows that need a look are the ones shown.
-  const sorted = [...history.series].sort((a, b) => (mean(a.values) ?? -1) - (mean(b.values) ?? -1) || a.job.localeCompare(b.job));
-  const rows = q.rows === "all" ? sorted : sorted.slice(0, ROWS);
+  const scraped = new Set(history.series.map((s) => s.job));
   const cols = { gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` };
 
   return (
-    <div className="mt-5 mb-4 min-w-0">
-      <div className="grid grid-cols-[9.5rem_minmax(0,1fr)] items-end gap-x-3 sm:grid-cols-[10.5rem_minmax(0,1fr)]">
+    // Every service is listed; the list scrolls inside the panel under a
+    // pinned time axis.
+    <div className="mt-5 mb-4 max-h-[26rem] min-w-0 overflow-y-auto pr-1 scrollbar-thin">
+      <div className={cn(ROW_COLS, "sticky top-0 z-10 items-end bg-white pb-2 dark:bg-slate-900")}>
         <span />
         <div className="grid gap-[3px]" style={cols}>
           {history.starts.map((s, i) => {
@@ -171,20 +192,27 @@ function TimelineGrid({ q, history }: { q: HealthQuery; history: AvailabilityHis
             );
           })}
         </div>
+        <span className="h-4 text-center text-[10px] font-semibold text-slate-500 dark:text-slate-400">Now</span>
       </div>
-      <ul className="mt-2 space-y-[9px]">
+      <ul className="space-y-[9px]">
         {rows.map((s) => {
           const avg = mean(s.values);
+          const isScraped = scraped.has(s.job);
+          const now = nowOf(s, live.get(s.job));
           return (
-            <li key={s.job} className="grid grid-cols-[9.5rem_minmax(0,1fr)] items-center gap-x-3 sm:grid-cols-[10.5rem_minmax(0,1fr)]">
-              <span className="truncate text-[12px] text-navy-950 dark:text-slate-200" title={`${s.job}${avg !== null ? ` · ${(avg * 100).toFixed(1)}% over the window` : ""}`}>
+            <li key={s.job} className={cn(ROW_COLS, "items-center")}>
+              <span
+                className="truncate text-[12px] text-navy-950 dark:text-slate-200"
+                title={`${s.job}${!isScraped ? " · not scraped by Prometheus, no history" : avg !== null ? ` · ${(avg * 100).toFixed(1)}% over the window` : ""}`}
+              >
                 {serviceDisplayName(s.job)}
               </span>
               <div className="grid gap-[3px]" style={cols}>
                 {s.values.map((v, i) => (
-                  <span key={i} className={cn("h-[17px] rounded-[3px]", CELL[cellOf(v)])} title={bucketTitle(s, i, history)} />
+                  <span key={i} className={cn("h-[17px] rounded-[3px]", CELL[cellOf(v)])} title={bucketTitle(s, i, history, isScraped)} />
                 ))}
               </div>
+              <span className={cn("h-[17px] rounded-[3px]", CELL[now.cell])} title={now.title} />
             </li>
           );
         })}

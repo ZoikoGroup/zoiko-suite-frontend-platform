@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { passCodeStep } from "./totp";
 
 // /admin/my-work/assigned-actions — My Work → Assigned Actions (ZS-MW-AA-002)
 // — against the live stack: identity-context-svc, tenant-svc,
@@ -27,6 +28,7 @@ async function signIn(browser: Browser, who: keyof typeof PEOPLE): Promise<Page>
   await page.fill("#email", PEOPLE[who].email);
   await page.fill("#password", PEOPLE[who].password);
   await page.click('button[type="submit"]');
+  await passCodeStep(page, PEOPLE[who].email);
   await page.waitForURL(/\/admin(\/|\?|$)/, { timeout: 60_000, waitUntil: "commit" });
   return page;
 }

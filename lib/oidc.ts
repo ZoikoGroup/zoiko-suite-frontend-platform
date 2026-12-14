@@ -19,7 +19,7 @@
 
 import crypto from "crypto";
 import { REQUEST_TIMEOUT_MS, serviceUrl } from "@/lib/api/config";
-import { resolveIdentity } from "@/lib/api/identity";
+import { identityProblemCode, resolveIdentity } from "@/lib/api/identity";
 import {
   DEMO_IDENTITY,
   encodeSession,
@@ -60,6 +60,18 @@ export function oidcConfig(): OidcConfig | null {
     clientSecret,
     tenantHint: process.env.ZOIKO_OIDC_TENANT_ID ?? process.env.ZOIKO_DEMO_TENANT_ID ?? demoTenant,
   };
+}
+
+/**
+ * The legal entity a person outside the console's account list acts in:
+ * ZOIKO_DEFAULT_LEGAL_ENTITY_ID, or the demo entity outside production (the
+ * same fallback the tenant hint uses). Production must set it: identity-
+ * context-svc refuses a session with no entity, so a person added through the
+ * console could otherwise never sign in.
+ */
+export function defaultLegalEntity(): string {
+  // || not ??: an empty variable means unset, as for ZOIKO_ADMIN_LEGAL_ENTITY_ID (lib/auth.ts).
+  return process.env.ZOIKO_DEFAULT_LEGAL_ENTITY_ID || (process.env.NODE_ENV === "production" ? "" : DEMO_IDENTITY.legalEntityId);
 }
 
 /**
@@ -113,6 +125,12 @@ export type LoginTransaction = {
    */
   pending?: string;
   csrf?: string;
+  /**
+   * Which second step the hosted login is on: "code" (the account has an
+   * authenticator) or "enrol" (it has none and the tenant requires one, so it
+   * is being set up inside the sign-in). Decides where the code is sent.
+   */
+  step?: "code" | "enrol";
 };
 
 function randomToken(bytes = 32): string {
@@ -311,21 +329,28 @@ export function readIdToken(
 
 export type EnvelopeResult =
   | { ok: true; envelopeJwt: string; sessionContextId?: string; expiresAt?: number }
-  | { ok: false; kind: "rejected" | "unavailable"; message: string };
+  | { ok: false; kind: "rejected" | "unavailable"; message: string; code?: string };
+
+/** identity-context-svc's refusals of a support grant at resolve (ended or expired). */
+export function isSupportGrantRefusal(code: string | undefined): boolean {
+  return code === "BREAK_GLASS_REQUIRED" || code === "BREAK_GLASS_EXPIRED";
+}
 
 /** Trade an access token for the signed identity envelope every service verifies. */
 export async function resolveEnvelope(
   accessToken: string,
   who: { principalId: string; tenantId: string; legalEntityId: string },
+  supportContextId?: string,
 ): Promise<EnvelopeResult> {
   const resolved = await resolveIdentity({
     request: { bearer_token: accessToken, legal_entity_id: who.legalEntityId, correlation_id: crypto.randomUUID() },
     callerIdentity: { principalId: who.principalId, tenantId: who.tenantId },
+    supportContextId,
   });
   if (!resolved.ok) {
     const status = resolved.error.status;
     const rejected = status !== undefined && status >= 400 && status < 500 && status !== 429;
-    return { ok: false, kind: rejected ? "rejected" : "unavailable", message: resolved.error.message };
+    return { ok: false, kind: rejected ? "rejected" : "unavailable", message: resolved.error.message, code: identityProblemCode(resolved.error) };
   }
   const claims = jwtPayload<{ exp?: number; session_trust_posture?: { session_context_id?: string } }>(
     resolved.data.envelope_jwt,
@@ -363,17 +388,17 @@ export async function sessionFromTokens(cfg: OidcConfig, tokens: TokenResponse, 
   }
 
   const known = findAccountByEmail(claims.email);
-  const legalEntityId = known?.legalEntityId ?? process.env.ZOIKO_DEFAULT_LEGAL_ENTITY_ID ?? "";
+  const legalEntityId = known?.legalEntityId ?? defaultLegalEntity();
   const envelope = await resolveEnvelope(tokens.access_token, {
     principalId: claims.sub,
     tenantId: claims.tenant_id,
     legalEntityId,
   });
   if (!envelope.ok) {
-    console.warn("[login] signed in, but the identity context could not be resolved", {
-      sub: claims.sub,
-      error: envelope.message,
-    });
+    // A plain string: the dev log file (.next/dev/logs) prints objects as {}.
+    console.warn(
+      `[login] signed in, but the identity context could not be resolved: sub=${claims.sub} entity=${legalEntityId || "(none)"} error=${envelope.message}`,
+    );
     return { ok: false, error: envelope.kind === "unavailable" ? "identity_unavailable" : "context_unresolved" };
   }
 
@@ -459,6 +484,77 @@ export function identityAnswering(now: number = Date.now()): Promise<boolean> {
   return run;
 }
 
+// ─── Session liveness ────────────────────────────────────────────────────────
+
+/**
+ * `live` — identity-context-svc says the session is still open. `ended` — it
+ * says the session is over (ended by an administrator, a risk escalation, a
+ * sign-out elsewhere, or the person is no longer active). `unknown` — it could
+ * not be asked, or it could not verify the envelope itself; the caller keeps
+ * the session and lets renewal decide, rather than signing people out over an
+ * outage.
+ */
+export type SessionLiveness = "live" | "ended" | "unknown";
+
+/** How long one answer stands for an envelope. Bounds how long an ended session keeps the console open. */
+const LIVENESS_TTL_MS = 10_000;
+
+type LivenessState = {
+  inflight: Map<string, Promise<SessionLiveness>>;
+  settled: Map<string, { answer: SessionLiveness; at: number }>;
+};
+
+const livenessState: LivenessState = ((globalThis as { __zoikoSessionLiveness?: LivenessState }).__zoikoSessionLiveness ??= {
+  inflight: new Map(),
+  settled: new Map(),
+});
+
+/**
+ * Whether the session behind this envelope is still open, from the relying
+ * party revocation check (POST /v1/context/session/introspect). A current
+ * envelope is not enough: ending a session revokes it at once, but the
+ * envelope keeps its five minutes. Asked once per envelope per 10 s and shared
+ * by concurrent callers, so a page load's many requests ask once.
+ */
+export function sessionLiveness(session: SessionPayload, now: number = Date.now()): Promise<SessionLiveness> {
+  const token = session.envelopeJwt;
+  if (!token) return Promise.resolve("unknown");
+  const key = crypto.createHash("sha256").update(token).digest("hex");
+
+  for (const [k, v] of livenessState.settled) if (now - v.at > LIVENESS_TTL_MS) livenessState.settled.delete(k);
+  const settled = livenessState.settled.get(key);
+  if (settled) return Promise.resolve(settled.answer);
+  const pending = livenessState.inflight.get(key);
+  if (pending) return pending;
+
+  const run = askSessionStatus(token)
+    .catch((): SessionLiveness => "unknown")
+    .then((answer) => {
+      livenessState.inflight.delete(key);
+      livenessState.settled.set(key, { answer, at: now });
+      return answer;
+    });
+  livenessState.inflight.set(key, run);
+  return run;
+}
+
+async function askSessionStatus(token: string): Promise<SessionLiveness> {
+  const res = await fetch(backchannel("/v1/context/session/introspect"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Correlation-ID": crypto.randomUUID() },
+    body: JSON.stringify({ token }),
+    cache: "no-store",
+    signal: AbortSignal.timeout(Math.max(REQUEST_TIMEOUT_MS, 2000)),
+  });
+  if (!res.ok) return "unknown";
+  const status = (await res.json()) as { active?: boolean; reason?: string };
+  if (status.active === true) return "live";
+  // An envelope identity cannot verify (a rotated signing key, say) says
+  // nothing about the login session behind it: renewal finds that out.
+  if (status.active === false && status.reason !== "INVALID_TOKEN") return "ended";
+  return "unknown";
+}
+
 /**
  * `ended` — the login session is over (logged out elsewhere, revoked, idle
  * past OIDC_REFRESH_IDLE_SECONDS, or past its absolute lifetime); the reader
@@ -539,11 +635,15 @@ async function performRenewal(session: SessionPayload, refreshToken: string): Pr
   // spent token and end the session.
   const rotated: SessionPayload = { ...session, refreshToken: tokens.data.refresh_token ?? refreshToken };
 
-  const envelope = await resolveEnvelope(tokens.data.access_token, {
-    principalId: session.principalId,
-    tenantId: session.tenantId,
-    legalEntityId: session.legalEntityId,
-  });
+  const who = { principalId: session.principalId, tenantId: session.tenantId, legalEntityId: session.legalEntityId };
+  let envelope = await resolveEnvelope(tokens.data.access_token, who, session.supportContextId);
+  if (!envelope.ok && session.supportContextId && isSupportGrantRefusal(envelope.code)) {
+    // The grant ended or expired: carry on under the person's own access.
+    delete rotated.supportContextId;
+    delete rotated.supportSubjectId;
+    delete rotated.supportSubjectName;
+    envelope = await resolveEnvelope(tokens.data.access_token, who);
+  }
   if (!envelope.ok) {
     if (envelope.kind === "rejected") {
       console.warn("[session] envelope could not be re-resolved; the session has ended", {
@@ -600,6 +700,8 @@ export async function endOidcSession(cfg: OidcConfig, session: SessionPayload): 
 export function resetRenewalStateForTests(): void {
   renewalState.inflight.clear();
   renewalState.settled.clear();
+  livenessState.inflight.clear();
+  livenessState.settled.clear();
 }
 
 function stripTrailingSlash(url: string): string {

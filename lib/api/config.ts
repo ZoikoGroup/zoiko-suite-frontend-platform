@@ -25,8 +25,9 @@ const DEFAULTS = {
   // They were moved to 8181/8180 to dodge reconciliationIntel (8137) and
   // complianceRiskScoring (8136) further down — but nothing listens on
   // 8180/8181, so both Domain 1 pages read "unreachable" against a backend
-  // that was up. The two Domain 8 defaults still share these ports; whichever
-  // of a pair is not running locally needs its ZOIKO_*_URL override.
+  // that was up. Since 8 Dec 2026 the two Domain 8 defaults use the host ports
+  // the backend compose publishes for them (8177, 8193), so no pair shares a
+  // port (lib/api/domain-health.test.ts).
   accessControl:              "http://127.0.0.1:8137",  // access-control-svc
   delegatedAuthority:         "http://127.0.0.1:8136",  // delegated-authority-svc
   documentVault:              "http://127.0.0.1:8094",  // document-vault-svc
@@ -62,7 +63,10 @@ const DEFAULTS = {
   orgStructure:               "http://127.0.0.1:8116",  // org-structure-svc
   offboardingSeverance:       "http://127.0.0.1:8117",  // offboarding-severance-svc
   workforceCompliance:        "http://127.0.0.1:8118",  // workforce-compliance-svc
-  workforceConsole:           "http://127.0.0.1:8193",  // workforce-console-svc
+  // Host 8193 is reconciliation-intelligence-svc's in the backend compose
+  // ("8193:8137"), so the console takes the free host port 8206. The backend
+  // compose entry for workforce-console-svc must publish "8206:8193" to match.
+  workforceConsole:           "http://127.0.0.1:8206",  // workforce-console-svc
   // Compose publishes performance-review-svc on 8139. (8182 is
   // reconciliation-engine-svc there, so this must not point at it.)
   performanceReview:          "http://127.0.0.1:8139",  // performance-review-svc
@@ -86,18 +90,21 @@ const DEFAULTS = {
   vatGst:                     "http://127.0.0.1:8127",  // vat-gst-svc
   corporateTax:               "http://127.0.0.1:8128",  // corporate-tax-svc
   withholdingTax:             "http://127.0.0.1:8202",  // withholding-tax-svc (compose host 8202 -> container 8129; host 8129 is purchase-order-svc)
-  filingPreparation:          "http://127.0.0.1:8130",  // filing-preparation-svc
+  // 8176 is what the backend compose publishes; 8130 is evidence-requirements-svc's.
+  filingPreparation:          "http://127.0.0.1:8176",  // filing-preparation-svc
   evidence:                   "http://127.0.0.1:8130",  // evidence-requirements-svc (same host)
   evidenceManifest:           "http://127.0.0.1:8095",  // evidence-manifest-svc
   filingTracker:              "http://127.0.0.1:8204",  // filing-tracker-svc (compose maps 8204 -> 8131)
   complianceStatus:           "http://127.0.0.1:8152",  // compliance-status-svc
-  exceptionEscalation:        "http://127.0.0.1:8133",  // exception-escalation-svc
+  // Host 8205 -> container 8133 in the backend compose; host 8133 is notification-svc's.
+  exceptionEscalation:        "http://127.0.0.1:8205",  // exception-escalation-svc
 
   // ── BLOCK 8 · Intelligence & Reporting ──────────────────────────────────
   anomalyDetection:           "http://127.0.0.1:8153",  // anomaly-detection-svc
-  forecasting:                "http://127.0.0.1:8135",  // forecasting-svc
-  complianceRiskScoring:      "http://127.0.0.1:8136",  // compliance-risk-scoring-svc
-  reconciliationIntel:        "http://127.0.0.1:8137",  // reconciliation-intelligence-svc
+  forecasting:                "http://127.0.0.1:8191",  // forecasting-svc (compose host 8191 -> container 8135; host 8135 is vendor-due-diligence-svc)
+  complianceRiskScoring:      "http://127.0.0.1:8177",  // compliance-risk-scoring-svc
+  // Host 8193 -> container 8137 in the backend compose; host 8137 is access-control-svc's.
+  reconciliationIntel:        "http://127.0.0.1:8193",  // reconciliation-intelligence-svc
   reportingOrchestration:     "http://127.0.0.1:8194",  // reporting-orchestration-svc (compose host port; container 8138)
   decisionSupport:            "http://127.0.0.1:8154",  // decision-support-svc
   migrationIntegrity:         "http://127.0.0.1:8195",  // migration-integrity-svc (compose host port; container 8139, since 8139 is performance-review-svc)
@@ -126,7 +133,7 @@ const DEFAULTS = {
   // ── Integration & Intelligence Aliases ──────────────────────────────────
   connectivityApiBridge:      "http://127.0.0.1:8144",  // connectivity-api-bridge-svc
   esignatureIntegration:      "http://127.0.0.1:8200",  // esignature-integration-svc
-  reconciliationIntelligence: "http://127.0.0.1:8137",  // reconciliation-intelligence-svc
+  reconciliationIntelligence: "http://127.0.0.1:8193",  // reconciliation-intelligence-svc
 
   // ── Additional Domain Services ──────────────────────────────────────────
   // jurisdiction-rules-svc, notification-svc, search-indexer-svc and

@@ -1,11 +1,10 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Activity, AlertTriangle, ArrowRight, Check, Layers, RadioTower, ServerCrash } from "lucide-react";
+import { AlertTriangle, Check, Layers, ServerCrash } from "lucide-react";
 import { Card } from "@/components/ui";
 import { cn } from "@/lib/utils";
-import { PROBE_TIMEOUT_MS, type DomainReading, type DomainState } from "@/lib/api/domain-health";
-import { PROMETHEUS_URL, type FiringAlert, type PromResult } from "@/lib/api/prometheus";
+import type { DomainReading, DomainState } from "@/lib/api/domain-health";
 import { href, utcTime, type HealthQuery } from "./state";
 
 export const STATE_VIEW: Record<DomainState, { label: string; tone: "success" | "warning" | "danger" | "neutral" }> = {
@@ -18,107 +17,27 @@ export const STATE_VIEW: Record<DomainState, { label: string; tone: "success" | 
 // ── source banner ────────────────────────────────────────────────────────────
 
 /**
- * Says where every figure on the page comes from. Amber when part of it could
- * not be read — the readiness probes still run, history and alerts do not.
+ * Shown only when Prometheus history could not be read: the readiness probes
+ * still run, the timeline does not. When everything loads it renders nothing.
  */
-export function SourceBanner({
-  q,
-  checkedAt,
-  historyError,
-  alertsError,
-}: {
-  q: HealthQuery;
-  checkedAt: string;
-  historyError: string | null;
-  alertsError: string | null;
-}) {
-  const offline = historyError ?? alertsError;
+export function SourceBanner({ checkedAt, historyError }: { checkedAt: string; historyError: string | null }) {
+  const offline = historyError;
+  if (!offline) return null;
   return (
-    <div
-      className={cn(
-        "flex flex-col gap-3 rounded-xl border px-4 py-3 sm:flex-row sm:items-center sm:gap-4",
-        offline
-          ? "border-amber-200 bg-amber-50/80 dark:border-amber-500/30 dark:bg-amber-500/10"
-          : "border-emerald-200 bg-emerald-50/60 dark:border-emerald-500/30 dark:bg-emerald-500/10",
-      )}
-    >
-      <span
-        className={cn(
-          "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg",
-          offline ? "bg-amber-100 text-amber-600 dark:bg-amber-500/20 dark:text-amber-300" : "bg-emerald-100 text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-300",
-        )}
-      >
-        {offline ? <AlertTriangle className="h-[18px] w-[18px]" /> : <RadioTower className="h-[18px] w-[18px]" />}
+    <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 sm:flex-row sm:items-center sm:gap-4 dark:border-amber-500/30 dark:bg-amber-500/10">
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-100 text-amber-600 dark:bg-amber-500/20 dark:text-amber-300">
+        <AlertTriangle className="h-[18px] w-[18px]" />
       </span>
       <div className="min-w-0 flex-1">
-        <p className={cn("text-[13px] font-semibold", offline ? "text-amber-950 dark:text-amber-100" : "text-emerald-950 dark:text-emerald-100")}>
-          {offline ? "Availability history is not connected" : "Live health data is connected"}
-        </p>
-        <p className={cn("mt-0.5 text-[11.5px] leading-snug", offline ? "text-amber-900/80 dark:text-amber-200/80" : "text-emerald-900/75 dark:text-emerald-200/80")}>
-          {offline
-            ? `${offline}. Readiness below is still probed live on /readyz (${utcTime(checkedAt)}); the timeline and incidents need Prometheus.`
-            : `Readiness probed live on every service's /readyz at ${utcTime(checkedAt)}. Timeline and incidents read from Prometheus scrapes and alert rules.`}
+        <p className="text-[13px] font-semibold text-amber-950 dark:text-amber-100">Availability history is not connected</p>
+        <p className="mt-0.5 text-[11.5px] leading-snug text-amber-900/80 dark:text-amber-200/80">
+          {`${offline}. Readiness below is still probed live on /readyz (${utcTime(checkedAt)}); the timeline needs Prometheus.`}
         </p>
       </div>
-      <div className="flex shrink-0 items-center gap-4">
-        <span
-          className={cn(
-            "rounded-full border px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wider",
-            offline ? "border-amber-400 text-amber-800 dark:text-amber-300" : "border-emerald-400 text-emerald-800 dark:text-emerald-300",
-          )}
-        >
-          {offline ? "Partial data" : "Live data"}
-        </span>
-        <Link
-          href={href(q, { diag: q.diag ? undefined : "1" })}
-          scroll={false}
-          className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] font-semibold text-navy-900 hover:underline dark:text-slate-200"
-        >
-          {q.diag ? "Hide diagnostics" : "Integration diagnostics"}
-          <ArrowRight className="h-3.5 w-3.5" />
-        </Link>
-      </div>
+      <span className="shrink-0 rounded-full border border-amber-400 px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+        Partial data
+      </span>
     </div>
-  );
-}
-
-/** What was asked of whom, and what came back — for whoever has to fix the wiring. */
-export function Diagnostics({
-  domains,
-  history,
-  alerts,
-}: {
-  domains: DomainReading[];
-  history: PromResult<unknown>;
-  alerts: PromResult<FiringAlert[]>;
-}) {
-  const probes = domains.flatMap((d) => d.probes);
-  const addresses = new Set(probes.filter((p) => p.url).map((p) => p.url));
-  const shared = [...new Map(probes.filter((p) => p.sharedWith.length).map((p) => [p.url, [p.service, ...p.sharedWith].sort().join(" · ")])).values()];
-  const unconnected = [...new Set(probes.filter((p) => p.state === "unconfigured").map((p) => p.service))];
-  const rows: [string, ReactNode][] = [
-    ["Readiness probes", `${addresses.size} addresses for ${new Set(probes.filter((p) => p.url).map((p) => p.service)).size} services, ${PROBE_TIMEOUT_MS / 1000} s timeout each`],
-    ["Prometheus", PROMETHEUS_URL],
-    ["History (query_range)", history.ok ? "Answered" : history.error],
-    ["Alerts (/api/v1/alerts)", alerts.ok ? `Answered · ${alerts.data.length} active` : alerts.error],
-    ["Shared addresses", shared.length ? shared.join("; ") : "None"],
-    ["No probe address", unconnected.length ? unconnected.join(", ") : "None"],
-  ];
-  return (
-    <Card className="px-5 py-4">
-      <dl className="grid grid-cols-1 gap-x-8 gap-y-2 text-[12px] md:grid-cols-2">
-        {rows.map(([k, v]) => (
-          <div key={k} className="flex min-w-0 gap-3">
-            <dt className="w-40 shrink-0 font-semibold text-navy-950 dark:text-slate-200">{k}</dt>
-            <dd className="min-w-0 break-words text-slate-600 dark:text-slate-400">{v}</dd>
-          </div>
-        ))}
-      </dl>
-      <p className="mt-3 text-[11.5px] text-slate-500 dark:text-slate-400">
-        Set <code className="font-mono">ZOIKO_PROMETHEUS_URL</code> to point at another Prometheus. A shared address answers for every service on it,
-        so a ready answer there cannot say which one replied.
-      </p>
-    </Card>
   );
 }
 
@@ -169,48 +88,50 @@ function HealthKpi({
   );
 }
 
-export function HealthKpis({ q, domains, alerts }: { q: HealthQuery; domains: DomainReading[]; alerts: PromResult<FiringAlert[]> }) {
+export function HealthKpis({ q, domains }: { q: HealthQuery; domains: DomainReading[] }) {
   const count = (s: DomainState) => domains.filter((d) => d.state === s).length;
   const monitored = domains.length - count("unmonitored");
   const probes = domains.flatMap((d) => d.probes);
   const services = new Set(probes.map((p) => p.service)).size;
   const probed = new Set(probes.filter((p) => p.state !== "unconfigured").map((p) => p.service)).size;
+  // Running = the live probe answered ready, the same test as the registry.
+  const running = new Set(probes.filter((p) => p.state === "ready").map((p) => p.service)).size;
   const operational = count("operational");
   const degraded = count("degraded");
-  const unavailable = count("unavailable");
-  const firing = alerts.ok ? alerts.data.filter((a) => a.state === "firing") : [];
-  const critical = firing.filter((a) => a.priority === "P1").length;
+  const down = probed - running;
   const filter = (status: DomainState) => href(q, { status: q.status === status ? undefined : status, domains: "all" });
 
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
       <HealthKpi
         label="Domains monitored"
         value={monitored}
         icon={Layers}
         tone="navy"
         helper={
-          <>
-            <span className="font-semibold text-navy-950 dark:text-slate-200">Coverage:</span> {probed}/{services} services
-          </>
+          <span title={`${probed} of ${services} services have a probe address; ${services - probed} are not connected`}>
+            <span className="font-semibold text-navy-950 dark:text-slate-200">Running:</span> {running}/{probed} services
+          </span>
         }
       />
-      <HealthKpi label="Operational" value={operational} icon={Check} tone="green" helper="All services ready" href={filter("operational")} />
-      <HealthKpi label="Degraded" value={degraded} icon={AlertTriangle} tone="amber" helper="Reduced availability" href={filter("degraded")} />
+      <HealthKpi label="Domains operational" value={operational} icon={Check} tone="green" helper="All services ready" href={filter("operational")} />
+      <HealthKpi label="Domains degraded" value={degraded} icon={AlertTriangle} tone="amber" helper="Reduced availability" href={filter("degraded")} />
+      {/* Counts services, not domains: probed services whose live probe did not answer ready. */}
       <HealthKpi
-        label="Unavailable"
-        value={unavailable}
-        icon={ServerCrash}
-        tone="red"
-        helper={unavailable > 0 ? "Immediate action" : "No domain down"}
-        href={filter("unavailable")}
-      />
-      <HealthKpi
-        label="Active incidents"
-        value={alerts.ok ? firing.length : "—"}
-        icon={Activity}
-        tone={alerts.ok ? (critical > 0 ? "red" : firing.length > 0 ? "amber" : "green") : "neutral"}
-        helper={alerts.ok ? `${critical} critical • ${firing.length - critical} elevated` : "Prometheus offline"}
+        label="Services not available"
+        value={
+          down > 0 ? (
+            <>
+              {down}
+              <span className="text-[18px] font-semibold text-slate-400 dark:text-slate-500">/{probed}</span>
+            </>
+          ) : (
+            <span className="text-emerald-600 dark:text-emerald-400">All running</span>
+          )
+        }
+        icon={down > 0 ? ServerCrash : Check}
+        tone={down > 0 ? "red" : "green"}
+        helper={down > 0 ? "Immediate action" : `${probed}/${probed} services ready`}
       />
     </div>
   );

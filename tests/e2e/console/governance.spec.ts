@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "./fixtures";
+import { passCodeStep } from "./totp";
 
 // Governance Log console (/admin/governance) against the live local stack.
 //
@@ -117,6 +118,7 @@ async function signInConsole(page: import("@playwright/test").Page): Promise<voi
   await page.fill("#email", ADMIN.email);
   await page.fill("#password", ADMIN.password);
   await page.click('button[type="submit"]');
+  await passCodeStep(page, ADMIN.email);
   await page.waitForURL(/\/admin(\/|\?|$)/, { timeout: 60_000, waitUntil: "commit" });
 }
 

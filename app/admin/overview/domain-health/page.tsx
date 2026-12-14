@@ -1,16 +1,13 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-import { Clock, Download, Plus } from "lucide-react";
+import { Clock, Download } from "lucide-react";
 import { Breadcrumbs } from "@/components/admin/shared/Breadcrumbs";
 import { FilterSelect } from "@/components/admin/console/FilterSelect";
 import { readDomainHealth } from "@/lib/api/domain-health";
-import { HISTORY_RANGES, activeAlerts, availabilityHistory } from "@/lib/api/prometheus";
-import { Diagnostics, HealthKpis, SourceBanner } from "@/components/admin/overview/health/overview";
+import { HISTORY_RANGES, availabilityHistory } from "@/lib/api/prometheus";
+import { HealthKpis, SourceBanner } from "@/components/admin/overview/health/overview";
 import { AvailabilityTimeline } from "@/components/admin/overview/health/timeline";
-import { IncidentsPanel } from "@/components/admin/overview/health/incidents";
 import { DependencyInspector, DomainRegistry, selectedDomain } from "@/components/admin/overview/health/registry";
-import { IncidentPanel } from "@/components/admin/overview/health/incident";
-import { BASE, carried, href, queryOf, utcTime } from "@/components/admin/overview/health/state";
+import { BASE, carried, queryOf, utcTime } from "@/components/admin/overview/health/state";
 
 export const metadata: Metadata = {
   title: "Domain Health | Zoiko Suite",
@@ -27,16 +24,11 @@ export default async function DomainHealthPage({
 }) {
   const q = queryOf(await searchParams);
 
-  // Readiness is probed live; history and alerts are Prometheus's. Each part
-  // that cannot be read says so where it would have been shown.
-  const [{ domains, checkedAt }, history, alerts] = await Promise.all([
-    readDomainHealth(),
-    availabilityHistory(q.range),
-    activeAlerts(),
-  ]);
+  // Readiness is probed live; history is Prometheus's. If history cannot be
+  // read, the banner and the timeline say so.
+  const [{ domains, checkedAt }, history] = await Promise.all([readDomainHealth(), availabilityHistory(q.range)]);
 
   const selected = selectedDomain(q, domains);
-  const incidentDomain = q.incident ? (domains.find((d) => d.key === q.incident) ?? selected) : undefined;
 
   return (
     <div className="space-y-4">
@@ -71,42 +63,28 @@ export default async function DomainHealthPage({
               <Download className="h-4 w-4" />
               Export
             </a>
-            <Link
-              href={href(q, { incident: q.incident ? undefined : (selected?.key ?? domains[0]?.key) })}
-              scroll={false}
-              className="inline-flex h-[38px] items-center gap-2 rounded-lg bg-gold-500 px-4 text-[14px] font-semibold text-white shadow-sm shadow-gold-600/25 transition-colors hover:bg-gold-600"
-            >
-              <Plus className="h-4 w-4" />
-              Create incident
-            </Link>
           </div>
         </div>
       </header>
 
-      <SourceBanner q={q} checkedAt={checkedAt} historyError={history.ok ? null : history.error} alertsError={alerts.ok ? null : alerts.error} />
-      {q.diag && <Diagnostics domains={domains} history={history} alerts={alerts} />}
+      <SourceBanner checkedAt={checkedAt} historyError={history.ok ? null : history.error} />
 
-      {incidentDomain && <IncidentPanel q={q} domains={domains} domain={incidentDomain} alerts={alerts} checkedAt={checkedAt} />}
+      <HealthKpis q={q} domains={domains} />
 
-      <HealthKpis q={q} domains={domains} alerts={alerts} />
-
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.58fr)_minmax(0,1fr)]">
-        <AvailabilityTimeline q={q} history={history} />
-        <IncidentsPanel q={q} alerts={alerts} />
-      </div>
+      <AvailabilityTimeline q={q} history={history} domains={domains} />
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.48fr)_minmax(0,1fr)]">
         <DomainRegistry q={q} domains={domains} selected={selected?.key} />
         {/* As tall as the registry beside it; a long dependency list scrolls inside. */}
         <div className="relative min-h-[26rem]">
           <div className="xl:absolute xl:inset-0">
-            <DependencyInspector q={q} domain={selected} />
+            <DependencyInspector domain={selected} />
           </div>
         </div>
       </div>
 
       <p className="pt-1 text-right text-[11.5px] text-slate-500 dark:text-slate-400">
-        ZoikoSuite • Domain Health • readiness probed live at {utcTime(checkedAt)} • history and alerts from Prometheus
+        ZoikoSuite • Domain Health • readiness probed live at {utcTime(checkedAt)} • history from Prometheus
       </p>
     </div>
   );
