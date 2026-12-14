@@ -75,6 +75,9 @@ const PURPOSE = {
   rotation: "SECRET_ROTATION",
 } as const;
 
+/** Every secret type the console shows. The register reads the vault one type
+ *  at a time, so a type missing here is a secret missing from the page. The
+ *  last three are the types the vault's sign and use routes work with. */
 export const SECRET_CLASSES = [
   "DATABASE_CREDENTIAL",
   "INTEGRATION_TOKEN",
@@ -84,6 +87,9 @@ export const SECRET_CLASSES = [
   "ENCRYPTION_MATERIAL_REFERENCE",
   "API_SIGNING_SECRET",
   "SERVICE_TO_SERVICE_TRUST_MATERIAL",
+  "WEBHOOK_SIGNING",
+  "PROVIDER_CREDENTIAL",
+  "CALLBACK_SECRET",
 ] as const;
 
 /** The four the service validates against when data_classification is supplied.
@@ -130,6 +136,8 @@ export type SecretPolicyVersion = {
   version_status: "DRAFT" | "ACTIVE" | "SUPERSEDED" | "RETIRED" | string;
   created_at: string;
   created_by_principal_id: string;
+  /** API-3 optimistic-concurrency version; sent back as If-Match "v<n>". */
+  record_version?: number;
 };
 
 export type ApplicableSecretPolicyVersion = SecretPolicyVersion & {
@@ -152,6 +160,8 @@ export type SecretLease = {
   revoked_at: string | null;
   correlation_id: string;
   created_at: string;
+  /** API-3 optimistic-concurrency version; sent back as If-Match "v<n>". */
+  record_version?: number;
 };
 
 export type SecretAuditEntry = {
@@ -221,6 +231,16 @@ export async function createSecretPolicy(
   );
 }
 
+/** Who is reading: a full identity, or (legacy callers) only a tenant. Every
+ *  vault read is authorized against the principal, so pass the identity. */
+export type Caller = string | Identity;
+const callerIdentity = (caller: Caller): Identity => (typeof caller === "string" ? { tenantId: caller } : caller);
+
+/** If-Match for an API-3 mutation: the version as last read. */
+function ifMatch(version: number | undefined): Record<string, string> | undefined {
+  return version && version > 0 ? { "If-Match": `"v${version}"` } : undefined;
+}
+
 /**
  * The ACTIVE versions of a secret class applying to a scope, most-specific first.
  *
@@ -234,6 +254,9 @@ export async function listApplicableSecretPolicyVersions(scope: {
   legalEntityId?: string;
   /** The caller's own verified tenant. A global-only read still has a caller. */
   callerTenantId: string;
+  /** The reader. Every vault read is authorized (SECRET_POLICY_LIST), so it
+   *  needs a principal, not only a tenant. */
+  caller?: Identity;
 }): Promise<ApiResult<ApplicableSecretPolicyVersion[]>> {
   const result = await apiGet<ApplicableSecretPolicyVersion[]>(
     "secretVault",
@@ -244,7 +267,7 @@ export async function listApplicableSecretPolicyVersions(scope: {
         tenant_id: scope.tenantId,
         legal_entity_id: scope.legalEntityId,
       },
-      identity: { tenantId: scope.callerTenantId },
+      identity: scope.caller ?? { tenantId: scope.callerTenantId },
     },
   );
 
@@ -264,12 +287,12 @@ export async function listApplicableSecretPolicyVersions(scope: {
 /** Every version of one secret policy, whatever its status. */
 export async function listSecretPolicyVersions(
   secretPolicyId: string,
-  callerTenantId: string,
+  caller: Caller,
 ): Promise<ApiResult<SecretPolicyVersion[]>> {
   const result = await apiGet<SecretPolicyVersion[]>(
     "secretVault",
     `/v1/secret-policies/${encodeURIComponent(secretPolicyId)}/versions`,
-    { identity: { tenantId: callerTenantId } },
+    { identity: callerIdentity(caller) },
   );
 
   if (!result.ok) return result;
@@ -340,7 +363,21 @@ export async function activateSecretPolicyVersion(input: {
   versionId: string;
   principalId: string;
   callerTenantId: string;
+  /** The version's record_version as last read. Omitted, it is read now. The
+   *  service refuses an activation without If-Match (428, API-3). */
+  recordVersion?: number;
 }): Promise<ApiWriteResult<ActivatedVersion>> {
+  let version = input.recordVersion;
+  if (version === undefined) {
+    const history = await listSecretPolicyVersions(input.secretPolicyId, {
+      principalId: input.principalId,
+      tenantId: input.callerTenantId,
+    });
+    if (!history.ok) return { ok: false, error: history.error };
+    const row = history.data.find((v) => v.secret_policy_version_id === input.versionId);
+    if (!row) return { ok: false, error: { kind: "http", status: 404, message: "secret_policy_version_not_found" } };
+    version = row.record_version;
+  }
   return apiPost<ActivatedVersion>(
     "secretVault",
     `/v1/secret-policies/${encodeURIComponent(
@@ -350,6 +387,7 @@ export async function activateSecretPolicyVersion(input: {
     {
       identity: { principalId: input.principalId, tenantId: input.callerTenantId },
       purposeContext: PURPOSE.policyAdministration,
+      extraHeaders: ifMatch(version),
     },
   );
 }
@@ -446,6 +484,8 @@ export type BrokerResult = {
 export async function brokerSecret(input: {
   secretPath: string;
   requestId: string;
+  /** The signed-in caller, never a name typed into a form: it is sent as both
+   *  requested_by_principal_id and X-Principal-Id. */
   principalId: string;
   tenantId?: string;
   legalEntityId?: string;
@@ -487,7 +527,7 @@ export type LeaseFilters = {
 
 /** Lease records matching the filters. */
 export async function listLeases(
-  callerTenantId: string,
+  caller: Caller,
   filters: LeaseFilters = {},
 ): Promise<ApiResult<SecretLease[]>> {
   const result = await apiGet<SecretLease[]>("secretVault", "/v1/secrets/leases", {
@@ -503,7 +543,7 @@ export async function listLeases(
     // The tenant filter used to be optional on the service side, so omitting it
     // listed every tenant's live leases. It is now the verified scope, and a
     // tenant_id naming a different one is refused.
-    identity: { tenantId: callerTenantId },
+    identity: callerIdentity(caller),
   });
 
   if (!result.ok) return result;
@@ -521,12 +561,12 @@ export async function listLeases(
 
 export async function getLease(
   leaseId: string,
-  callerTenantId: string,
+  caller: Caller,
 ): Promise<ApiResult<SecretLease>> {
   return apiGet<SecretLease>(
     "secretVault",
     `/v1/secrets/leases/${encodeURIComponent(leaseId)}`,
-    { identity: { tenantId: callerTenantId } },
+    { identity: callerIdentity(caller) },
   );
 }
 
@@ -545,12 +585,21 @@ export type RevokedLease = SecretLease & { transitioned: boolean };
 export async function revokeLease(
   leaseId: string,
   identity: CallerIdentity,
+  /** The lease's record_version as last read. Omitted, it is read now. The
+   *  service refuses a revoke without If-Match (428, API-3). */
+  recordVersion?: number,
 ): Promise<ApiWriteResult<RevokedLease>> {
+  let version = recordVersion;
+  if (version === undefined) {
+    const current = await getLease(leaseId, identity);
+    if (!current.ok) return { ok: false, error: current.error };
+    version = current.data.record_version;
+  }
   return apiPost<RevokedLease>(
     "secretVault",
     `/v1/secrets/leases/${encodeURIComponent(leaseId)}/revoke`,
     {},
-    { identity, purposeContext: PURPOSE.leaseRevocation },
+    { identity, purposeContext: PURPOSE.leaseRevocation, extraHeaders: ifMatch(version) },
   );
 }
 
@@ -567,7 +616,7 @@ export type AuditFilters = {
 /** The append-only access audit log. Every request, grant, denial, revocation,
  *  and rotation — denials included, which is what makes it evidence. */
 export async function listSecretAudit(
-  callerTenantId: string,
+  caller: Caller,
   filters: AuditFilters = {},
 ): Promise<ApiResult<SecretAuditEntry[]>> {
   const result = await apiGet<SecretAuditEntry[]>("secretVault", "/v1/secrets/audit", {
@@ -582,7 +631,7 @@ export async function listSecretAudit(
     },
     // The service's audit filter had no tenant field at all, so this log was
     // readable across every tenant. It is now scoped to the verified header.
-    identity: { tenantId: callerTenantId },
+    identity: callerIdentity(caller),
   });
 
   if (!result.ok) return result;
@@ -593,6 +642,44 @@ export async function listSecretAudit(
         kind: "malformed",
         message: "secret-vault-integration-svc returned a non-array audit list",
       },
+    };
+  }
+  return { ok: true, data: result.data };
+}
+
+// ─── Break-glass register ────────────────────────────────────────────────────
+
+/** A time-boxed, evidence-backed window that makes emergency retrieval of one
+ *  path possible. Holds no material. Status: ACTIVE | REVOKED | EXPIRED. */
+export type SharedSecretException = {
+  exception_id: string;
+  secret_path: string;
+  reason: string;
+  evidence_reference: string;
+  approved_by_principal_id: string;
+  tenant_id: string | null;
+  expires_at: string;
+  status: "ACTIVE" | "REVOKED" | "EXPIRED" | string;
+  created_at: string;
+  revoked_at: string | null;
+  revoked_by: string | null;
+};
+
+/** The break-glass register. Needs the SECRET_EXCEPTION_LIST action, so a 403
+ *  here means the reader's role does not see it, not that it is empty. */
+export async function listSharedSecretExceptions(
+  identity: Identity & { principalId: string; tenantId: string },
+  filters: { status?: string; secretPath?: string } = {},
+): Promise<ApiResult<SharedSecretException[]>> {
+  const result = await apiGet<SharedSecretException[]>("secretVault", "/v1/shared-secret-exceptions", {
+    query: { status: filters.status, secret_path: filters.secretPath },
+    identity,
+  });
+  if (!result.ok) return result;
+  if (!Array.isArray(result.data)) {
+    return {
+      ok: false,
+      error: { kind: "malformed", message: "secret-vault-integration-svc returned a non-array exception list" },
     };
   }
   return { ok: true, data: result.data };

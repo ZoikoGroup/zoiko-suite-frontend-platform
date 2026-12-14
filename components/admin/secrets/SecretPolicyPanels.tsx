@@ -5,7 +5,7 @@ import { PanelEmptyState, CopyableId } from "@/components/admin/shared";
 import { CELL, HEAD } from "@/components/admin/shared/form";
 import { cn } from "@/lib/utils";
 import { formatDate, formatDateTime } from "@/lib/format";
-import { SESSION_COOKIE, decodeSession } from "@/lib/auth";
+import { SESSION_COOKIE, decodeSession, toIdentity } from "@/lib/auth";
 import {
   listApplicableSecretPolicyVersions,
   listSecretPolicyVersions,
@@ -80,6 +80,7 @@ export async function ApplicableSecretPolicyPanel({
   const result = await listApplicableSecretPolicyVersions({
     secretClass,
     tenantId: scope === "global" ? undefined : session.tenantId,
+    caller: toIdentity(session),
     legalEntityId: scope === "entity" ? session.legalEntityId : undefined,
     // A global-only read still has to say who is asking.
     callerTenantId: session.tenantId,
@@ -198,7 +199,7 @@ export async function SecretVersionHistoryPanel({
     );
   }
 
-  const result = await listSecretPolicyVersions(secretPolicyId, session.tenantId);
+  const result = await listSecretPolicyVersions(secretPolicyId, toIdentity(session));
 
   if (!result.ok) {
     if (result.error.status === 404) {

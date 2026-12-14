@@ -59,6 +59,11 @@ export type RoleDefinition = {
   correlation_id: string;
   created_at: string;
   updated_at: string;
+  /** Set on a role created from a ZoikoSuite role template (its provenance). */
+  template_code?: string;
+  template_version?: number;
+  /** Optimistic-concurrency token (API-3): sent back as If-Match on a change. */
+  record_version?: number;
 };
 
 export type PermissionBundleDef = {
@@ -73,7 +78,22 @@ export type PermissionBundleDef = {
   correlation_id: string;
   created_at: string;
   updated_at: string;
+  /** Set on the one bundle a role template manages: it changes only by a template upgrade. */
+  template_code?: string;
+  template_version?: number;
+  /** Optimistic-concurrency token (API-3): sent back as If-Match on a change. */
+  record_version?: number;
 };
+
+/**
+ * The If-Match header for a record version, in the service's ETag form ("v3").
+ * Since API-3 a change to an existing role or bundle without it is refused
+ * (428), and with a stale one is refused (412) instead of overwriting
+ * somebody else's change.
+ */
+function ifMatch(version: number | undefined): Record<string, string> | undefined {
+  return version === undefined ? undefined : { "If-Match": `"v${version}"` };
+}
 
 const SERVICE = "accessControl" as const;
 const BASE = "/v1/role-definitions";
@@ -244,6 +264,8 @@ export type UpdateRoleInput = {
   /** Omit to leave the status alone. Supplying a different one is what
    *  propagates to authorization-svc's active_flag. */
   status?: RoleStatus;
+  /** The role's record_version as read (If-Match). */
+  expectedVersion?: number;
 };
 
 /**
@@ -269,7 +291,7 @@ export async function updateRoleDefinition(
     SERVICE,
     `${BASE}/${encodeURIComponent(input.roleDefinitionId)}`,
     body,
-    { identity: input.identity },
+    { identity: input.identity, extraHeaders: ifMatch(input.expectedVersion) },
   );
 }
 
@@ -320,6 +342,8 @@ export type UpdateBundleInput = {
    *  authorization-svc's retire/reactivate endpoints before it is recorded. */
   activeFlag?: boolean;
   correlationId?: string;
+  /** The bundle's record_version as read (If-Match). */
+  expectedVersion?: number;
 };
 
 /**
@@ -348,7 +372,7 @@ export async function updatePermissionBundle(
     SERVICE,
     `${BASE}/${encodeURIComponent(input.roleDefinitionId)}/permission-bundles/${encodeURIComponent(input.bundleId)}`,
     body,
-    { identity: input.identity },
+    { identity: input.identity, extraHeaders: ifMatch(input.expectedVersion) },
   );
 }
 
@@ -358,6 +382,8 @@ export type DetachBundleInput = {
   roleDefinitionId: string;
   bundleId: string;
   correlationId?: string;
+  /** The bundle's record_version as read (If-Match). */
+  expectedVersion?: number;
 };
 
 /**
@@ -381,6 +407,7 @@ export async function detachPermissionBundle(
     `${BASE}/${encodeURIComponent(input.roleDefinitionId)}/permission-bundles/${encodeURIComponent(input.bundleId)}`,
     {
       identity: input.identity,
+      extraHeaders: ifMatch(input.expectedVersion),
       query: {
         legal_entity_id: input.legalEntityId,
         correlation_id: input.correlationId,
@@ -447,6 +474,21 @@ export function explainAccessControlError(message: string): string {
   if (message.includes("invalid_scope_type")) {
     return "The scope filter must be LEGAL_ENTITY or TENANT.";
   }
+  if (message.includes("stale_version") || message.includes("has changed since")) {
+    return "Someone changed this while you were looking at it, so nothing was changed. Reload the page to see the current version, then try again.";
+  }
+  if (message.includes("precondition_required") || message.includes("If-Match is required")) {
+    return "The change did not say which version it was based on, so the service refused it. Reload the page and try again.";
+  }
+  if (message.includes("self_attestation") || message.includes("self-attestation")) {
+    return "You cannot review your own access. Ask the campaign owner to reassign this item.";
+  }
+  if (message.includes("not_item_reviewer") || message.includes("not the item's reviewer")) {
+    return "Only the item's named reviewer can decide it.";
+  }
+  if (message.includes("already decided")) {
+    return "This review item is already decided.";
+  }
   if (message.includes("caller identity missing")) {
     return "The request carried no verified principal. Sign in again.";
   }
@@ -457,6 +499,183 @@ export function explainAccessControlError(message: string): string {
     return `A required field was empty: ${message}`;
   }
   return message;
+}
+
+// ── governance surface (permission taxonomy, templates, access reviews) ─────
+//
+// Reads need only a verified principal and tenant. Writes are authorized like
+// every other write here (ROLE_MANAGE on the request's legal entity), except a
+// review decision, whose authority is the designation: only the item's named
+// reviewer may decide it, and never the person whose access it is.
+
+export type PermissionDefinition = {
+  action_name: string;
+  /** TAXONOMY (dotted, e.g. payment.release) or LEGACY (SCREAMING_SNAKE). */
+  naming: string;
+  risk_tier: "STANDARD" | "HIGH" | "CRITICAL" | string;
+  description: string;
+  protected: boolean;
+};
+
+/** The registered permissions, each with its risk tier. */
+export async function listPermissionDefinitions(identity?: Identity): Promise<ApiResult<PermissionDefinition[]>> {
+  return apiGet<PermissionDefinition[]>(SERVICE, "/v1/permission-definitions", { identity });
+}
+
+export type RoleTemplate = {
+  template_code: string;
+  template_name: string;
+  default_intent: string;
+  role_scope_type: string;
+  is_archetype: boolean;
+  status: string;
+  latest_version: number;
+  latest_permitted_actions: string[];
+};
+
+/** ZoikoSuite-maintained role templates (§9 system roles). */
+export async function listRoleTemplates(identity?: Identity): Promise<ApiResult<RoleTemplate[]>> {
+  return apiGet<RoleTemplate[]>(SERVICE, "/v1/role-templates/", { identity });
+}
+
+/**
+ * Create a tenant role from a template: the role and its one template-managed
+ * permission set, provisioned into authorization-svc together. 201 new, 200 a
+ * replay of this correlation_id.
+ */
+export async function instantiateRoleTemplate(input: {
+  identity: Identity & { principalId: string; tenantId: string };
+  templateCode: string;
+  legalEntityId: string;
+  roleCode?: string;
+  roleName?: string;
+  correlationId: string;
+}): Promise<ApiWriteResult<{ role: RoleDefinition; bundle: PermissionBundleDef }>> {
+  return apiPost<{ role: RoleDefinition; bundle: PermissionBundleDef }>(
+    SERVICE,
+    `/v1/role-templates/${encodeURIComponent(input.templateCode)}/instantiate`,
+    {
+      legal_entity_id: input.legalEntityId,
+      role_code: input.roleCode || undefined,
+      role_name: input.roleName || undefined,
+      correlation_id: input.correlationId,
+    },
+    { identity: input.identity },
+  );
+}
+
+export type ReviewItem = {
+  item_id: string;
+  campaign_id: string;
+  authz_assignment_id: string;
+  target_principal_id: string;
+  role_definition_id: string;
+  role_code: string;
+  legal_entity_id?: string;
+  granted_actions: string[] | null;
+  risk_tier: string;
+  /** ORPHANED_ROLE, SOD_CONFLICT, SELF_REVIEW_REASSIGNED, DORMANT, SUBJECT_INACTIVE. */
+  flags: string[] | null;
+  reviewer_principal_id: string;
+  /** OPEN, DECIDED, ESCALATED, EXPIRED. */
+  status: string;
+  /** KEEP, REVOKE, MODIFY, ESCALATE. */
+  decision?: string;
+  decision_reason?: string;
+  decided_by_principal_id?: string;
+  decided_at?: string | null;
+  revocation_applied: boolean;
+  subject_status?: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ReviewCampaign = {
+  campaign_id: string;
+  campaign_name: string;
+  /** PERIODIC, EVENT_TRIGGERED, PRIVILEGED. */
+  review_type: string;
+  trigger_reason?: string;
+  legal_entity_id: string;
+  default_reviewer_principal_id: string;
+  /** OPEN or COMPLETED. */
+  status: string;
+  due_at: string;
+  dormancy_days: number;
+  created_by_principal_id: string;
+  completed_at?: string | null;
+  created_at: string;
+  updated_at: string;
+  /** Present on a single-campaign read only. */
+  items?: ReviewItem[];
+  summary?: Record<string, number>;
+};
+
+/** Campaigns, newest first. The list carries no items: read one campaign for those. */
+export async function listReviewCampaigns(
+  identity?: Identity,
+  options: { status?: "OPEN" | "COMPLETED"; limit?: number } = {},
+): Promise<ApiResult<ReviewCampaign[]>> {
+  return apiGet<ReviewCampaign[]>(SERVICE, "/v1/access-review-campaigns/", {
+    identity,
+    query: { status: options.status, limit: options.limit },
+  });
+}
+
+export async function getReviewCampaign(campaignId: string, identity?: Identity): Promise<ApiResult<ReviewCampaign>> {
+  return apiGet<ReviewCampaign>(SERVICE, `/v1/access-review-campaigns/${encodeURIComponent(campaignId)}`, { identity });
+}
+
+/**
+ * Start an access review: the service snapshots every live grant in scope into
+ * review items, each assigned to the reviewer (the escalation reviewer takes
+ * the reviewer's own grants: nobody attests their own access).
+ */
+export async function createReviewCampaign(input: {
+  identity: Identity & { principalId: string; tenantId: string };
+  legalEntityId: string;
+  name: string;
+  reviewType: "PERIODIC" | "PRIVILEGED";
+  reviewerId: string;
+  escalationReviewerId?: string;
+  /** Narrow the review to these roles' holders; omitted reviews every role in scope. */
+  roleDefinitionIds?: string[];
+  dueAt: string;
+  correlationId: string;
+}): Promise<ApiWriteResult<ReviewCampaign>> {
+  return apiPost<ReviewCampaign>(
+    SERVICE,
+    "/v1/access-review-campaigns/",
+    {
+      legal_entity_id: input.legalEntityId,
+      campaign_name: input.name,
+      review_type: input.reviewType,
+      default_reviewer_principal_id: input.reviewerId,
+      escalation_reviewer_principal_id: input.escalationReviewerId || undefined,
+      role_definition_ids: input.roleDefinitionIds?.length ? input.roleDefinitionIds : undefined,
+      due_at: input.dueAt,
+      correlation_id: input.correlationId,
+    },
+    { identity: input.identity },
+  );
+}
+
+/** Decide one review item. REVOKE removes the grant in authorization-svc before the decision is recorded. */
+export async function decideReviewItem(input: {
+  identity: Identity & { principalId: string; tenantId: string };
+  campaignId: string;
+  itemId: string;
+  legalEntityId: string;
+  decision: "KEEP" | "REVOKE" | "ESCALATE";
+  reason: string;
+  correlationId: string;
+}): Promise<ApiWriteResult<ReviewItem>> {
+  return apiPost<ReviewItem>(
+    SERVICE,
+    `/v1/access-review-campaigns/${encodeURIComponent(input.campaignId)}/items/${encodeURIComponent(input.itemId)}/decide`,
+    { legal_entity_id: input.legalEntityId, decision: input.decision, reason: input.reason, correlation_id: input.correlationId },
+    { identity: input.identity },
+  );
 }
 
 // ── derived views ────────────────────────────────────────────────────────────

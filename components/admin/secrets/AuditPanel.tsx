@@ -5,7 +5,7 @@ import { PanelEmptyState, CopyableId, Pagination } from "@/components/admin/shar
 import { CELL, HEAD } from "@/components/admin/shared/form";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "@/lib/format";
-import { SESSION_COOKIE, decodeSession } from "@/lib/auth";
+import { SESSION_COOKIE, decodeSession, toIdentity } from "@/lib/auth";
 import { listSecretAudit, type AuditFilters } from "@/lib/api/secret-vault";
 
 const EVENT_TONE: Record<string, "success" | "warning" | "danger" | "neutral" | "info"> = {
@@ -56,7 +56,7 @@ export async function AuditPanel({
   // The log is scoped to the caller's own tenant. The service's audit filter had
   // no tenant field at all, so this panel used to render every tenant's
   // secret-access history — principals and secret paths included.
-  const result = await listSecretAudit(session.tenantId, {
+  const result = await listSecretAudit(toIdentity(session), {
     ...filters,
     limit: limit + 1,
     offset,
@@ -104,7 +104,7 @@ export async function AuditPanel({
   return (
     <div className="space-y-3">
       <Pagination
-        basePath="/admin/secrets"
+        basePath="/admin/secrets/tools"
         params={params}
         offsetParam="audit_offset"
         offset={offset}

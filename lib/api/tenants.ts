@@ -131,6 +131,8 @@ export type Workspace = {
   updated_at: string;
   created_by_principal_id: string;
   updated_by_principal_id: string;
+  /** Optimistic-concurrency version; a change sends it back as If-Match "v<n>". */
+  record_version?: number;
 };
 
 /**
@@ -295,6 +297,42 @@ export function isUuid(value: string): boolean {
 
 // ── Reads ───────────────────────────────────────────────────────────────────
 
+/** Rows per request when reading a paged registry list (the service allows 1–200). */
+const REGISTRY_PAGE = 200;
+/** Upper bound on pages followed, so a cursor that never ends cannot hang a page render. */
+const REGISTRY_MAX_PAGES = 25;
+
+/**
+ * Reads every page of a registry list and returns the rows as one array.
+ *
+ * tenant-entity-registry-svc answers its list routes as `{items, next_cursor}`
+ * (writePaginated). Older builds answered a bare array; both are accepted, so a
+ * caller always gets `T[]` and never iterates the envelope by mistake.
+ */
+export async function readAllPages<T>(path: string, identity: Identity): Promise<ApiResult<T[]>> {
+  const rows: T[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < REGISTRY_MAX_PAGES; page++) {
+    const r = await apiGet<unknown>("tenantRegistry", path, {
+      identity,
+      query: cursor ? { limit: String(REGISTRY_PAGE), cursor } : { limit: String(REGISTRY_PAGE) },
+    });
+    if (!r.ok) return r;
+    if (Array.isArray(r.data)) {
+      rows.push(...(r.data as T[]));
+      break;
+    }
+    const body = r.data as { items?: unknown; next_cursor?: string | null } | null;
+    if (!body || !Array.isArray(body.items)) {
+      return { ok: false, error: { kind: "malformed", message: `${path} answered in an unexpected shape` } };
+    }
+    rows.push(...(body.items as T[]));
+    cursor = body.next_cursor || undefined;
+    if (!cursor) break;
+  }
+  return { ok: true, data: rows };
+}
+
 export function getTenant(tenantId: string, identity: Identity): Promise<ApiResult<Tenant>> {
   return apiGet<Tenant>("tenantRegistry", `/v1/tenants/${tenantId}`, { identity });
 }
@@ -308,7 +346,7 @@ export function getSessionTenant(identity: Identity): Promise<ApiResult<Tenant>>
 }
 
 export function listEntities(tenantId: string, identity: Identity): Promise<ApiResult<LegalEntity[]>> {
-  return apiGet<LegalEntity[]>("tenantRegistry", `/v1/tenants/${tenantId}/entities`, { identity });
+  return readAllPages<LegalEntity>(`/v1/tenants/${tenantId}/entities`, identity);
 }
 
 export function getEntity(entityId: string, identity: Identity): Promise<ApiResult<LegalEntity>> {
@@ -323,22 +361,18 @@ export function listEntityJurisdictions(
   entityId: string,
   identity: Identity,
 ): Promise<ApiResult<EntityJurisdictionAssignment[]>> {
-  return apiGet<EntityJurisdictionAssignment[]>("tenantRegistry", `/v1/entities/${entityId}/jurisdictions`, {
-    identity,
-  });
+  return readAllPages<EntityJurisdictionAssignment>(`/v1/entities/${entityId}/jurisdictions`, identity);
 }
 
 export function listTaxIdentityBundles(
   entityId: string,
   identity: Identity,
 ): Promise<ApiResult<TaxIdentityBundle[]>> {
-  return apiGet<TaxIdentityBundle[]>("tenantRegistry", `/v1/entities/${entityId}/tax-identity-bundles`, {
-    identity,
-  });
+  return readAllPages<TaxIdentityBundle>(`/v1/entities/${entityId}/tax-identity-bundles`, identity);
 }
 
 export function listWorkspaces(tenantId: string, identity: Identity): Promise<ApiResult<Workspace[]>> {
-  return apiGet<Workspace[]>("tenantRegistry", `/v1/tenants/${tenantId}/workspaces`, { identity });
+  return readAllPages<Workspace>(`/v1/tenants/${tenantId}/workspaces`, identity);
 }
 
 export function getWorkspace(workspaceId: string, identity: Identity): Promise<ApiResult<Workspace>> {
@@ -357,11 +391,11 @@ export function listHierarchies(
   entityId: string,
   identity: Identity,
 ): Promise<ApiResult<EntityHierarchy[]>> {
-  return apiGet<EntityHierarchy[]>("tenantRegistry", `/v1/entities/${entityId}/hierarchies`, { identity });
+  return readAllPages<EntityHierarchy>(`/v1/entities/${entityId}/hierarchies`, identity);
 }
 
 export function listResidencyRegions(identity: Identity): Promise<ApiResult<ResidencyRegion[]>> {
-  return apiGet<ResidencyRegion[]>("tenantRegistry", "/v1/residency-regions", { identity });
+  return readAllPages<ResidencyRegion>("/v1/residency-regions", identity);
 }
 
 export function getResidencyRegion(
@@ -424,17 +458,22 @@ export function provisionTenant(
 }
 
 /** Lifecycle transition. Returns 204 with no body. */
+// The registry refuses a change to an existing tenant, entity, workspace,
+// hierarchy or jurisdiction assignment without If-Match (428) and a stale one
+// with 412. `ifMatch` is the record's ETag, "v<record_version>".
+
 export function transitionTenantLifecycle(
   tenantId: string,
   targetState: string,
   identity: Identity,
   correlationId?: string,
+  ifMatch?: string,
 ): Promise<ApiWriteResult<void>> {
   return apiPost<void>(
     "tenantRegistry",
     `/v1/tenants/${tenantId}/lifecycle`,
     { target_state: targetState, correlation_id: correlationId ?? "" },
-    { identity, correlationId },
+    { identity, correlationId, ifMatch },
   );
 }
 
@@ -465,12 +504,13 @@ export function transitionEntityStatus(
   newStatus: string,
   identity: Identity,
   correlationId?: string,
+  ifMatch?: string,
 ): Promise<ApiWriteResult<void>> {
   return apiPost<void>(
     "tenantRegistry",
     `/v1/entities/${entityId}/status`,
     { new_status: newStatus, correlation_id: correlationId ?? "" },
-    { identity, correlationId },
+    { identity, correlationId, ifMatch },
   );
 }
 
@@ -500,10 +540,12 @@ export function updateEntity(
   input: UpdateEntityInput,
   identity: Identity,
   correlationId?: string,
+  ifMatch?: string,
 ): Promise<ApiWriteResult<LegalEntity>> {
   return apiPatch<LegalEntity>("tenantRegistry", `/v1/entities/${entityId}`, input, {
     identity,
     correlationId,
+    ifMatch,
   });
 }
 
@@ -563,11 +605,13 @@ export function endDateHierarchy(
   endDate: string,
   identity: Identity,
   correlationId?: string,
+  ifMatch?: string,
 ): Promise<ApiWriteResult<void>> {
   return apiDelete<void>("tenantRegistry", `/v1/entity-hierarchies/${hierarchyId}`, {
     query: { end_date: endDate },
     identity,
     correlationId,
+    ifMatch,
   });
 }
 
@@ -609,11 +653,13 @@ export function endDateJurisdictionAssignment(
   endDate: string,
   identity: Identity,
   correlationId?: string,
+  ifMatch?: string,
 ): Promise<ApiWriteResult<void>> {
   return apiDelete<void>("tenantRegistry", `/v1/entity-jurisdictions/${assignmentId}`, {
     query: { end_date: endDate },
     identity,
     correlationId,
+    ifMatch,
   });
 }
 

@@ -59,7 +59,7 @@ export type DelegationGrant = {
   action_type: string;
   effective_from: string;
   effective_to: string;
-  status: "ACTIVE" | "REVOKED" | "EXPIRED";
+  status: DelegationStatus;
   created_by_principal_id: string;
   correlation_id: string;
   created_at: string;
@@ -67,9 +67,31 @@ export type DelegationGrant = {
   revoked_by_principal_id?: string | null;
   revoked_at?: string | null;
   expired_at?: string | null;
+  /** Optional monetary ceiling in minor units, with its ISO 4217 currency. */
+  authority_limit_cents?: number | null;
+  authority_limit_currency?: string | null;
+  /** Optional ceiling on how many times the action may be taken. */
+  authority_limit_quantity?: number | null;
+  /** Optimistic-locking version; every change sends it back as expected_version. */
+  version?: number;
+  /** Why the authority was delegated (required on create; evidence). */
+  reason?: string;
+  approved_by_principal_id?: string | null;
+  approved_at?: string | null;
+  approval_method?: "DELEGATOR_SELF" | "DELEGATOR_APPROVAL" | "ADMINISTRATOR_APPROVAL" | "LEGACY_UNRECORDED" | null;
+  suspended_by_principal_id?: string | null;
+  suspended_at?: string | null;
+  suspension_reason?: string | null;
+  revocation_reason?: string | null;
 };
 
-export const DELEGATION_STATUSES = ["ACTIVE", "REVOKED", "EXPIRED"] as const;
+/**
+ * ORG-06: PROPOSED → ACTIVE → SUSPENDED ⇄ ACTIVE; REVOKED (explicit) and
+ * EXPIRED (by time, from any non-terminal state) are terminal. A grant the
+ * delegator makes of their own authority starts ACTIVE; one made on someone
+ * else's behalf starts PROPOSED and confers nothing until approved.
+ */
+export const DELEGATION_STATUSES = ["PROPOSED", "ACTIVE", "SUSPENDED", "REVOKED", "EXPIRED"] as const;
 export type DelegationStatus = (typeof DELEGATION_STATUSES)[number];
 
 /**
@@ -143,6 +165,13 @@ export async function createDelegation(params: {
   effectiveFrom: string;
   effectiveTo: string;
   correlationId: string;
+  /** Required by the service (ORG-06 evidence): why the authority is delegated. */
+  reason: string;
+  /** Ask for a PROPOSED grant even when delegating your own authority. */
+  propose?: boolean;
+  authorityLimitCents?: number;
+  authorityLimitCurrency?: string;
+  authorityLimitQuantity?: number;
 }): Promise<ApiWriteResult<DelegationGrant>> {
   return apiPost<DelegationGrant>(
     "delegatedAuthority",
@@ -155,22 +184,131 @@ export async function createDelegation(params: {
       effective_from: params.effectiveFrom,
       effective_to: params.effectiveTo,
       correlation_id: params.correlationId,
+      reason: params.reason,
+      propose: params.propose || undefined,
+      authority_limit_cents: params.authorityLimitCents,
+      authority_limit_currency: params.authorityLimitCurrency,
+      authority_limit_quantity: params.authorityLimitQuantity,
     },
-    { identity: params.identity, correlationId: params.correlationId },
+    // The write is checked against the grant's own entity, so the envelope
+    // names that entity rather than whichever one the session defaults to.
+    { identity: { ...params.identity, legalEntityId: params.legalEntityId }, correlationId: params.correlationId },
   );
 }
 
-/** Revoke an ACTIVE delegation. Terminal; a revoked grant cannot be reinstated. */
-export async function revokeDelegation(params: {
+/**
+ * The four state changes on an existing grant. Each carries the version the
+ * caller read (409 version_mismatch if the grant moved since; 428 without it),
+ * so a change made on a stale screen fails instead of overwriting.
+ *
+ *  - activate: PROPOSED → ACTIVE (the delegator, or an administrator who is
+ *    neither maker nor delegate);
+ *  - suspend:  ACTIVE → SUSPENDED, reason required; confers nothing until resumed;
+ *  - resume:   SUSPENDED → ACTIVE, after the same re-checks as activation;
+ *  - revoke:   any non-terminal → REVOKED, reason required. Terminal.
+ */
+export type DelegationTransition = "activate" | "suspend" | "resume" | "revoke";
+
+export async function transitionDelegation(params: {
   identity: Identity;
   delegationId: string;
+  /** The grant's own legal entity: the write is authorized against it. */
+  legalEntityId: string;
+  transition: DelegationTransition;
+  expectedVersion: number;
+  reason?: string;
 }): Promise<ApiWriteResult<DelegationGrant>> {
   return apiPost<DelegationGrant>(
     "delegatedAuthority",
-    `/v1/delegations/${encodeURIComponent(params.delegationId)}/revoke`,
-    {},
-    { identity: params.identity },
+    `/v1/delegations/${encodeURIComponent(params.delegationId)}/${params.transition}?expected_version=${params.expectedVersion}`,
+    params.reason ? { reason: params.reason } : {},
+    { identity: { ...params.identity, legalEntityId: params.legalEntityId } },
   );
+}
+
+/** Revoke a delegation. Terminal; a revoked grant cannot be reinstated. */
+export async function revokeDelegation(params: {
+  identity: Identity;
+  delegationId: string;
+  legalEntityId: string;
+  expectedVersion: number;
+  reason: string;
+}): Promise<ApiWriteResult<DelegationGrant>> {
+  return transitionDelegation({ ...params, transition: "revoke" });
+}
+
+/**
+ * Move an ACTIVE grant's end later. The delegator or a DELEGATION_ADMINISTER
+ * holder; re-checks the delegator's authority, limit and SoD. A grant whose
+ * window already ended is not revived (409 lapsed).
+ */
+export async function extendDelegation(params: {
+  identity: Identity;
+  delegationId: string;
+  legalEntityId: string;
+  expectedVersion: number;
+  newEffectiveTo: string;
+  correlationId: string;
+  reason: string;
+}): Promise<ApiWriteResult<DelegationGrant>> {
+  return apiPost<DelegationGrant>(
+    "delegatedAuthority",
+    `/v1/delegations/${encodeURIComponent(params.delegationId)}/extend?expected_version=${params.expectedVersion}`,
+    {
+      delegation_id: params.delegationId,
+      new_effective_to: params.newEffectiveTo,
+      correlation_id: params.correlationId,
+      reason: params.reason,
+    },
+    { identity: { ...params.identity, legalEntityId: params.legalEntityId }, correlationId: params.correlationId },
+  );
+}
+
+/** The machine code of a refusal (problem+json `code`), when the service sent one. */
+export function delegationErrorCode(body: unknown): string | undefined {
+  if (body && typeof body === "object" && "code" in body && typeof (body as { code: unknown }).code === "string") {
+    return (body as { code: string }).code;
+  }
+  return undefined;
+}
+
+/** Plain sentences for the service's refusal codes (openapi.yaml), checked before the message text. */
+const CODE_TEXT: Record<string, string> = {
+  delegator_mismatch:
+    "You can only delegate authority that is your own. Delegating on someone else's behalf needs DELEGATION_ADMINISTER on this legal entity.",
+  self_dealing:
+    "You cannot be the person who receives this authority, because you are arranging or changing it yourself.",
+  delegator_lacks_authority:
+    "The delegator does not hold this authority, so it cannot be delegated. A delegation may never exceed the delegator's own authority.",
+  delegator_authority_delegated:
+    "The delegator holds this authority only through another delegation, so it cannot be passed on (no onward delegation).",
+  delegator_exceeds_limit: "The limit is higher than the delegator's own authority limit for this action. Lower it and try again.",
+  sod_conflict: "The delegate would then hold duties that conflict (separation of duties). Choose a different delegate or action.",
+  approval_not_segregated:
+    "Only the delegator, or an administrator who neither made this grant nor receives it, can approve or resume it.",
+  overlap_conflict: "The delegate already holds this action on this entity for an overlapping period.",
+  correlation_reused: "This form was already used for a different grant. Close it and open it again.",
+  version_mismatch: "Someone changed this delegation after you opened it. Reload the page and try again.",
+  // What the service actually answers to a stale expected_version (412, the
+  // API-3 If-Match convention); openapi.yaml still documents 409 version_mismatch.
+  stale_version: "Someone changed this delegation after you opened it. Reload the page and try again.",
+  version_required: "The page did not send the version it read. Reload the page and try again.",
+  invalid_transition: "This delegation has already moved on (for example it was revoked or expired), so that step no longer applies.",
+  cannot_extend: "Only an active delegation can be extended.",
+  lapsed: "Its period has already ended, so it cannot be brought back. Create a new delegation instead.",
+  reason_required: "Give a reason. It is kept as evidence with the change.",
+  invalid_limit: "The limit is not valid: it must be a positive amount with a 3-letter currency, or a positive count.",
+  delegate_is_delegator: "The delegator and the delegate are the same person. A delegation to yourself grants nothing.",
+  invalid_time_window: "The end must be after the start.",
+  missing_fields: "Some required details are missing.",
+  not_found: "This delegation is not in your organisation, or you may not read it.",
+  forbidden: "Your role is not granted this on this legal entity, so nothing was changed.",
+  authz_unavailable: "authorization-svc could not be reached, so nothing was checked and nothing was written. Try again in a minute.",
+  store_unavailable: "The delegation register could not be reached, so nothing was written. Try again in a minute.",
+};
+
+export function explainDelegationCode(code: string | undefined): string | undefined {
+  return code ? CODE_TEXT[code] : undefined;
 }
 
 /**
@@ -197,7 +335,7 @@ export function explainDelegationError(message: string): string {
     return "The end of the window must be after its start. A delegation with no positive duration is not time-bound at all.";
   }
   if (message.includes("status must be one of")) {
-    return "That is not a delegation status. Use ACTIVE, REVOKED or EXPIRED — a misspelled filter would otherwise report that nobody holds any delegated authority.";
+    return "That is not a delegation status. Use PROPOSED, ACTIVE, SUSPENDED, REVOKED or EXPIRED — a misspelled filter would otherwise report that nobody holds any delegated authority.";
   }
   if (message.includes("limit must be between")) {
     return "The register read asked for an out-of-range page. limit must be 1–500 and offset must not be negative.";

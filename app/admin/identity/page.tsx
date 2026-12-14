@@ -25,6 +25,7 @@ import { identityCommand } from "./actions";
 import {
   explainContextResolution,
   getAssuranceHistory,
+  getFederationConnection,
   getIdentityHealth,
   getJWKS,
   getOidcDiscovery,
@@ -110,6 +111,7 @@ function AddPersonDialog() {
       title="Add a person or workload"
       description="A person starts invited and activates from their link; a workload starts active with no password."
       action={identityCommand}
+      refreshOnClose
       hidden={{ command: "create", idempotency_key: crypto.randomUUID() }}
       submitLabel="Add"
     >
@@ -167,9 +169,13 @@ export default async function IdentityContextPage({
     case "resets":
       spec = resetsRegister(data, ctx);
       break;
-    case "federation":
-      spec = federationRegister(data, ctx);
+    case "federation": {
+      // The drawer shows the open connection's versions (config, fingerprint, decisions), read only then.
+      const open = query.drawer === "closed" ? undefined : query.id === undefined ? data.federation.rows[0]?.connection_id : query.id || undefined;
+      const detail = open ? await getFederationConnection(current.identity as SessionIdentity & { principalId: string; tenantId: string }, open) : undefined;
+      spec = federationRegister(data, ctx, detail);
       break;
+    }
     case "sessions":
       spec = sessionsRegister(data, ctx);
       break;
@@ -190,7 +196,7 @@ export default async function IdentityContextPage({
       <PageHeader
         title="Identity Context"
         description="Trace who is acting, under which tenant and entity, with what assurance, and with which session."
-        meta={<SessionChip session={current.session} now={now} />}
+        meta={<SessionChip session={current.session} now={now} returnTo="/admin/identity" />}
         actions={
           <>
             <ButtonLink href={idHref({ tab: "events" })} icon={History} size="md">

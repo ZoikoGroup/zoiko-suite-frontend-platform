@@ -81,6 +81,7 @@ export function CheckTab({ identity }: { identity: SessionIdentity }) {
             <Field name="amount" label="Amount" optional inputMode="decimal" hint="Applies authority limits." />
             <SelectField name="currency" label="Currency" options={CURRENCIES} defaultValue="GBP" />
             <Field name="resource_owner_principal_id" label="Owner of the record" optional hint="Catches someone approving their own work." />
+            <Field name="break_glass_session_id" label="Break-glass session" optional hint="Decide under an approved emergency session (its ID from Elevated access)." />
             <TextArea name="attributes" label="Other attributes" optional placeholder={"one per line, e.g.\nchannel=web"} className="sm:col-span-2" />
           </FieldGrid>
         </ActionForm>

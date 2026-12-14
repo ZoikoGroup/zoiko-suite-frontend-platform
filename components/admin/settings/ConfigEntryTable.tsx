@@ -2,7 +2,7 @@ import { CloudOff, ShieldAlert, SlidersHorizontal } from "lucide-react";
 import { Badge } from "@/components/ui";
 import { PanelEmptyState, CopyableId } from "@/components/admin/shared";
 import { cookies } from "next/headers";
-import { SESSION_COOKIE, decodeSession } from "@/lib/auth";
+import { SESSION_COOKIE, decodeSession, toIdentity } from "@/lib/auth";
 import {
   describeConfigValue,
   describeScope,
@@ -36,7 +36,7 @@ export async function ConfigEntryTable() {
     );
   }
 
-  const result = await listConfigEntries(session.tenantId);
+  const result = await listConfigEntries(toIdentity(session));
 
   if (!result.ok) {
     return (

@@ -33,3 +33,5 @@ export {
   type RegisterRowView,
   type RegisterTab,
 } from "./Register";
+export { LifecycleStrip, ControlCards, type ControlCard } from "./Strips";
+export { Donut, type DonutSlice } from "./Donut";

@@ -5,18 +5,23 @@
 // A form that can be sent twice carries one Idempotency-Key for its lifetime,
 // so a double-click records one requirement, one check, one request.
 
-import { CalendarClock, CheckCheck, ClipboardCheck, FileSearch, Lock, Plus, Send, ShieldCheck, UserRoundCog, X } from "lucide-react";
+import { CalendarClock, CheckCheck, ClipboardCheck, FilePlus2, FileSearch, Inbox, Lock, MessageSquare, Plus, Send, ShieldCheck, Upload, UserRoundCog, X } from "lucide-react";
 import { ActionDialog } from "@/components/admin/authorization/kit/ActionDialog";
 import { Field, FieldGrid, SelectField, TextArea } from "@/components/admin/authorization/ui";
 import {
+  acknowledgeResponseAction,
   addRequirementAction,
+  assigneeCommandAction,
   checkEvidenceAction,
+  generateManifestAction,
+  verifyManifestAction,
   newEvidenceRequestAction,
   requestCommandAction,
   retireRequirementAction,
   scanResultAction,
 } from "@/app/admin/evidence/actions";
 import { DOMAIN_CODES } from "@/app/admin/evidence/state";
+import { SCENARIO_CODES, scenarioLabel } from "@/lib/api/manifest-summary";
 import { EVIDENCE_TYPES, describeEvidenceType, domainLabel, type EvidenceRequestCommand } from "@/lib/api/evidence";
 
 const ICON = "h-4 w-4";
@@ -179,5 +184,102 @@ export function ScanResultDialog() {
         <SelectField name="result" label="Verdict" defaultValue="CLEAN" options={[["CLEAN", "Clean"], ["QUARANTINED", "Quarantined"]]} />
       </FieldGrid>
     </ActionDialog>
+  );
+}
+
+const ASSIGNEE = {
+  view: { label: "Mark as viewed", title: "Mark this request as viewed", description: "Tells the person who asked that you have opened it.", submit: "Mark viewed", icon: Inbox },
+  respond: {
+    label: "Submit response",
+    title: "Send your response",
+    description: "Upload the file to Document Vault first and paste its document ID here; the service checks it there before accepting it. Each response is a new version: earlier ones are kept.",
+    submit: "Send response",
+    icon: Upload,
+  },
+  note: { label: "Add note", title: "Add a note", description: "Everyone on the request can read it.", submit: "Add note", icon: MessageSquare },
+} as const;
+
+/** The assignee's commands on an evidence request (view, respond, note). */
+export function AssigneeDialog({ command, id }: { command: keyof typeof ASSIGNEE; id: string }) {
+  const c = ASSIGNEE[command];
+  const Icon = c.icon;
+  return (
+    <ActionDialog
+      label={c.label}
+      icon={<Icon className={ICON} />}
+      tone={command === "respond" ? "accent" : "secondary"}
+      title={c.title}
+      description={c.description}
+      action={assigneeCommandAction}
+      hidden={{ command, id }}
+      submitLabel={c.submit}
+      refreshOnClose
+    >
+      {command === "respond" && (
+        <Field name="artifact_document_id" label="Document ID (Document Vault)" optional hint="Blank sends the response with no file attached." />
+      )}
+      {command === "note" && <TextArea name="note" label="Note" />}
+    </ActionDialog>
+  );
+}
+
+/** Manager: acknowledge a received, clean response. */
+export function AcknowledgeDialog() {
+  return (
+    <ActionDialog
+      label="Acknowledge"
+      icon={<CheckCheck className={ICON} />}
+      tone="accent"
+      title="Acknowledge receipt of a response"
+      description="Records that the response was received. It does not mark the request satisfied."
+      action={acknowledgeResponseAction}
+      submitLabel="Acknowledge"
+      refreshOnClose
+    >
+      <Field name="response_id" label="Response ID" />
+    </ActionDialog>
+  );
+}
+
+const SCENARIOS = [["", "Choose…"], ...SCENARIO_CODES.map((c) => [c, scenarioLabel(c)] as const)] as const;
+
+export function GenerateManifestDialog({ legalEntityId, size = "md" }: { legalEntityId: string; size?: "sm" | "md" }) {
+  return (
+    <ActionDialog
+      label="Generate manifest"
+      icon={<FilePlus2 className={ICON} />}
+      tone="accent"
+      size={size}
+      variant="drawer"
+      title="Generate an evidence manifest"
+      description="Collects the governance decisions in the window into one set and seals it with a checksum. A manifest is never edited afterwards; running it again makes a new one."
+      action={generateManifestAction}
+      hidden={{ idempotency_key: crypto.randomUUID() }}
+      submitLabel="Generate manifest"
+    >
+      <FieldGrid>
+        <Field name="legal_entity_id" label="Company (legal entity)" defaultValue={legalEntityId} className="sm:col-span-2" />
+        <SelectField name="scenario_type" label="What it is for" defaultValue="" options={SCENARIOS} className="sm:col-span-2" />
+        <Field name="from" label="Decisions from" type="datetime-local" hint="Governance decisions made in this window are collected." />
+        <Field name="to" label="Decisions to" type="datetime-local" />
+      </FieldGrid>
+    </ActionDialog>
+  );
+}
+
+export function VerifyManifestDialog({ id }: { id: string }) {
+  return (
+    <ActionDialog
+      label="Verify checksum"
+      icon={<ShieldCheck className={ICON} />}
+      tone="secondary"
+      size="sm"
+      variant="modal"
+      title="Verify this manifest"
+      description="Recomputes the checksum over the stored records and compares it with the one sealed when the manifest was generated. Nothing is changed."
+      action={verifyManifestAction}
+      hidden={{ id }}
+      submitLabel="Verify"
+    />
   );
 }

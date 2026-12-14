@@ -8,19 +8,22 @@
 
 import { cookies } from "next/headers";
 import { refresh } from "next/cache";
-import { SESSION_COOKIE, decodeSession } from "@/lib/auth";
+import { SESSION_COOKIE, decodeSession, toIdentity, type SessionIdentity } from "@/lib/auth";
 import {
   upsertFeatureFlag,
   upsertConfigEntry,
   getConfigEntry,
   getFeatureFlag,
+  createConfigDefinition,
+  publishConfigDefinition,
+  SETTING_VALUE_TYPES,
   explainConfigurationError,
   interpretConfigValue,
   type ConfigEntry,
   type FeatureFlag,
 } from "@/lib/api/configuration";
 import type { LookupState } from "@/components/admin/shared/lookup";
-import type { ConfigActionState, FlagActionState } from "./state";
+import type { ConfigActionState, FlagActionState, RegisterKeyState } from "./state";
 
 // Writes end in refresh(), not revalidatePath. Nothing on this route is cached
 // — cacheComponents is off and every panel reads cookies() for the session — so
@@ -52,11 +55,14 @@ async function requirePrincipal(): Promise<string> {
  * verified scope, because a tenant_id in a body used to be the only thing saying
  * whose configuration was being changed.
  */
-async function requireTenantScope(): Promise<string> {
+async function requireTenantScope(): Promise<SessionIdentity> {
   const store = await cookies();
   const session = decodeSession(store.get(SESSION_COOKIE)?.value);
   if (!session?.email) throw new Error("Unauthorized");
-  return session.tenantId;
+  // The full session identity, not just its tenant: it carries the signed
+  // identity envelope, so the service verifies who is calling instead of
+  // admitting an unverified X-Tenant-Id in warn mode.
+  return toIdentity(session);
 }
 
 /** The session's tenant, for scoping a write to this tenant rather than the
@@ -160,8 +166,13 @@ export async function submitFlag(
  * organisation and overrides the default for every OTHER organisation. The
  * button then appeared to do nothing while changing a scope nobody asked about.
  */
-export async function toggleFlag(formData: FormData): Promise<void> {
-  const principalId = await requirePrincipal();
+export async function toggleFlag(_previous: FlagActionState, formData: FormData): Promise<FlagActionState> {
+  let principalId: string;
+  try {
+    principalId = await requirePrincipal();
+  } catch {
+    return { status: "error", message: "Your session has expired \u2014 sign in again." };
+  }
 
   const key = String(formData.get("key") ?? "");
   const environment = String(formData.get("environment") ?? "");
@@ -169,7 +180,7 @@ export async function toggleFlag(formData: FormData): Promise<void> {
   const rolloutRaw = String(formData.get("rollout_percentage") ?? "");
   const tenantScoped = formData.get("tenant_scoped") === "true";
 
-  await upsertFeatureFlag({
+  const result = await upsertFeatureFlag({
     key,
     enabled: nextEnabled,
     environment,
@@ -179,7 +190,69 @@ export async function toggleFlag(formData: FormData): Promise<void> {
     callerTenantId: await requireTenantScope(),
   });
 
+  // The verdict goes back to the row. It used to be dropped, so a refused
+  // toggle (an undeclared key, a retired flag, a permission refusal) looked
+  // exactly like a button that did nothing.
+  if (!result.ok) {
+    return { status: "error", key, message: explainConfigurationError(result.error.message) };
+  }
   refresh();
+  return result.status === 201
+    ? { status: "created", key, flag: result.data, message: `${key} is now switched ${nextEnabled ? "on" : "off"} in ${environment}.` }
+    : { status: "unchanged", key, flag: result.data, message: `${key} was already switched ${nextEnabled ? "on" : "off"}; nothing new was recorded.` };
+}
+
+const KEY_PATTERN = /^[a-z][a-z0-9_]*(\.[a-z0-9_-]+)+$/;
+
+/**
+ * Declare a new low-risk feature or setting (create its definition, then
+ * publish it), so the forms above can set it. Material keys (S2/S3) are not
+ * offered: they change only through an approved change set.
+ */
+export async function registerKey(_previous: RegisterKeyState, formData: FormData): Promise<RegisterKeyState> {
+  let identity: SessionIdentity;
+  try {
+    identity = await requireTenantScope();
+  } catch {
+    return { status: "error", message: "Your session has expired \u2014 sign in again." };
+  }
+  const key = String(formData.get("key") ?? "").trim();
+  const kind = String(formData.get("kind") ?? "flag") === "setting" ? "setting" : "flag";
+  const valueType = String(formData.get("value_type") ?? "STRING").trim().toUpperCase();
+  const safety = String(formData.get("safety_class") ?? "S1") === "S0" ? "S0" : "S1";
+  const owner = String(formData.get("owner") ?? "").trim() || "console";
+
+  if (!key) return { status: "error", message: "Name the feature or setting to register." };
+  if (!KEY_PATTERN.test(key)) {
+    return {
+      status: "error",
+      key,
+      message: "Use a dotted lower-case name such as payroll.parallel_run or payroll.cutoff_hour (letters, digits and underscores, at least one dot).",
+    };
+  }
+  if (kind === "setting" && !(SETTING_VALUE_TYPES as readonly string[]).includes(valueType)) {
+    return { status: "error", key, message: "Choose what kind of value the setting holds." };
+  }
+
+  const created = await createConfigDefinition({ key, kind, valueType, safetyClass: safety, owner }, identity);
+  // A key declared earlier but never published answers 409 here; publishing it
+  // below is still the right next step, so that is not treated as a failure.
+  if (!created.ok && created.error.status !== 409) {
+    return { status: "error", key, message: explainConfigurationError(created.error.message) };
+  }
+  const published = await publishConfigDefinition(key, identity);
+  if (!published.ok) {
+    return { status: "error", key, message: explainConfigurationError(published.error.message) };
+  }
+  refresh();
+  return {
+    status: "created",
+    key,
+    message:
+      kind === "flag"
+        ? `Registered ${key} as a feature (safety class ${safety}). Set it on or off with the form above.`
+        : `Registered ${key} as a setting holding ${valueType.toLowerCase()} values (safety class ${safety}). Give it a value with the settings form.`,
+  };
 }
 
 /**

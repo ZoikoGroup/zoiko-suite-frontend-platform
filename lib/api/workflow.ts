@@ -108,6 +108,7 @@ export type WorkflowTransition = {
   delegation_id?: string | null;
   decision_id?: string | null;
   workflow_definition_version?: number | null;
+  correlation_id?: string | null;
   acted_at: string;
 };
 
@@ -204,6 +205,37 @@ export async function listPendingApprovals(
   if (r.data && Array.isArray(r.data.records)) return { ok: true, data: r.data.records };
   if (r.data && r.data.records === null) return { ok: true, data: [] };
   return { ok: false, error: { kind: "malformed", message: "workflow-svc answered /v1/workflows/pending without a records list" } };
+}
+
+/** The views of GET /v1/workflows/mine (My Work → Tasks & Approvals). */
+export type MyWorkView = "decide" | "requested" | "decided";
+
+/** One of the caller's workflows, with its stages (quorum pools filled in),
+ *  its latest transition, and in the decided view the caller's own latest
+ *  decision on it. */
+export type MyWorkItem = WorkflowWithStages & {
+  stages: WorkflowStage[];
+  last_transition?: WorkflowTransition | null;
+  my_last_action?: WorkflowTransition | null;
+};
+
+export type MyWorkList = { view: MyWorkView; records: MyWorkItem[]; as_of?: string; truncated?: boolean };
+
+/**
+ * The caller's own work. Rows are chosen by the caller's part in them, so,
+ * unlike the tenant-wide lists, this needs no WORKFLOW_READ grant:
+ * decide = open workflows whose current stage waits on the caller (named
+ * approver, quorum member who has not voted, escalation owner; role-routed
+ * stages are not listed); requested = workflows the caller started;
+ * decided = workflows the caller decided on and did not start. Newest first.
+ */
+export async function listMyWork(identity: Identity, view: MyWorkView, limit = 200): Promise<ApiResult<MyWorkList>> {
+  const r = await apiGet<MyWorkList>(SERVICE, "/v1/workflows/mine", { identity, query: { view, limit } });
+  if (!r.ok) return r;
+  if (r.data && (Array.isArray(r.data.records) || r.data.records === null)) {
+    return { ok: true, data: { ...r.data, view, records: r.data.records ?? [] } };
+  }
+  return { ok: false, error: { kind: "malformed", message: "workflow-svc answered /v1/workflows/mine without a records list" } };
 }
 
 /** An instance and the ETag it was read at (API-3), for the If-Match a decision needs. */

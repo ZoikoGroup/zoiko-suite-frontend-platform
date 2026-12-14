@@ -8,7 +8,7 @@
 // Note on caching: in Next.js 16 fetch is uncached by default, so dashboard
 // panels always read live state without an explicit no-store.
 
-import { REQUEST_TIMEOUT_MS, serviceLabel, serviceUrl, type ServiceName, type ApiService } from "./config";
+import { REQUEST_TIMEOUT_MS, WRITE_TIMEOUT_MS, serviceLabel, serviceUrl, type ServiceName, type ApiService } from "./config";
 import { envelopeHeaders, type EnvelopeOptions, type Identity } from "./envelope";
 
 export type { ServiceName, ApiService };
@@ -93,6 +93,11 @@ type GetOptions = EnvelopeOptions & {
    * the next command reads it here (see lib/api/jurisdictions/core.ts).
    */
   onHeaders?: (headers: Headers) => void;
+  /**
+   * This read's own time limit, for the few reads that are slow by nature
+   * (aggregates over the decision log). Defaults to ZOIKO_API_TIMEOUT_MS.
+   */
+  timeoutMs?: number;
 };
 
 type WriteOptions = EnvelopeOptions & { 
@@ -127,7 +132,7 @@ export async function apiGet<T>(
         // materialWrite: false — a read carries no idempotency key. See envelope.ts.
         ...envelopeHeaders({ ...options, materialWrite: false }),
       },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(options.timeoutMs ?? REQUEST_TIMEOUT_MS),
     });
   } catch (cause) {
     // AbortSignal.timeout rejects with a TimeoutError DOMException; anything
@@ -138,7 +143,7 @@ export async function apiGet<T>(
       error: {
         kind: isTimeout ? "timeout" : "unreachable",
         message: isTimeout
-          ? `${serviceLabel(service)} did not respond within ${REQUEST_TIMEOUT_MS}ms`
+          ? `${serviceLabel(service)} did not respond within ${options.timeoutMs ?? REQUEST_TIMEOUT_MS}ms`
           : `${serviceLabel(service)} is unreachable at ${serviceUrl(service)}`,
       },
     };
@@ -195,8 +200,11 @@ export async function apiGet<T>(
 async function readErrorDetail(response: Response): Promise<{ detail: string; body?: unknown }> {
   return response
     .json()
-    .then((body: { error?: string; field?: string; message?: string; detail?: string; error_code?: string; error_message?: string }) => ({
-      detail: [body.error, body.field, body.message, body.detail, body.error_code, body.error_message]
+    .then((body: { error?: string; code?: string; field?: string; message?: string; detail?: string; error_code?: string; error_message?: string }) => ({
+      // API-2 problem details carry the machine code in `code`, not `error`;
+      // without it every caller matching a code (.includes("access_denied"))
+      // saw only the human detail and fell through to a generic message.
+      detail: [body.error ?? body.code, body.field, body.message, body.detail, body.error_code, body.error_message]
         .filter(Boolean)
         .join(": "),
       // Returned alongside the folded string, not instead of it: a caller that
@@ -320,7 +328,7 @@ async function apiWrite<T>(
         ...extraHeaders,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(WRITE_TIMEOUT_MS),
     });
   } catch (cause) {
     const isTimeout = cause instanceof DOMException && cause.name === "TimeoutError";
@@ -329,7 +337,7 @@ async function apiWrite<T>(
       error: {
         kind: isTimeout ? "timeout" : "unreachable",
         message: isTimeout
-          ? `${serviceLabel(service)} did not respond within ${REQUEST_TIMEOUT_MS}ms`
+          ? `${serviceLabel(service)} did not confirm within ${WRITE_TIMEOUT_MS}ms; the change may still have been applied, so check before retrying`
           : `${serviceLabel(service)} is unreachable at ${serviceUrl(service)}`,
       },
     };

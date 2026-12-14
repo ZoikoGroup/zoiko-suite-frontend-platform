@@ -25,6 +25,10 @@ import {
   commandEvidenceRequest,
   createEvidenceRequest,
   createEvidenceRequirement,
+  acknowledgeEvidenceResponse,
+  addEvidenceRequestNote,
+  submitEvidenceResponse,
+  viewEvidenceRequest,
   evaluateEvidence,
   explainEvidenceError,
   explainEvidenceOutcome,
@@ -35,6 +39,8 @@ import {
   type PresentArtifact,
   type WriteIdentity,
 } from "@/lib/api/evidence";
+import { explainManifestError, generateManifest, verifyManifest } from "@/lib/api/manifests";
+import { SCENARIO_CODES, scenarioLabel } from "@/lib/api/manifest-summary";
 import type { EvidenceResult } from "./state";
 
 const EXPIRED: EvidenceResult = { status: "signin", message: "Your session has expired — sign in again." };
@@ -346,5 +352,135 @@ export async function scanResultAction(_prev: EvidenceResult, fd: FormData): Pro
   return {
     status: "done",
     message: outcome === "CLEAN" ? "Recorded as clean. The request can now be marked satisfied by a reviewer." : "Recorded as quarantined. The request keeps its status.",
+  };
+}
+
+/**
+ * The assignee's side of an evidence request: record that it was opened, send
+ * a response (with the document-vault reference of the artifact), or add a
+ * note. These used to be onClick handlers in a server component, which React
+ * refuses to render, so the "My evidence requests" drawer could not open.
+ */
+// These dialogs refresh the page when they close (refreshOnClose). Refreshing
+// here instead would re-render the drawer at once and unmount a dialog whose
+// button the new status no longer offers (Mark as viewed), taking its result
+// with it.
+export async function assigneeCommandAction(_prev: EvidenceResult, fd: FormData): Promise<EvidenceResult> {
+  const identity = await requireIdentity();
+  if (!identity) return EXPIRED;
+  const command = text(fd, "command");
+  const requestId = text(fd, "id");
+  if (!requestId) return bad("Nothing was selected.");
+  if (command === "view") {
+    const r = await viewEvidenceRequest({ identity, requestId });
+    if (!r.ok) return fail(r.error);
+    return { status: "done", message: "Marked as viewed. The person who asked can see you have opened it." };
+  }
+  if (command === "respond") {
+    const documentId = text(fd, "artifact_document_id");
+    const r = await submitEvidenceResponse({
+      identity,
+      requestId,
+      correlationId: `evidence-pbc-respond-${crypto.randomUUID().slice(0, 8)}`,
+      artifactDocumentId: documentId || undefined,
+    });
+    if (!r.ok) return fail(r.error);
+    return {
+      status: "done",
+      message: documentId
+        ? "Response sent with the document attached. It is scanned before anyone can mark the request satisfied."
+        : "Response sent without a document. The person who asked will review it.",
+      details: [
+        { label: "Response", value: r.data.response_id },
+        { label: "Version", value: `v${r.data.version}` },
+      ],
+    };
+  }
+  if (command === "note") {
+    const note = text(fd, "note");
+    if (!note) return bad("Write the note first.");
+    const r = await addEvidenceRequestNote({ identity, requestId, note });
+    if (!r.ok) return fail(r.error);
+    return { status: "done", message: "Note added. Everyone on the request can read it." };
+  }
+  return bad("Unknown action.");
+}
+
+/** Manager: acknowledge a response that was received and scanned clean. */
+export async function acknowledgeResponseAction(_prev: EvidenceResult, fd: FormData): Promise<EvidenceResult> {
+  const identity = await requireIdentity();
+  if (!identity) return EXPIRED;
+  const responseId = text(fd, "response_id");
+  if (!responseId) return bad("Give the response ID (it is in the response's notice and in the request's history).");
+  const r = await acknowledgeEvidenceResponse({ identity, responseId });
+  if (!r.ok) return fail(r.error);
+  return { status: "done", message: "Receipt acknowledged." };
+}
+
+// ═══ Manifests ═══════════════════════════════════════════════════════════════
+
+function failManifest(error: ApiError): EvidenceResult {
+  const attention = needsAttention(error);
+  if (attention === "step_up") return { status: "step_up", message: "Verify it's you to continue." };
+  if (attention === "signin") return { status: "signin", message: "Your secure session has ended — sign in again." };
+  const refused = [401, 403, 409, 412, 422, 428].includes(error.status ?? 0);
+  return { status: refused ? "refused" : "error", message: explainManifestError(error.message) };
+}
+
+export async function generateManifestAction(_prev: EvidenceResult, fd: FormData): Promise<EvidenceResult> {
+  const identity = await requireIdentity();
+  if (!identity) return EXPIRED;
+  const entity = text(fd, "legal_entity_id");
+  const scenario = text(fd, "scenario_type");
+  if (!UUID.test(entity)) return bad("The company must be a legal entity ID.");
+  if (!SCENARIO_CODES.includes(scenario)) return bad("Choose what the manifest is for.");
+  const from = rfc3339(text(fd, "from"));
+  const to = rfc3339(text(fd, "to"));
+  if (!from || !to) return bad("Give both ends of the window. A manifest collects the governance decisions made inside it.");
+  if (from >= to) return bad("The window must end after it starts.");
+
+  const result = await generateManifest({
+    identity,
+    legalEntityId: entity,
+    scenario,
+    decisionsFrom: from ?? undefined,
+    decisionsTo: to ?? undefined,
+    idempotencyKey: text(fd, "idempotency_key") || undefined,
+  });
+  if (!result.ok) return failManifest(result.error);
+  refresh();
+  const m = result.data;
+  return {
+    status: "done",
+    message: m.status === "GENERATED" ? "Manifest generated and sealed with a checksum." : `The manifest was recorded as ${m.status.toLowerCase()}.`,
+    details: [
+      { label: "Reference", value: m.manifest_id },
+      { label: "For", value: scenarioLabel(m.scenario_type) },
+      { label: "Status", value: m.status },
+      ...(m.checksum_sha256 ? [{ label: "Checksum (SHA-256)", value: m.checksum_sha256 }] : []),
+    ],
+  };
+}
+
+export async function verifyManifestAction(_prev: EvidenceResult, fd: FormData): Promise<EvidenceResult> {
+  const identity = await requireIdentity();
+  if (!identity) return EXPIRED;
+  const id = text(fd, "id");
+  if (!UUID.test(id)) return bad("Nothing was selected.");
+  const result = await verifyManifest(identity, id);
+  if (!result.ok) return failManifest(result.error);
+  const v = result.data;
+  return {
+    status: v.valid ? "done" : "refused",
+    message: v.valid && v.record_count === 0
+      ? "The checksum matches, but this manifest holds no records, so there is no evidence in it to rely on."
+      : v.valid
+      ? `The checksum matches. All ${v.record_count} ${v.record_count === 1 ? "record is" : "records are"} exactly as sealed.`
+      : "The checksum does not match. The stored records differ from what was sealed; treat this manifest as untrustworthy.",
+    details: [
+      { label: "Sealed checksum", value: v.checksum_sha256 },
+      { label: "Recomputed now", value: v.computed_checksum },
+      { label: "Records", value: String(v.record_count) },
+    ],
   };
 }

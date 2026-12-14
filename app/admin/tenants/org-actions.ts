@@ -184,7 +184,7 @@ export async function executeTenantCommandAction(
     ] as const);
   }
 
-  revalidatePath(PATH);
+  revalidatePath(PATH, "layout");
   const label = TENANT_COMMAND_LABELS[command] ?? command;
   const consequence =
     result.data.to_state === "SUSPENDED"
@@ -248,7 +248,7 @@ export async function changeDefaultLocaleAction(
     return classify(result.error, ["unauthenticated", "unauthorized", "tenant-context"] as const);
   }
 
-  revalidatePath(PATH);
+  revalidatePath(PATH, "layout");
   return {
     status: "changed",
     tenant: result.data,
@@ -300,7 +300,7 @@ export async function bindTenantHostAction(
     return classify(result.error, ["unauthenticated", "unauthorized", "tenant-context"] as const);
   }
 
-  revalidatePath(PATH);
+  revalidatePath(PATH, "layout");
   return {
     status: "bound",
     binding: result.data,
@@ -436,7 +436,7 @@ export async function amendLegalProfileAction(
     return classify(result.error, ["unauthenticated", "unauthorized", "tenant-context"] as const);
   }
 
-  revalidatePath(PATH);
+  revalidatePath(PATH, "layout");
   const v = result.data;
   const correction =
     v.change_reason === "CORRECTION"
@@ -497,7 +497,7 @@ export async function resolveRegistryConflictAction(
     return classify(result.error, ["unauthenticated", "unauthorized", "tenant-context"] as const);
   }
 
-  revalidatePath(PATH);
+  revalidatePath(PATH, "layout");
   const consequence =
     status === "RESOLVED_DUPLICATE"
       ? " Note that this records the finding only — nothing has been merged, and merging is a separate governed operation."

@@ -226,7 +226,7 @@ export default async function AuthorizationPage({
       <PageHeader
         title="Authorization"
         description="Govern who may do what: role grants, separation of duties, conditions, authority limits, elevated access and the record of every decision."
-        meta={<SessionChip session={current.session} now={now} />}
+        meta={<SessionChip session={current.session} now={now} returnTo="/admin/authorization" />}
         actions={
           <>
             <ButtonLink href={href({ tab: "check" })} icon={Search} size="md">

@@ -6,6 +6,7 @@ import { ChevronLeft, ChevronRight, MoreHorizontal, Search, SlidersHorizontal, X
 import { Badge, Card } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import { FilterSelect } from "./FilterSelect";
+import { RegisterRow } from "./RegisterRow";
 
 // The tabbed register at the foot of every console page: tabs with counts, a
 // search-and-filter toolbar, a table, a pager, and a detail drawer for the
@@ -179,9 +180,10 @@ export function RegisterTable({ columns, rows, empty }: { columns: RegisterColum
         </thead>
         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
           {rows.map((r) => (
-            <tr
+            <RegisterRow
               key={r.key}
-              data-selected={r.selected || undefined}
+              href={r.href}
+              selected={r.selected}
               className={cn(
                 "align-middle transition-colors",
                 r.selected ? "bg-navy-50/60 dark:bg-navy-500/10" : "hover:bg-slate-50/70 dark:hover:bg-slate-800/30",
@@ -209,7 +211,7 @@ export function RegisterTable({ columns, rows, empty }: { columns: RegisterColum
                   <MoreHorizontal className="h-4 w-4" />
                 </Link>
               </td>
-            </tr>
+            </RegisterRow>
           ))}
         </tbody>
       </table>

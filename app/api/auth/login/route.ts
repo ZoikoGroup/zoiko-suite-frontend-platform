@@ -50,6 +50,8 @@ import {
   type OidcConfig,
 } from "@/lib/oidc";
 import { beginPasswordSignIn, continueWithCode, type PasswordSignInOutcome } from "@/lib/oidc-password";
+import { passwordRefusal } from "@/lib/sign-in-refusal";
+import { firebaseAuthMode } from "@/lib/firebase/session";
 
 type LoginBody = { email?: unknown; password?: unknown; code?: unknown };
 
@@ -78,6 +80,11 @@ function readEnvelopeClaims(jwt: string): EnvelopeClaims {
 }
 
 export async function POST(request: NextRequest) {
+  // One door: where the console signs in with Firebase (lib/firebase), the
+  // local account list and the env-configured admin cannot be used.
+  if (firebaseAuthMode()) {
+    return NextResponse.json({ error: "This console signs in with Firebase. Reload the sign-in page and try again." }, { status: 409 });
+  }
   const body = (await request.json().catch(() => null)) as LoginBody | null;
   const cfg = oidcConfig();
   if (cfg) return oidcLogin(request, cfg, body);
@@ -92,22 +99,6 @@ export async function POST(request: NextRequest) {
 
 // ─── Through the identity service's authorization-code login ────────────────
 
-const REFUSALS: Record<string, { status: number; error: string }> = {
-  invalid_credentials: { status: 401, error: "Invalid email or password." },
-  invalid_code: { status: 401, error: "That code wasn't accepted. Enter the current code from your authenticator app." },
-  throttled: { status: 429, error: "Too many sign-in attempts. Wait a few minutes and try again." },
-  passkey_required: {
-    status: 409,
-    error: "This account signs in with a passkey, which this form can't use. Continue on the identity sign-in page.",
-  },
-  mfa_not_enrolled: {
-    status: 403,
-    error: "Your organisation requires two-step verification and none is set up for this account. Contact your administrator.",
-  },
-  not_interactive: { status: 403, error: "This account can't sign in interactively." },
-  expired: { status: 400, error: "That sign-in took too long. Enter your email and password again." },
-};
-
 async function oidcLogin(request: NextRequest, cfg: OidcConfig, body: LoginBody | null): Promise<NextResponse> {
   const code = typeof body?.code === "string" ? body.code.replace(/\s+/g, "") : "";
   const email = typeof body?.email === "string" ? body.email.trim() : "";
@@ -116,7 +107,7 @@ async function oidcLogin(request: NextRequest, cfg: OidcConfig, body: LoginBody 
   let outcome: PasswordSignInOutcome;
   if (code) {
     const tx = decodeLoginTransaction(request.cookies.get(LOGIN_TX_COOKIE)?.value);
-    if (!tx) return withTx(NextResponse.json({ ...REFUSALS.expired, restart: true }, { status: 400 }), null);
+    if (!tx) return withTx(NextResponse.json({ error: passwordRefusal("expired").error, restart: true }, { status: 400 }), null);
     outcome = await continueWithCode(cfg, tx, code);
   } else {
     if (!email || !password) {
@@ -137,6 +128,16 @@ async function oidcLogin(request: NextRequest, cfg: OidcConfig, body: LoginBody 
     }
     case "second_factor":
       return withTx(NextResponse.json({ success: false, step: "code" }), outcome.tx);
+    case "enrol": {
+      // No authenticator yet and the organisation requires one: the reader
+      // sets it up here before anything is signed in. The secret goes to this
+      // reader once (as on Account security) and never into the tx cookie.
+      const { default: QRCode } = await import("qrcode");
+      const qrSvg = await QRCode.toString(outcome.otpauthUri, { type: "svg", margin: 1, width: 192, errorCorrectionLevel: "M" });
+      const response = NextResponse.json({ success: false, step: "enrol", secret: outcome.secret, qrSvg });
+      response.headers.set("Cache-Control", "no-store");
+      return withTx(response, outcome.tx);
+    }
     case "refused": {
       // As before the identity hop existed: a stack whose identity service
       // has no such account still lets a known local account in, without an
@@ -145,10 +146,12 @@ async function oidcLogin(request: NextRequest, cfg: OidcConfig, body: LoginBody 
         const known = findUserByCredentials(email, password);
         if (known) {
           console.warn("[login] identity-context-svc refused a known local account; signing in locally", { email });
-          return withTx(localSession(known), null);
+          return withTx(localSession(known, "not_in_identity"), null);
         }
       }
-      const refusal = REFUSALS[outcome.reason] ?? REFUSALS.invalid_credentials;
+      // A locked account is never let in locally: account_locked is not
+      // invalid_credentials, so the fallback above does not apply to it.
+      const { status, ...refusal } = passwordRefusal(outcome.reason, outcome.attemptsLeft);
       const extra =
         outcome.reason === "passkey_required"
           ? { identityPage: "/api/auth/oidc/start?redirect=%2Fadmin" }
@@ -156,18 +159,19 @@ async function oidcLogin(request: NextRequest, cfg: OidcConfig, body: LoginBody 
             ? { restart: true }
             : {};
       return withTx(
-        NextResponse.json({ error: refusal.error, ...extra }, { status: refusal.status }),
+        NextResponse.json({ ...refusal, ...extra }, { status }),
         outcome.reason === "invalid_code" ? (outcome.tx ?? null) : null,
       );
     }
     case "unavailable": {
       // The no-lockout promise: a known local account still gets in while the
       // identity service is down — without an envelope, so services that
-      // require a verified identity will refuse it until it is back.
+      // require a verified identity will refuse it until it is back. Once it
+      // is back, proxy.ts ends this session so the reader signs in properly.
       const known = !code ? findUserByCredentials(email, password) : null;
       if (known) {
         console.warn("[login] identity-context-svc unreachable; signing in with the local account list", { email });
-        return withTx(localSession(known), null);
+        return withTx(localSession(known, "identity_unreachable"), null);
       }
       return withTx(
         NextResponse.json({ error: "The sign-in service isn't reachable right now. Try again shortly." }, { status: 503 }),
@@ -206,8 +210,11 @@ function withTx(response: NextResponse, tx: LoginTransaction | null): NextRespon
   return response;
 }
 
-function localSession(known: NonNullable<ReturnType<typeof findUserByCredentials>>): NextResponse {
-  const session = createSessionForUser(known);
+function localSession(
+  known: NonNullable<ReturnType<typeof findUserByCredentials>>,
+  why: NonNullable<SessionPayload["localSignIn"]>,
+): NextResponse {
+  const session: SessionPayload = { ...createSessionForUser(known), localSignIn: why };
   const response = NextResponse.json({
     success: true,
     identityProvider: "local-credentials",

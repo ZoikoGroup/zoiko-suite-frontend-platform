@@ -62,7 +62,7 @@ export function DecisionToolbar({
             <SlidersHorizontal className="h-3.5 w-3.5" />
             More Filters{more > 0 && <span className="tabular-nums"> ({more})</span>}
           </summary>
-          <div className="absolute right-0 z-30 mt-2 w-[min(40rem,calc(100vw-3rem))] rounded-xl border border-slate-200 bg-white p-4 shadow-lg dark:border-slate-700 dark:bg-slate-900">
+          <div className="absolute right-0 z-30 mt-2 w-[min(40rem,calc(100vw/var(--ui-zoom)-3rem))] rounded-xl border border-slate-200 bg-white p-4 shadow-lg dark:border-slate-700 dark:bg-slate-900">
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <label className="text-[11.5px] text-slate-500">
             Legal entity

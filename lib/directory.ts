@@ -35,6 +35,18 @@ export function person(principalId: string | null | undefined): Person {
   return { principalId: id, name: id ? `${id.slice(0, 8)}…` : "—", title: "", email: "", known: false };
 }
 
+/**
+ * A short label for any principal: a known person's name, a workload or
+ * service account by its own ID (where "System" would hide which one), and an
+ * unknown UUID by its short form.
+ */
+export function principalLabel(principalId: string | null | undefined): string {
+  const p = person(principalId);
+  if (p.known) return p.name;
+  const id = (principalId ?? "").trim();
+  return SYSTEM.test(id) ? id : p.name;
+}
+
 /** Everyone the console knows, for pickers. */
 export function directory(): Person[] {
   return [...BY_ID.values()].sort((a, b) => a.name.localeCompare(b.name));

@@ -362,7 +362,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
   // ── Secret Vault ───────────────────────────────────────────────────────────
   if (endpoint === "secrets/leases") {
     const tenantId = identity.tenantId;
-    const res = await listLeases(tenantId);
+    const res = await listLeases(identity);
     if (!res.ok) return readFailed(res.error);
     return NextResponse.json({ leases: res.data });
   }
@@ -371,13 +371,14 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
     const res = await listApplicableSecretPolicyVersions({
       secretClass: "DATABASE_CREDENTIAL",
       callerTenantId: tenantId,
+      caller: identity,
     });
     if (!res.ok) return readFailed(res.error);
     return NextResponse.json({ policies: res.data });
   }
   if (endpoint === "secrets/audit") {
     const tenantId = identity.tenantId;
-    const res = await listSecretAudit(tenantId);
+    const res = await listSecretAudit(identity);
     if (!res.ok) return readFailed(res.error);
     return NextResponse.json({ audit_events: res.data });
   }
@@ -586,11 +587,20 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
     );
   }
   if (endpoint === "meetings") {
-    const res = await createBoardMeeting({
-      ...body,
-      identity,
-    });
-    return toJsonResponse(res);
+    // Snake_case body (the service's own names) mapped onto the camelCase input;
+    // spreading it left scheduledAt and effectiveFrom undefined and the service
+    // answered 400.
+    const missing = missingFields({ title: body.title, scheduled_at: body.scheduled_at, effective_from: body.effective_from });
+    if (missing) return missing;
+    return toJsonResponse(
+      await createBoardMeeting({
+        title: String(body.title),
+        scheduledAt: String(body.scheduled_at),
+        ...(body.location ? { location: String(body.location) } : {}),
+        effectiveFrom: String(body.effective_from),
+        identity,
+      }),
+    );
   }
   if (endpoint === "corporate-actions") {
     const missing = missingFields({ title: body.title, action_type: body.action_type, effective_date: body.effective_date });

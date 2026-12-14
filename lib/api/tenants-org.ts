@@ -654,12 +654,23 @@ export type SoDValidationResult = {
   violations: string[];
 };
 
-export function listOwnershipRelationships(
+/**
+ * The ownership relationships in force at asOf (now by default).
+ *
+ * tenant-entity-registry-svc has no list route for relationships (GET
+ * /v1/ownership-relationships answered 405); the group structure is
+ * GET /v1/ownership-graph, whose `relationships` are every edge in force.
+ */
+export async function listOwnershipRelationships(
   identity: Identity,
   asOf?: string,
 ): Promise<ApiResult<OwnershipRelationship[]>> {
-  const query = asOf ? `?as_of=${asOf}` : "";
-  return apiGet<OwnershipRelationship[]>("tenantRegistry", `/v1/ownership-relationships${query}`, { identity });
+  const graph = await apiGet<{ relationships?: OwnershipRelationship[] | null }>("tenantRegistry", "/v1/ownership-graph", {
+    identity,
+    query: { as_of: asOf ?? new Date().toISOString() },
+  });
+  if (!graph.ok) return graph;
+  return { ok: true, data: graph.data?.relationships ?? [] };
 }
 
 export function getOwnershipRelationship(
@@ -669,12 +680,19 @@ export function getOwnershipRelationship(
   return apiGet<OwnershipRelationship>("tenantRegistry", `/v1/ownership-relationships/${relationshipId}`, { identity });
 }
 
+/**
+ * The group structure in force at asOf; with rootEntityId, only what that
+ * legal entity owns or controls. The registry's parameter is root_entity_id
+ * (a `root` parameter was silently ignored), and a root must be an entity.
+ */
 export function getOwnershipGraph(
-  rootEntityId: string,
+  rootEntityId: string | undefined,
   asOf: string,
   identity: Identity,
 ): Promise<ApiResult<OwnershipGraph>> {
-  return apiGet<OwnershipGraph>("tenantRegistry", `/v1/ownership-graph?as_of=${asOf}&root=${rootEntityId}`, { identity });
+  const query: Record<string, string> = { as_of: asOf };
+  if (rootEntityId) query.root_entity_id = rootEntityId;
+  return apiGet<OwnershipGraph>("tenantRegistry", "/v1/ownership-graph", { identity, query });
 }
 
 export function getEntityGroup(
@@ -902,7 +920,9 @@ export function listResolutionCases(
   caseType?: string,
 ): Promise<ApiResult<ResolutionCase[]>> {
   const params = new URLSearchParams();
-  if (status) params.set("status", status);
+  // The registry takes OPEN / RESOLVED / DISMISSED (or none for every case);
+  // a lower-case "open" was refused 400 "status is not a case status".
+  if (status === "open") params.set("status", "OPEN");
   if (caseType) params.set("case_type", caseType);
   const query = params.toString() ? `?${params.toString()}` : "";
   return apiGet<ResolutionCase[]>("tenantRegistry", `/v1/resolution-cases${query}`, { identity });
@@ -1003,10 +1023,30 @@ export type ResidencyPolicy = {
   record_version: number;
 };
 
-export function listResidencyPolicies(
+/**
+ * The residency policies the tenant's entities name.
+ *
+ * tenant-entity-registry-svc has no list route for residency policies (its
+ * contract serves POST /v1/residency-policies and GET .../{policyID} only;
+ * the list call answered 405 and the Residency panel was always
+ * "unavailable"). Each entity names its policy, so the policies in use are
+ * read one by one, as the Tenants console does.
+ */
+export async function listResidencyPolicies(
   identity: Identity,
 ): Promise<ApiResult<ResidencyPolicy[]>> {
-  return apiGet<ResidencyPolicy[]>("tenantRegistry", `/v1/residency-policies`, { identity });
+  const entities = await apiGet<LegalEntity[] | { items?: LegalEntity[] }>(
+    "tenantRegistry",
+    `/v1/tenants/${identity.tenantId}/entities`,
+    { identity, query: { limit: "200" } },
+  );
+  if (!entities.ok) return entities;
+  const list = Array.isArray(entities.data) ? entities.data : (entities.data?.items ?? []);
+  const ids = [...new Set(list.map((e) => e.data_residency_policy_id).filter((id): id is string => !!id))];
+  const reads = await Promise.all(ids.map((id) => getResidencyPolicy(id, identity)));
+  const failed = reads.find((r) => !r.ok);
+  if (failed && !failed.ok && reads.every((r) => !r.ok)) return failed;
+  return { ok: true, data: reads.flatMap((r) => (r.ok ? [r.data] : [])) };
 }
 
 export function getResidencyPolicy(

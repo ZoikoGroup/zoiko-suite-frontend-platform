@@ -9,6 +9,10 @@
 
 import { useEffect, useState } from "react";
 
+// The widget counter-zooms itself against the page-wide interface scale
+// (assistant.css), so its own offsets are screen pixels: rects from elements
+// outside the widget (also screen pixels) need no conversion.
+
 const AVOID = [
   "[data-za-avoid]",
   "[data-cookie-banner]",
@@ -20,6 +24,7 @@ const AVOID = [
   "body > footer",
 ].join(",");
 
+/** Screen pixels the launcher must rise, returned in the widget's own pixels. */
 function overlapHeight(launcherLeft: number): number {
   let lift = 0;
   const vh = window.innerHeight;

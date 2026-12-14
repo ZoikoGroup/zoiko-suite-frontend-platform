@@ -1,9 +1,10 @@
 // purchase-order-svc (:8129, /purchase-order-svc through the gateway) — the
 // procurement order register behind the Commercial Ops domain.
 //
-// Lifecycle is linear and non-destructive: ISSUED -> CLOSED. Amending does NOT
-// change status; it bumps `version` and appends an immutable amendment row, so
-// the money on an order is always traceable to who changed it and why.
+// Governed lifecycle: DRAFT -> PENDING_APPROVAL -> APPROVED -> ISSUED -> CLOSED,
+// with ON_HOLD and CANCELLED side states. Amending an ISSUED order's total is a
+// material change: the service returns it to DRAFT for re-approval and appends a
+// new revision, so the money on an order stays traceable to who changed it and why.
 //
 // Every mutation is checked against authorization-svc before it is applied, and
 // the check fails closed — an unreachable authorization-svc rejects the write
@@ -26,11 +27,13 @@ export type PurchaseOrder = {
   total_amount: number;
   currency_code: string;
   version: number;
-  issued_by_principal_id: string;
+  /** Omitted by the service until the order is issued (DRAFT / PENDING / APPROVED). */
+  issued_by_principal_id?: string;
   closed_by_principal_id?: string | null;
   correlation_id: string;
   created_at: string;
-  issued_at: string;
+  /** Omitted by the service until the order is issued. */
+  issued_at?: string;
   closed_at?: string | null;
 };
 
@@ -79,7 +82,8 @@ export async function listPurchaseOrders(
   }
 
   const orders = [...result.data].sort(
-    (a, b) => new Date(b.issued_at).getTime() - new Date(a.issued_at).getTime(),
+    (a, b) =>
+      new Date(b.issued_at ?? b.created_at).getTime() - new Date(a.issued_at ?? a.created_at).getTime(),
   );
   return { ok: true, data: orders };
 }
@@ -167,14 +171,21 @@ export async function issuePurchaseOrder(
 
 export type AmendOrderInput = {
   orderId: string;
-  identity: Identity & { principalId: string; tenantId: string };
+  identity: Identity & { principalId: string; tenantId: string; legalEntityId: string };
   newTotalAmount: number;
   /** Required by the service — an amendment with no stated reason is rejected,
    *  because the reason is the audit record. */
   reason: string;
 };
 
-/** Restate an order's total. Legal only while ISSUED; bumps `version`. */
+/**
+ * Restate an order's total (header-only orders).
+ *
+ * The service rejects this with 400 `invalid_line` on any order that has lines
+ * (every order made by request conversion or /draft does). On an ISSUED
+ * header-only order it is a material change: the order goes back to DRAFT for
+ * re-approval and a new revision is created.
+ */
 export async function amendPurchaseOrder(
   input: AmendOrderInput,
 ): Promise<ApiWriteResult<PurchaseOrder>> {
@@ -189,7 +200,7 @@ export async function amendPurchaseOrder(
 /** Close an order. Terminal — a CLOSED order cannot be amended or reopened. */
 export async function closePurchaseOrder(
   orderId: string,
-  identity: Identity & { principalId: string; tenantId: string },
+  identity: Identity & { principalId: string; tenantId: string; legalEntityId: string },
 ): Promise<ApiWriteResult<PurchaseOrder>> {
   return apiPost<PurchaseOrder>(
     "purchaseOrder",
@@ -263,6 +274,18 @@ export function explainWriteError(message: string): string {
   }
   if (message.includes("purchase_request_service_unavailable")) {
     return "Could not verify the referenced purchase request, so the order was refused. purchase-request-svc is unreachable.";
+  }
+  if (message.includes("po_approval_required")) {
+    return "No approved purchase request or approved procurement case backs this order, so it cannot be issued directly.";
+  }
+  if (message.includes("invalid_line")) {
+    return "This order has lines, so its total cannot be restated directly. Amend the lines instead.";
+  }
+  if (message.includes("sod_conflict")) {
+    return "Segregation of duties: the same principal cannot both prepare and approve this order.";
+  }
+  if (message.includes("supplier_not_eligible") || message.includes("supplier_unknown")) {
+    return "The supplier is not eligible or is unknown, so the order was refused.";
   }
   if (message.includes("store_unavailable")) {
     return "purchase-order-svc could not reach its database. Nothing was written.";

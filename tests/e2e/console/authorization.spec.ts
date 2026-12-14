@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
+import { passCodeStep, submitWithStepUp } from "./totp";
 
 // /admin/authorization against the live stack (identity-context-svc,
 // mtls-management-svc, tenant-entity-registry-svc, access-control-svc,
@@ -15,6 +16,7 @@ import { expect, test, type Browser, type Locator, type Page } from "@playwright
 
 const ADMIN = { email: "admin@zoikosuite.com", password: "Zoiko@Governance1" } as const;
 const CHECKER = { email: "legal.counsel@zoikosuite.com", password: "Zoiko@Legal2026!" } as const;
+const ADMIN_ID = "33333333-3333-3333-3333-333333333333";
 
 const P = "/admin/authorization";
 const PAGE_ERROR = /This page couldn.t load|server error occurred|Application error|Internal Server Error/i;
@@ -25,14 +27,6 @@ const ROLE = "ZT_INVOICE_VIEWER";
 const ACTION = "zt.invoice.view";
 const SPARE_ROLE = "E2E_IAM13_F985EC";
 
-// TOTP codes for the demo accounts (fixed dev secrets from seed-demo-principals -totp).
-// JBSWY3DPEHPK3PXP base32 -> 333333 for admin@, 666666 for legal.counsel@ (at current step).
-function totpCode(email: string): string {
-  if (email === "admin@zoikosuite.com") return "333333";
-  if (email === "legal.counsel@zoikosuite.com") return "666666";
-  return "000000";
-}
-
 async function signIn(browser: Browser, who: { email: string; password: string } = ADMIN): Promise<Page> {
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
@@ -41,6 +35,7 @@ async function signIn(browser: Browser, who: { email: string; password: string }
   await page.fill("#email", who.email);
   await page.fill("#password", who.password);
   await page.click('button[type="submit"]');
+  await passCodeStep(page, who.email);
   await page.waitForURL(/\/admin(\/|\?|$)/, { timeout: 60_000, waitUntil: "commit" });
   return page;
 }
@@ -50,6 +45,14 @@ async function open(page: Page, path: string): Promise<string> {
   const body = await page.locator("body").innerText();
   expect(body, `${path} rendered an error page`).not.toMatch(PAGE_ERROR);
   return body;
+}
+
+/** Choose the first reason the dialog offers (the codes come from REASONS in app/admin/authorization/state). */
+async function pickReason(dialog: Locator): Promise<void> {
+  const codes = await dialog.locator("#reason_code option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value).filter(Boolean));
+  await dialog.locator("#reason_code").selectOption(codes[0]);
+  const note = dialog.locator("#reason_note");
+  if (await note.count()) await note.fill("UI e2e");
 }
 
 function drawer(page: Page, heading: string | RegExp): Locator {
@@ -91,11 +94,12 @@ async function closeDialog(page: Page) {
 }
 
 /** Check a permission on the Check access tab, as the signed-in person. */
-async function check(page: Page, principal: string, action: string): Promise<string> {
+async function check(page: Page, principal: string, action: string, breakGlassSession?: string): Promise<string> {
   await open(page, `${P}?tab=check`);
   const form = page.locator("form", { has: page.locator('input[name="action_type"][placeholder="e.g. invoice.approve"]') }).first();
   await form.locator('input[name="action_type"]').fill(action);
   await form.locator('input[name="principal_id"]').fill(principal);
+  if (breakGlassSession) await form.locator('input[name="break_glass_session_id"]').fill(breakGlassSession);
   await form.locator('button[type="submit"]').click();
   const answer = form.locator("dt", { hasText: "Answer" }).locator("xpath=following-sibling::dd[1]");
   await expect(answer).toBeVisible({ timeout: 60_000 });
@@ -103,8 +107,8 @@ async function check(page: Page, principal: string, action: string): Promise<str
 }
 
 /** Poll the check until the decision cache has caught up (TTL 5 s, watermark ~1 s). */
-async function expectAnswer(page: Page, want: RegExp) {
-  await expect.poll(() => check(page, SUBJECT, ACTION), { timeout: 45_000, intervals: [1_000, 2_000, 3_000] }).toMatch(want);
+async function expectAnswer(page: Page, want: RegExp, principal: string = SUBJECT, breakGlassSession?: string) {
+  await expect.poll(() => check(page, principal, ACTION, breakGlassSession), { timeout: 45_000, intervals: [1_000, 2_000, 3_000] }).toMatch(want);
 }
 
 test.describe.configure({ mode: "serial" });
@@ -269,11 +273,12 @@ test.describe("Authorization console (live)", () => {
     await expect(d).toContainText("Actions used");
   });
 
-  // The approving half (a second person with their own fresh second factor)
-  // needs demo principals enrolled in TOTP, which the seeded ones are not;
-  // authorization-svc's unit suite and the 14 Oct live run cover it. Here the
-  // console proves the gate in front of it: nothing is requested without one.
-  test("break-glass: a request without a fresh second factor asks for one and creates nothing", async () => {
+  // admin@ and legal.counsel@ sign in with password + authenticator code, and an
+  // MFA sign-in is a fresh second factor for 15 minutes. So a request is filed
+  // without a second prompt inside that window, and a code is asked for only
+  // once the sign-in is older (submitWithStepUp handles both). The refusal of a
+  // request with no fresh factor at all is pinned by authorization-svc's suite.
+  test("break-glass: filed under a fresh two-step sign-in, it waits for a second person, who rejects it", async () => {
     const incident = `INC-E2E-${SUBJECT.slice(0, 8)}`;
     await open(admin, `${P}?tab=elevated`);
     await admin.getByRole("button", { name: "Break glass", exact: true }).click();
@@ -281,17 +286,28 @@ test.describe("Authorization console (live)", () => {
     await dialog.locator("#incident_id").fill(incident);
     await dialog.locator("#requested_actions").fill(ACTION);
     await dialog.locator("#reason").fill("UI e2e: emergency access path");
-    await dialog.locator('button[type="submit"]').click();
-    await expect(dialog.getByRole("heading", { name: "Verify it's you" })).toBeVisible({ timeout: 60_000 });
-    await expect(dialog).toContainText("Your request is kept and sent as soon as you're verified");
+    await submitWithStepUp(dialog, ADMIN.email, dialog.locator("p", { hasText: /^Submitted for approval$/ }));
     await closeDialog(admin);
 
-    const body = await open(admin, `${P}?tab=elevated&q=${incident}`);
-    expect(body).toMatch(/Nothing matches this search and these filters\./);
+    // It grants nothing yet: a second person decides. The checker rejects it.
+    await open(checker, `${P}?tab=elevated&q=${incident}`);
+    const rejectBtn = checker.getByRole("button", { name: "Reject", exact: true }).first();
+    await expect(rejectBtn).toBeVisible();
+    await rejectBtn.click();
+    const rejectDialog = checker.locator("dialog[open]");
+    await expect(rejectDialog).toBeVisible();
+    const codes = await rejectDialog.locator("#reason_code option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value).filter(Boolean));
+    await rejectDialog.locator("#reason_code").selectOption(codes[0]);
+    const note = rejectDialog.locator("#reason_note");
+    if (await note.count()) await note.fill("UI e2e: not needed");
+    await submitWithStepUp(rejectDialog, CHECKER.email, rejectDialog.locator("p", { hasText: /^Done$/ }));
+    await closeDialog(checker);
+
+    await open(admin, `${P}?tab=elevated&q=${incident}`);
+    await expect(drawer(admin, "Session details")).toContainText("Rejected");
   });
 
-  // New test: break-glass with real TOTP step-up (REF-07).
-  test("break-glass: admin steps up with TOTP, legal counsel approves with TOTP, session active, then revoked", async () => {
+  test("break-glass: admin requests, legal counsel approves (two-step), session active, then revoked", async () => {
     const incident = `INC-E2E-TOTP-${SUBJECT.slice(0, 8)}`;
     await open(admin, `${P}?tab=elevated`);
     await admin.getByRole("button", { name: "Break glass", exact: true }).click();
@@ -299,85 +315,75 @@ test.describe("Authorization console (live)", () => {
     await dialog.locator("#incident_id").fill(incident);
     await dialog.locator("#requested_actions").fill(ACTION);
     await dialog.locator("#reason").fill("UI e2e: emergency access with TOTP");
-    await dialog.locator('button[type="submit"]').click();
-
-    // Step-up: Verify it's you with TOTP.
-    await expect(dialog.getByRole("heading", { name: "Verify it's you" })).toBeVisible({ timeout: 60_000 });
-    await dialog.locator("#totp_code").fill(totpCode(ADMIN.email));
-    await dialog.locator('button[type="submit"]').click();
-    await expect(dialog.locator("p", { hasText: /^Submitted for approval$/ })).toBeVisible({ timeout: 60_000 });
+    await submitWithStepUp(dialog, ADMIN.email, dialog.locator("p", { hasText: /^Submitted for approval$/ }));
     await closeDialog(admin);
 
-    // Legal counsel approves with their own TOTP step-up.
+    // Legal counsel approves; a code is asked for if their sign-in is older than 15 minutes.
     await open(checker, `${P}?tab=elevated&q=${incident}`);
     const approveBtn = checker.getByRole("button", { name: "Approve", exact: true }).first();
     await expect(approveBtn).toBeVisible();
     await approveBtn.click();
     const approveDialog = checker.locator("dialog[open]");
     await expect(approveDialog).toBeVisible();
-    await approveDialog.locator("#reason_code").selectOption("BREAK_GLASS_APPROVE");
-    await approveDialog.locator("#totp_code").fill(totpCode(CHECKER.email));
-    await approveDialog.locator('button[type="submit"]').click();
-    await expect(approveDialog.locator("p", { hasText: /^Done$/ })).toBeVisible({ timeout: 60_000 });
+    await pickReason(approveDialog);
+    await submitWithStepUp(approveDialog, CHECKER.email, approveDialog.locator("p", { hasText: /^Done$/ }));
     await closeDialog(checker);
 
     // Session is now Active. Admin can use it.
     await open(admin, `${P}?tab=elevated&q=${incident}`);
     await expect(drawer(admin, "Session details")).toContainText("Active");
+    const sessionHref = (await admin.locator("main table tbody tr a[href*='id=']").first().getAttribute("href")) ?? "";
+    const sessionId = new URL(sessionHref, "http://console").searchParams.get("id") ?? "";
+    expect(sessionId, "the session's id").not.toBe("");
 
-    // Check access with the active session.
-    await expectAnswer(admin, /^Allowed/);
+    // Without naming the session nothing is elevated; under it, the approved action is allowed.
+    // (Break-glass is for the requester: only eligible people may hold one.)
+    await expectAnswer(admin, /^Not allowed/, ADMIN_ID);
+    await expectAnswer(admin, /^Allowed/, ADMIN_ID, sessionId);
 
-    // Revoke the session.
+    // Revoke the session (back on its drawer: the checks above moved to the Check tab).
+    await open(admin, `${P}?tab=elevated&q=${incident}&id=${sessionId}`);
     const revokeBtn = admin.getByRole("button", { name: "Revoke", exact: true }).first();
     await expect(revokeBtn).toBeVisible();
     await revokeBtn.click();
     const revokeDialog = admin.locator("dialog[open]");
     await expect(revokeDialog).toBeVisible();
-    await revokeDialog.locator("#reason_code").selectOption("BREAK_GLASS_REVOKE");
-    await revokeDialog.locator('button[type="submit"]').click();
-    await expect(revokeDialog.locator("p", { hasText: /^Done$/ })).toBeVisible({ timeout: 60_000 });
+    await pickReason(revokeDialog);
+    await submitWithStepUp(revokeDialog, ADMIN.email, revokeDialog.locator("p", { hasText: /^Done$/ }));
     await closeDialog(admin);
 
     // Session is revoked. Access denied.
     await open(admin, `${P}?tab=elevated&q=${incident}`);
     await expect(drawer(admin, "Session details")).toContainText("Revoked");
-    await expectAnswer(admin, /^Not allowed/);
+    await expectAnswer(admin, /^Not allowed/, ADMIN_ID, sessionId);
   });
 
-  // New test: JIT approve with step-up.
-  test("JIT: admin requests with TOTP, checker approves with TOTP, session active, then revoked", async () => {
+  test("JIT: admin requests, checker approves (two-step), session active, then revoked", async () => {
     await open(admin, `${P}?tab=elevated&type=jit`);
-    await admin.getByRole("button", { name: "Request privileged access", exact: true }).click();
+    await admin.getByRole("button", { name: "Request JIT access", exact: true }).click();
     const dialog = admin.locator("dialog[open]");
-    await dialog.locator("#principal_id").fill(SUBJECT);
-    await dialog.locator("#requested_actions").fill(ACTION);
+    // For the requester: only people marked eligible for privileged access (iam.pam.eligible) may hold JIT.
+    // A write action: read-only JIT is granted at once, anything more waits for an independent approver.
+    await dialog.locator("#requested_actions").fill("zt.invoice.approve");
     await dialog.locator("#ticket_ref").fill(`ZT-JIT-${SUBJECT.slice(0, 8)}`);
+    await dialog.locator("#resource_scope").fill("invoice:ZT-E2E"); // required by the form
     await dialog.locator("#reason").fill("UI e2e: JIT with step-up");
-    await dialog.locator('button[type="submit"]').click();
-
-    // Step-up for request.
-    await expect(dialog.getByRole("heading", { name: "Verify it's you" })).toBeVisible({ timeout: 60_000 });
-    await dialog.locator("#totp_code").fill(totpCode(ADMIN.email));
-    await dialog.locator('button[type="submit"]').click();
-    await expect(dialog.locator("p", { hasText: /^Submitted for approval$/ })).toBeVisible({ timeout: 60_000 });
+    await submitWithStepUp(dialog, ADMIN.email, dialog.locator("p", { hasText: /^Submitted for approval$/ }));
     await closeDialog(admin);
 
-    // Checker approves with TOTP.
-    await open(checker, `${P}?tab=elevated&type=jit`);
+    // Checker approves.
+    await open(checker, `${P}?tab=elevated&type=jit&q=${SUBJECT.slice(0, 8)}`);
     const approveBtn = checker.getByRole("button", { name: "Approve", exact: true }).first();
     await expect(approveBtn).toBeVisible();
     await approveBtn.click();
     const approveDialog = checker.locator("dialog[open]");
     await expect(approveDialog).toBeVisible();
-    await approveDialog.locator("#reason_code").selectOption("JIT_APPROVE");
-    await approveDialog.locator("#totp_code").fill(totpCode(CHECKER.email));
-    await approveDialog.locator('button[type="submit"]').click();
-    await expect(approveDialog.locator("p", { hasText: /^Done$/ })).toBeVisible({ timeout: 60_000 });
+    await pickReason(approveDialog);
+    await submitWithStepUp(approveDialog, CHECKER.email, approveDialog.locator("p", { hasText: /^Done$/ }));
     await closeDialog(checker);
 
-    // Session is Active. Admin can use it.
-    await open(admin, `${P}?tab=elevated&type=jit`);
+    // Session is Active.
+    await open(admin, `${P}?tab=elevated&type=jit&q=${SUBJECT.slice(0, 8)}`);
     await expect(drawer(admin, "Session details")).toContainText("Active");
 
     // Revoke.
@@ -386,13 +392,12 @@ test.describe("Authorization console (live)", () => {
     await revokeBtn.click();
     const revokeDialog = admin.locator("dialog[open]");
     await expect(revokeDialog).toBeVisible();
-    await revokeDialog.locator("#reason_code").selectOption("JIT_REVOKE");
-    await revokeDialog.locator('button[type="submit"]').click();
-    await expect(revokeDialog.locator("p", { hasText: /^Done$/ })).toBeVisible({ timeout: 60_000 });
+    await pickReason(revokeDialog);
+    await submitWithStepUp(revokeDialog, ADMIN.email, revokeDialog.locator("p", { hasText: /^Done$/ }));
     await closeDialog(admin);
 
     // Session revoked.
-    await open(admin, `${P}?tab=elevated&type=jit`);
+    await open(admin, `${P}?tab=elevated&type=jit&q=${SUBJECT.slice(0, 8)}`);
     await expect(drawer(admin, "Session details")).toContainText("Revoked");
   });
 
