@@ -31,6 +31,7 @@ import {
   Workflow,
   ClipboardCheck,
   Landmark,
+  Library,
   Wallet,
   Calculator,
   Settings2,
@@ -475,6 +476,7 @@ export const NAV_SECTIONS: { title: string; icon: LucideIcon; items: typeof SECO
     icon: Scale,
     items: [
       { label: "Legal & Contracts", href: "/admin/legal", icon: Scale },
+      { label: "Corporate & Legal Registers", href: "/admin/registers", icon: Library },
       { label: "Document Vault", href: "/admin/documents", icon: FileText },
       { label: "Retention & Holds", href: "/admin/retention", icon: Snowflake },
       { label: "Privacy & Consent", href: "/admin/privacy", icon: ShieldCheck },
