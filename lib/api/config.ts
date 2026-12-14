@@ -63,7 +63,10 @@ const DEFAULTS = {
   orgStructure:               "http://127.0.0.1:8116",  // org-structure-svc
   offboardingSeverance:       "http://127.0.0.1:8117",  // offboarding-severance-svc
   workforceCompliance:        "http://127.0.0.1:8118",  // workforce-compliance-svc
-  workforceConsole:           "http://127.0.0.1:8193",  // workforce-console-svc
+  // Host 8193 is reconciliation-intelligence-svc's in the backend compose
+  // ("8193:8137"), so the console takes the free host port 8206. The backend
+  // compose entry for workforce-console-svc must publish "8206:8193" to match.
+  workforceConsole:           "http://127.0.0.1:8206",  // workforce-console-svc
   // Compose publishes performance-review-svc on 8139. (8182 is
   // reconciliation-engine-svc there, so this must not point at it.)
   performanceReview:          "http://127.0.0.1:8139",  // performance-review-svc
