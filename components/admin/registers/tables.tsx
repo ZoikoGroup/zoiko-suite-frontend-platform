@@ -2,6 +2,7 @@
 // view is the URL. Facts a service marks UNVERIFIED or NOT_CHECKED are shown as such, never as confirmed.
 
 import type { ReactNode } from "react";
+import Link from "next/link";
 import { Badge } from "@/components/ui";
 import { TwoLine, type RegisterColumn } from "@/components/admin/console";
 import { cn } from "@/lib/utils";
@@ -39,6 +40,16 @@ function Unchecked({ children }: { children: ReactNode }) {
     <span className="inline-flex w-fit items-center rounded-md bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-500/30">
       {children}
     </span>
+  );
+}
+
+/** Wraps a record's name in a link to its drawer, when the page says where the drawer lives. */
+function open(href: ((id: string) => string) | undefined, id: string, node: ReactNode): ReactNode {
+  if (!href) return node;
+  return (
+    <Link href={href(id)} className="block rounded hover:underline focus-visible:outline focus-visible:outline-2">
+      {node}
+    </Link>
   );
 }
 
@@ -121,14 +132,14 @@ export function CapTableView({ table }: { table: CapTable }) {
 
 const OFFICER_TONE: Record<string, Tone> = { ACTIVE: "success", PROPOSED: "info", APPROVED: "info", EXPIRED: "neutral", RESIGNED: "neutral", REMOVED: "danger", ENDED: "neutral" };
 
-export function OfficersTable({ officers }: { officers: OfficerAppointment[] }) {
+export function OfficersTable({ officers, hrefFor }: { officers: OfficerAppointment[]; hrefFor?: (id: string) => string }) {
   return (
     <RegisterTable
       columns={[{ label: "Person / office" }, { label: "Category" }, { label: "Term" }, { label: "Status" }, { label: "Checked" }]}
       rows={rows(officers.map((o) => ({
         key: o.appointment_id,
         cells: [
-          <TwoLine key="p" primary={o.office_title} secondary={o.person_id} />,
+          <span key="p">{open(hrefFor, o.appointment_id, <TwoLine primary={o.office_title} secondary={o.person_id} />)}</span>,
           cell("c", words(o.office_category)),
           cell("t", `${fmtDate(o.term_start)} → ${o.ended_on ? fmtDate(o.ended_on) : o.term_end ? fmtDate(o.term_end) : "open"}`),
           <StatusBadge key="s" status={o.effective_status} tones={OFFICER_TONE} />,
@@ -148,14 +159,14 @@ export function OfficersTable({ officers }: { officers: OfficerAppointment[] }) 
 const MATTER_TONE: Record<string, Tone> = { OPEN: "info", ACTIVE: "success", SETTLING: "warning", CLOSED: "neutral" };
 const PRIV_TONE: Record<string, Tone> = { STANDARD: "neutral", CONFIDENTIAL: "warning", PRIVILEGED: "danger" };
 
-export function MattersTable({ matters }: { matters: LegalMatter[] }) {
+export function MattersTable({ matters, hrefFor }: { matters: LegalMatter[]; hrefFor?: (id: string) => string }) {
   return (
     <RegisterTable
       columns={[{ label: "Matter" }, { label: "Type" }, { label: "Status" }, { label: "Privilege" }, { label: "Opened" }]}
       rows={rows(matters.map((m) => ({
         key: m.matter_id,
         cells: [
-          <TwoLine key="m" primary={m.title} secondary={[m.forum, m.jurisdiction].filter(Boolean).join(" · ") || m.matter_id} />,
+          <span key="m">{open(hrefFor, m.matter_id, <TwoLine primary={m.title} secondary={[m.forum, m.jurisdiction].filter(Boolean).join(" · ") || m.matter_id} />)}</span>,
           cell("t", words(m.matter_type)),
           <StatusBadge key="s" status={m.status} tones={MATTER_TONE} />,
           <StatusBadge key="p" status={m.privilege_class} tones={PRIV_TONE} />,
@@ -177,14 +188,14 @@ export function expiryText(expiresOn?: string, days?: number): ReactNode {
   return `${fmtDate(expiresOn)}${tail}`;
 }
 
-export function IPTable({ assets }: { assets: IPAsset[] }) {
+export function IPTable({ assets, hrefFor }: { assets: IPAsset[]; hrefFor?: (id: string) => string }) {
   return (
     <RegisterTable
       columns={[{ label: "Asset" }, { label: "Type" }, { label: "Status" }, { label: "Number" }, { label: "Expires" }, { label: "Registry" }]}
       rows={rows(assets.map((a) => ({
         key: a.asset_id,
         cells: [
-          <TwoLine key="a" primary={a.title} secondary={a.jurisdiction ?? a.asset_id} />,
+          <span key="a">{open(hrefFor, a.asset_id, <TwoLine primary={a.title} secondary={a.jurisdiction ?? a.asset_id} />)}</span>,
           cell("t", words(a.ip_type)),
           <StatusBadge key="s" status={a.effective_status} tones={IP_TONE} />,
           cell("n", a.registration_no ?? a.application_no ?? "—"),
@@ -201,14 +212,14 @@ export function IPTable({ assets }: { assets: IPAsset[] }) {
 
 const PERMIT_TONE: Record<string, Tone> = { ACTIVE: "success", RENEWAL_PENDING: "info", APPLIED: "info", SUSPENDED: "warning", EXPIRED: "danger", REVOKED: "danger", SURRENDERED: "neutral" };
 
-export function PermitsTable({ permits }: { permits: Permit[] }) {
+export function PermitsTable({ permits, hrefFor }: { permits: Permit[]; hrefFor?: (id: string) => string }) {
   return (
     <RegisterTable
       columns={[{ label: "Permit" }, { label: "Authority" }, { label: "Status" }, { label: "Number" }, { label: "Expires" }, { label: "Authority check" }]}
       rows={rows(permits.map((p) => ({
         key: p.permit_id,
         cells: [
-          <TwoLine key="p" primary={p.title} secondary={words(p.permit_type)} />,
+          <span key="p">{open(hrefFor, p.permit_id, <TwoLine primary={p.title} secondary={words(p.permit_type)} />)}</span>,
           <TwoLine key="a" primary={p.authority} secondary={p.jurisdiction_id} />,
           <StatusBadge key="s" status={p.effective_status} tones={PERMIT_TONE} />,
           cell("n", p.permit_no ?? "—"),

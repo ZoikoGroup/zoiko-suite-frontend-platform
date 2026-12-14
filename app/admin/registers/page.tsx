@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Metadata } from "next";
 import { BookOpenCheck, CalendarClock, FileBadge2, Gavel, ShieldAlert, Users } from "lucide-react";
 import { PageHeader } from "@/components/admin/shared";
@@ -11,6 +12,9 @@ import {
   OfficersTable,
   PermitsTable,
 } from "@/components/admin/registers/tables";
+import { CommandPanel } from "@/components/admin/registers/CommandPanel";
+import { OfficerDrawer, RecordDrawer } from "@/components/admin/registers/RecordDrawer";
+import { COMMAND_BY_KEY } from "@/lib/register-commands";
 import { currentSession } from "@/lib/authz-inbox";
 import type { ApiError } from "@/lib/api/client";
 import {
@@ -18,6 +22,7 @@ import {
   expiringWithin,
   getBoard,
   getCapTable,
+  getRecordDetail,
   listCalendar,
   listIPAssets,
   listMatters,
@@ -41,13 +46,23 @@ const TABS = [
 ] as const;
 type TabKey = (typeof TABS)[number]["key"];
 
+/** The commands that create a record, offered on the tab of the register they add to. */
+const CREATE_ON: Partial<Record<TabKey, { label: string; keys: string[] }>> = {
+  ownership: { label: "Add a share class or propose a transaction", keys: ["share_class_create", "share_txn_propose"] },
+  officers: { label: "Propose an appointment", keys: ["officer_propose"] },
+  matters: { label: "Open a legal matter", keys: ["matter_open"] },
+  ip: { label: "Add an IP asset", keys: ["ip_create"] },
+  permits: { label: "Add a permit or licence", keys: ["permit_create"] },
+};
+
 type Params = Record<string, string | string[] | undefined>;
 
 const first = (v: string | string[] | undefined): string | undefined => (Array.isArray(v) ? v[0] : v);
 
-function href(entity: string, tab: TabKey): string {
+function href(entity: string, tab: TabKey, open?: string): string {
   const p = new URLSearchParams({ tab });
   if (entity) p.set("entity", entity);
+  if (open) p.set("open", open);
   return `${BASE}?${p.toString()}`;
 }
 
@@ -113,6 +128,39 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
   };
   const show = (n: number | null) => (n === null ? "—" : n);
 
+  // One id per render: it is the idempotency key of anything submitted from this page, and a refresh after a
+  // successful write renders a new one, so two separate commands are never mistaken for a retry of each other.
+  const correlationId = randomUUID();
+  const openId = first(params.open) ?? "";
+  const rowHref = (id: string) => href(entity, tab, id);
+  const closeHref = href(entity, tab);
+  const create = CREATE_ON[tab];
+
+  let drawer: React.ReactNode = null;
+  if (openId && tab === "officers") {
+    const o = officers.ok ? (officers.data.officers ?? []).find((x) => x.appointment_id === openId) : undefined;
+    drawer = o ? (
+      <OfficerDrawer
+        id={o.appointment_id}
+        title={`${o.office_title} — ${o.person_id}`}
+        status={o.effective_status}
+        closeHref={closeHref}
+        entityId={entity}
+        correlationId={correlationId}
+        facts={[["Category", o.office_category], ["Stored status", o.status], ["Term starts", o.term_start], ["Term ends", o.term_end ?? "open"], ["Person identity", `${o.person_identity} (not checked)`], ["Eligibility", `${o.eligibility} (not checked)`]]}
+      />
+    ) : (
+      <Unavailable what="That appointment" error={{ status: 404, message: "not found" } as ApiError} />
+    );
+  } else if (openId && (tab === "matters" || tab === "ip" || tab === "permits")) {
+    const detail = await getRecordDetail(identity, tab === "matters" ? "matter" : tab === "ip" ? "ip" : "permit", openId);
+    drawer = detail.ok ? (
+      <RecordDrawer detail={detail.data} closeHref={closeHref} entityId={entity} correlationId={correlationId} />
+    ) : (
+      <Unavailable what="That record" error={detail.error} />
+    );
+  }
+
   return (
     <div className="space-y-5">
       {header}
@@ -132,6 +180,21 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
         <KpiCard label="Overdue obligations" value={show(kpi.overdue)} icon={CalendarClock} tone={kpi.overdue === null ? "neutral" : kpi.overdue > 0 ? "red" : "green"} helper="from the obligation calendar" href={href(entity, "calendar")} />
       </KpiGrid>
 
+      {drawer}
+
+      {create && (
+        <details className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+          <summary className="cursor-pointer px-5 py-3 text-[13px] font-semibold text-navy-950 dark:text-slate-100">{create.label}</summary>
+          <div className="border-t border-slate-100 p-5 dark:border-slate-800">
+            <CommandPanel
+              commands={create.keys.map((k) => COMMAND_BY_KEY.get(k)!)}
+              entityId={entity}
+              correlationId={correlationId}
+            />
+          </div>
+        </details>
+      )}
+
       <RegisterCard
         active={tab}
         tabs={TABS.map((t) => ({
@@ -147,10 +210,10 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
         }))}
       >
         {tab === "ownership" && (cap.ok ? <CapTableView table={cap.data} /> : <Unavailable what="The share register" error={cap.error} />)}
-        {tab === "officers" && (officers.ok ? <OfficersTable officers={officers.data.officers ?? []} /> : <Unavailable what="The officer register" error={officers.error} />)}
-        {tab === "matters" && (matters.ok ? <MattersTable matters={matters.data.matters ?? []} /> : <Unavailable what="The legal matters register" error={matters.error} />)}
-        {tab === "ip" && (ip.ok ? <IPTable assets={ip.data.assets ?? []} /> : <Unavailable what="The IP register" error={ip.error} />)}
-        {tab === "permits" && (permits.ok ? <PermitsTable permits={permits.data.permits ?? []} /> : <Unavailable what="The permits register" error={permits.error} />)}
+        {tab === "officers" && (officers.ok ? <OfficersTable officers={officers.data.officers ?? []} hrefFor={rowHref} /> : <Unavailable what="The officer register" error={officers.error} />)}
+        {tab === "matters" && (matters.ok ? <MattersTable matters={matters.data.matters ?? []} hrefFor={rowHref} /> : <Unavailable what="The legal matters register" error={matters.error} />)}
+        {tab === "ip" && (ip.ok ? <IPTable assets={ip.data.assets ?? []} hrefFor={rowHref} /> : <Unavailable what="The IP register" error={ip.error} />)}
+        {tab === "permits" && (permits.ok ? <PermitsTable permits={permits.data.permits ?? []} hrefFor={rowHref} /> : <Unavailable what="The permits register" error={permits.error} />)}
         {tab === "calendar" && (
           <div className="space-y-4 p-5">
             <div>
@@ -170,7 +233,7 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
       </RegisterCard>
 
       <ControlsFooter right="corporate-actions · contract-lifecycle · filing-tracker · obligations · live data">
-        Read-only view. Holder and person identity are UNVERIFIED, eligibility NOT_CHECKED, and IP and permit numbers are not checked with the issuing office: the registers carry them as given. Restricted legal matters are shown only to people on their access list.
+        Every change is a new recorded entry made by the service under your own permissions; the console only sends it. Holder and person identity are UNVERIFIED, eligibility NOT_CHECKED, and IP and permit numbers are not checked with the issuing office: the registers carry them as given. Restricted legal matters are shown only to people on their access list.
       </ControlsFooter>
     </div>
   );

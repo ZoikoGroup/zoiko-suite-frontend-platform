@@ -173,6 +173,113 @@ export function listCalendar(identity: Identity, entityId: string, view: "upcomi
   return apiGet("obligations", "/v1/obligation-calendar", { identity, query: { legal_entity_id: entityId, view, limit: 100 } });
 }
 
+// ── record detail (drawers) ─────────────────────────────────────────────────
+
+export type SubItem = {
+  id: string;
+  title: string;
+  /** Short facts, already phrased for display. */
+  lines: string[];
+  status?: string;
+  /** Set when the item can be the target of a "complete / terminate / meet" command. */
+  actionable?: boolean;
+};
+
+export type RecordKind = "matter" | "ip" | "permit";
+
+export type RecordDetail = {
+  kind: RecordKind;
+  id: string;
+  title: string;
+  status: string;
+  facts: [string, string][];
+  /** Sections that could not be read keep their error, so they are not drawn as empty. */
+  sections: { label: string; items: SubItem[]; error?: string; subCommand?: string }[];
+};
+
+type Rec = Record<string, unknown>;
+const s = (v: unknown): string => (typeof v === "string" ? v : v == null ? "" : String(v));
+const join = (...p: unknown[]): string[] => p.map(s).filter(Boolean);
+
+async function list(service: "contracts" | "filingTracker", path: string, key: string, identity: Identity): Promise<{ rows: Rec[] } | { error: string }> {
+  const r = await apiGet<Rec>(service, path, { identity });
+  if (!r.ok) return { error: explainRegisterError(r.error.message) };
+  const v = r.data[key];
+  return { rows: Array.isArray(v) ? (v as Rec[]) : [] };
+}
+
+function section(label: string, got: { rows: Rec[] } | { error: string }, map: (r: Rec) => SubItem, subCommand?: string): RecordDetail["sections"][number] {
+  return "error" in got ? { label, items: [], error: got.error } : { label, items: got.rows.map(map), subCommand };
+}
+
+const evidenceItem = (r: Rec): SubItem => ({ id: s(r.evidence_id), title: s(r.document_ref), lines: join(r.description, "Link not verified against the vault") });
+const eventItem = (r: Rec): SubItem => ({ id: s(r.event_id), title: s(r.event_type).replace(/_/g, " ").toLowerCase(), lines: join(`${s(r.occurred_at).slice(0, 10)} by ${s(r.actor_id)}`) });
+
+export async function getRecordDetail(identity: Identity, kind: RecordKind, id: string): Promise<ApiResult<RecordDetail>> {
+  const e = encodeURIComponent(id);
+  if (kind === "matter") {
+    const head = await apiGet<Rec>("contracts", `/v1/legal-matters/${e}`, { identity });
+    if (!head.ok) return head;
+    const m = head.data;
+    const base = `/v1/legal-matters/${e}`;
+    const [counsel, issues, deadlines, holds, evidence, events] = await Promise.all(
+      ["counsel", "issues", "deadlines", "hold-requests", "evidence", "events"].map((p) => list("contracts", `${base}/${p}`, p.replace("-", "_"), identity)),
+    );
+    return {
+      ok: true,
+      data: {
+        kind, id, title: s(m.title), status: s(m.status),
+        facts: [["Type", s(m.matter_type)], ["Privilege", s(m.privilege_class)], ["Forum", s(m.forum) || "—"], ["Jurisdiction", s(m.jurisdiction) || "—"], ["Open deadlines", s(m.open_deadlines)], ["Overdue deadlines", s(m.overdue_deadlines)]],
+        sections: [
+          section("Counsel", counsel, (r) => ({ id: s(r.counsel_id), title: s(r.display_name), lines: join(r.kind, r.scope, `access ${s(r.access_from)} → ${s(r.access_until) || "open"}`) })),
+          section("Issues", issues, (r) => ({ id: s(r.issue_id), title: s(r.title), lines: join(r.description) })),
+          section("Deadlines", deadlines, (r) => ({ id: s(r.deadline_id), title: s(r.title), status: s(r.effective_status), actionable: s(r.status) !== "COMPLETED", lines: join(`due ${s(r.due_date)}`, r.basis, r.completed_on && `completed ${s(r.completed_on)}`) }), "matter_deadline_complete"),
+          section("Hold requests", holds, (r) => ({ id: s(r.request_id), title: s(r.reason), status: s(r.hold_status) || s(r.status), lines: join(r.scope_description, r.authority, r.failure) })),
+          section("Evidence", evidence, evidenceItem),
+          section("History", events, eventItem),
+        ],
+      },
+    };
+  }
+  if (kind === "ip") {
+    const base = `/v1/ip-assets/${e}`;
+    const head = await apiGet<Rec>("contracts", base, { identity });
+    if (!head.ok) return head;
+    const a = head.data;
+    const [deadlines, licences, evidence, events] = await Promise.all(["deadlines", "licences", "evidence", "events"].map((p) => list("contracts", `${base}/${p}`, p, identity)));
+    return {
+      ok: true,
+      data: {
+        kind, id, title: s(a.title), status: s(a.effective_status) || s(a.status),
+        facts: [["Type", s(a.ip_type)], ["Jurisdiction", s(a.jurisdiction) || "—"], ["Registration no.", s(a.registration_no) || "—"], ["Application no.", s(a.application_no) || "—"], ["Expires", s(a.expires_on) || "—"], ["Registry check", "Not verified"]],
+        sections: [
+          section("Deadlines", deadlines, (r) => ({ id: s(r.deadline_id), title: s(r.title), status: s(r.effective_status), actionable: s(r.status) !== "COMPLETED", lines: join(r.kind, `due ${s(r.due_date)}`, r.basis, r.completed_on && `completed ${s(r.completed_on)}`) }), "ip_deadline_complete"),
+          section("Licences", licences, (r) => ({ id: s(r.licence_id), title: `${s(r.direction) === "IN" ? "From" : "To"} ${s(r.counterparty_name)}`, status: s(r.effective_status), actionable: !r.terminated_on, lines: join(r.territory, r.exclusive ? "exclusive" : "non-exclusive", `${s(r.starts_on)} → ${s(r.ends_on) || "open"}`, r.terminated_on && `terminated ${s(r.terminated_on)}`) }), "ip_licence_end"),
+          section("Evidence", evidence, evidenceItem),
+          section("History", events, eventItem),
+        ],
+      },
+    };
+  }
+  const base = `/v1/permits/${e}`;
+  const head = await apiGet<Rec>("filingTracker", base, { identity });
+  if (!head.ok) return head;
+  const p = head.data;
+  const [conditions, evidence, events] = await Promise.all(["conditions", "evidence", "events"].map((x) => list("filingTracker", `${base}/${x}`, x, identity)));
+  return {
+    ok: true,
+    data: {
+      kind, id, title: s(p.title), status: s(p.effective_status) || s(p.status),
+      facts: [["Type", s(p.permit_type)], ["Authority", s(p.authority)], ["Jurisdiction", s(p.jurisdiction_id)], ["Permit no.", s(p.permit_no) || "—"], ["Expires", s(p.expires_on) || "—"], ["Authority check", "Not verified"]],
+      sections: [
+        section("Conditions", conditions, (r) => ({ id: s(r.condition_id), title: s(r.description), status: s(r.effective_status), actionable: s(r.status) !== "MET", lines: join(r.due_date ? `due ${s(r.due_date)}` : "standing", r.met_on && `met ${s(r.met_on)}`) }), "permit_condition_meet"),
+        section("Evidence", evidence, evidenceItem),
+        section("History", events, eventItem),
+      ],
+    },
+  };
+}
+
 // ── summaries (pure, so they are tested without a service) ──────────────────
 
 export type RegistersSummary = {
