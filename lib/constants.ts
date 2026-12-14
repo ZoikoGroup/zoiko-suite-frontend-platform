@@ -435,9 +435,8 @@ export const NAV_SECTIONS: { title: string; icon: LucideIcon; items: typeof SECO
   },
   { title: "Identity, Scope & Foundation", icon: Fingerprint, items: DOMAIN_1_IDENTITY },
   { title: "Governance Platform", icon: Landmark, items: DOMAIN_2_GOVERNANCE },
-  // The whole Evidence & Audit domain in one group, so every page in it is reached
-  // from one place. (The designs scatter these across other groups; we keep them
-  // together on purpose.)
+  // Document Vault and Retention & Holds sit under Legal & Records, as the
+  // Legal / Corporate / Commercial console designs place them.
   {
     title: "Evidence & Audit",
     icon: FileArchive,
@@ -445,8 +444,6 @@ export const NAV_SECTIONS: { title: string; icon: LucideIcon; items: typeof SECO
       // evidence-requirements-svc, evidence-manifest-svc and workflow-history-svc
       { label: "Evidence", href: "/admin/evidence", icon: ClipboardCheck },
       { label: "Audit Event Store", href: "/admin/audit-events", icon: History },
-      { label: "Document Vault", href: "/admin/documents", icon: FileText },
-      { label: "Retention & Holds", href: "/admin/retention", icon: Snowflake },
     ],
   },
   {
@@ -464,13 +461,23 @@ export const NAV_SECTIONS: { title: string; icon: LucideIcon; items: typeof SECO
       { label: "Payroll", href: "/admin/payroll", icon: Banknote },
     ],
   },
+  // The Legal / Corporate / Commercial designs split this domain into two groups.
   {
-    title: "Legal, Corporate & Commercial",
+    title: "Procurement & Commercial",
+    icon: ShoppingCart,
+    items: [
+      { label: "Purchase Requests", href: "/admin/purchase-requests", icon: ClipboardList },
+      { label: "Commercial Operations", href: "/admin/commercial-ops", icon: Handshake },
+    ],
+  },
+  {
+    title: "Legal & Records",
     icon: Scale,
     items: [
       { label: "Legal & Contracts", href: "/admin/legal", icon: Scale },
-      { label: "Commercial Ops", href: "/admin/commercial-ops", icon: ShoppingCart },
-      { label: "Purchase Requests", href: "/admin/purchase-requests", icon: ClipboardList },
+      { label: "Document Vault", href: "/admin/documents", icon: FileText },
+      { label: "Retention & Holds", href: "/admin/retention", icon: Snowflake },
+      { label: "Privacy & Consent", href: "/admin/privacy", icon: ShieldCheck },
     ],
   },
   {
