@@ -93,13 +93,13 @@ const DEFAULTS = {
   exceptionEscalation:        "http://127.0.0.1:8133",  // exception-escalation-svc
 
   // ── BLOCK 8 · Intelligence & Reporting ──────────────────────────────────
-  anomalyDetection:           "http://127.0.0.1:8153",  // anomaly-detection-svc
-  forecasting:                "http://127.0.0.1:8135",  // forecasting-svc
-  complianceRiskScoring:      "http://127.0.0.1:8136",  // compliance-risk-scoring-svc
-  reconciliationIntel:        "http://127.0.0.1:8137",  // reconciliation-intelligence-svc
-  reportingOrchestration:     "http://127.0.0.1:8138",  // reporting-orchestration-svc
-  decisionSupport:            "http://127.0.0.1:8154",  // decision-support-svc
-  migrationIntegrity:         "http://127.0.0.1:8139",  // migration-integrity-svc
+  anomalyDetection:           "http://127.0.0.1:8190",  // anomaly-detection-svc
+  forecasting:                "http://127.0.0.1:8191",  // forecasting-svc
+  complianceRiskScoring:      "http://127.0.0.1:8192",  // compliance-risk-scoring-svc
+  reconciliationIntel:        "http://127.0.0.1:8196",  // reconciliation-intelligence-svc
+  reportingOrchestration:     "http://127.0.0.1:8194",  // reporting-orchestration-svc
+  decisionSupport:            "http://127.0.0.1:8197",  // decision-support-svc
+  migrationIntegrity:         "http://127.0.0.1:8195",  // migration-integrity-svc
 
   // ── BLOCK 9 · Security & Trust ──────────────────────────────────────────
   mtlsManagement:             "http://127.0.0.1:8140",  // mtls-management-svc
@@ -121,7 +121,7 @@ const DEFAULTS = {
   // ── Integration & Intelligence Aliases ──────────────────────────────────
   connectivityApiBridge:      "http://127.0.0.1:8144",  // connectivity-api-bridge-svc
   esignatureIntegration:      "http://127.0.0.1:8148",  // esignature-integration-svc
-  reconciliationIntelligence: "http://127.0.0.1:8137",  // reconciliation-intelligence-svc
+  reconciliationIntelligence: "http://127.0.0.1:8196",  // reconciliation-intelligence-svc
 
   // ── Additional Domain Services ──────────────────────────────────────────
   // jurisdiction-rules-svc, notification-svc, search-indexer-svc and

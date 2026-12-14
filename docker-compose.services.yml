@@ -183,7 +183,11 @@ services:
   anomaly-detection-svc:
     <<: *mock-svc
     container_name: anomaly-detection-svc
-    ports: ["8153:8153"]
+    ports:
+      - target: 8153
+        published: "8190"
+        protocol: tcp
+        mode: host
     environment:
       SERVICE_NAME: anomaly-detection-svc
       PORT: "8153"
@@ -191,7 +195,11 @@ services:
   forecasting-svc:
     <<: *mock-svc
     container_name: forecasting-svc
-    ports: ["8135:8135"]
+    ports:
+      - target: 8135
+        published: "8191"
+        protocol: tcp
+        mode: host
     environment:
       SERVICE_NAME: forecasting-svc
       PORT: "8135"
@@ -199,7 +207,11 @@ services:
   compliance-risk-scoring-svc:
     <<: *mock-svc
     container_name: compliance-risk-scoring-svc
-    ports: ["8136:8136"]
+    ports:
+      - target: 8136
+        published: "8192"
+        protocol: tcp
+        mode: host
     environment:
       SERVICE_NAME: compliance-risk-scoring-svc
       PORT: "8136"
@@ -207,7 +219,11 @@ services:
   reconciliation-intelligence-svc:
     <<: *mock-svc
     container_name: reconciliation-intelligence-svc
-    ports: ["8137:8137"]
+    ports:
+      - target: 8137
+        published: "8196"
+        protocol: tcp
+        mode: host
     environment:
       SERVICE_NAME: reconciliation-intelligence-svc
       PORT: "8137"
@@ -215,7 +231,11 @@ services:
   reporting-orchestration-svc:
     <<: *mock-svc
     container_name: reporting-orchestration-svc
-    ports: ["8138:8138"]
+    ports:
+      - target: 8138
+        published: "8194"
+        protocol: tcp
+        mode: host
     environment:
       SERVICE_NAME: reporting-orchestration-svc
       PORT: "8138"
@@ -223,7 +243,11 @@ services:
   decision-support-svc:
     <<: *mock-svc
     container_name: decision-support-svc
-    ports: ["8154:8154"]
+    ports:
+      - target: 8154
+        published: "8197"
+        protocol: tcp
+        mode: host
     environment:
       SERVICE_NAME: decision-support-svc
       PORT: "8154"
@@ -231,7 +255,11 @@ services:
   migration-integrity-svc:
     <<: *mock-svc
     container_name: migration-integrity-svc
-    ports: ["8139:8139"]
+    ports:
+      - target: 8139
+        published: "8195"
+        protocol: tcp
+        mode: host
     environment:
       SERVICE_NAME: migration-integrity-svc
       PORT: "8139"
