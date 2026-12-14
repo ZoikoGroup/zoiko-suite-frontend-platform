@@ -23,6 +23,7 @@ import {
   DecisionSupportPanel,
   MigrationIntegrityPanel,
 } from "@/components/admin/intelligence";
+import { IntelligenceServiceStatus } from "@/components/admin/intelligence/IntelligenceServiceStatus";
 
 export const metadata: Metadata = {
   title: "Intelligence & Reporting | Zoiko Suite",
@@ -68,16 +69,6 @@ function SectionCard({
   );
 }
 
-const CORE_SERVICES = [
-  "anomaly-detection-svc",
-  "forecasting-svc",
-  "compliance-risk-scoring-svc",
-  "reconciliation-intelligence-svc",
-  "reporting-orchestration-svc",
-  "decision-support-svc",
-  "migration-integrity-svc",
-];
-
 export default async function IntelligencePage() {
   const domain = DOMAINS.find((d) => d.key === "intelligence") ?? {
     label: "Intelligence & Reporting",
@@ -108,17 +99,7 @@ export default async function IntelligencePage() {
 
       <IntelligenceProcessTimeline />
 
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-7">
-        {CORE_SERVICES.map((svc) => (
-          <div
-            key={svc}
-            className="flex items-center justify-between rounded-lg border border-slate-200 bg-white p-2.5 text-xs font-medium text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
-          >
-            <span className="truncate">{svc}</span>
-            <span className="ml-2 h-2 w-2 shrink-0 rounded-full bg-indigo-500" />
-          </div>
-        ))}
-      </div>
+      <IntelligenceServiceStatus />
 
       <hr className="border-slate-200 dark:border-slate-800" />
 
