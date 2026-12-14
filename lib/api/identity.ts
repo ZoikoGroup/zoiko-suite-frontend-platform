@@ -785,9 +785,21 @@ export async function getJWKS(): Promise<ApiResult<JWKSResponse>> {
 
 // ─── GET /health ─────────────────────────────────────────────────────────────
 
-/** Liveness/readiness. Public — no identity headers. */
+/**
+ * Liveness/readiness. Public — no identity headers.
+ *
+ * A degraded service answers 503 WITH its report (which check failed). That body is the answer, not an error:
+ * reading it as unreadable hid the failed check exactly when an operator needed it (14 Dec 2026).
+ */
 export async function getIdentityHealth(): Promise<ApiResult<HealthStatus>> {
-  return apiGet<HealthStatus>("identityContext", "/health");
+  const res = await apiGet<HealthStatus>("identityContext", "/health");
+  if (!res.ok && res.error.status === 503) {
+    const body = res.error.body as Partial<HealthStatus> | undefined;
+    if (body && (body.status === "degraded" || body.status === "healthy") && body.checks && typeof body.checks === "object") {
+      return { ok: true, data: body as HealthStatus };
+    }
+  }
+  return res;
 }
 
 // ─── Error helpers ───────────────────────────────────────────────────────────
@@ -1123,10 +1135,38 @@ export type FederationConnection = {
   status_reason?: string;
   active_version: number | null;
   latest_version: number;
+  /** The latest version's own status (14 Dec 2026): tells a rejected proposal or a pending change apart. */
+  latest_version_status?: string;
   created_by: string;
   created_at: string;
   updated_at: string;
 };
+
+/** One frozen trust configuration of a connection: what an approver approves, by its fingerprint. */
+export type FederationVersion = {
+  version: number;
+  status: string;
+  fingerprint: string;
+  config: {
+    issuer: string;
+    audience: string;
+    jwks_uri: string;
+    allowed_algs?: string[];
+    mfa_amr_values?: string[];
+    mfa_acr_values?: string[];
+    max_token_age_seconds?: number;
+    outage_behavior?: string;
+    key_grace_seconds?: number;
+    jit_enabled?: boolean;
+  };
+  created_by: string;
+  created_at: string;
+  decided_by?: string;
+  decided_at?: string;
+  decision_reason?: string;
+};
+
+export type FederationConnectionDetail = FederationConnection & { versions: FederationVersion[] };
 
 /** OIDC discovery (RFC 8414 / OIDC Discovery), as the hosted login publishes it. */
 export type OidcDiscovery = {
@@ -1218,6 +1258,11 @@ export function listPasswordResets(
 /** The tenant's federation connections. 404 means federation is not enabled on this deployment. */
 export function listFederationConnections(identity: CallerIdentity): Promise<ApiResult<FederationConnection[]>> {
   return apiGet<FederationConnection[]>("identityContext", "/v1/federation/connections", { identity });
+}
+
+/** One connection with its versions, newest first (what the drawer shows an approver). */
+export function getFederationConnection(identity: CallerIdentity, connectionId: string): Promise<ApiResult<FederationConnectionDetail>> {
+  return apiGet<FederationConnectionDetail>("identityContext", `/v1/federation/connections/${encodeURIComponent(connectionId)}`, { identity });
 }
 
 /** The hosted login's published metadata. Public. */

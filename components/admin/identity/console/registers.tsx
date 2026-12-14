@@ -14,11 +14,13 @@ import { SelectField } from "@/components/admin/authorization/ui";
 import { hrefAt, short, type FilterDef, type Query, type RegisterSpec, type Row } from "@/components/admin/authorization/console/register";
 import { identityCommand } from "@/app/admin/identity/actions";
 import { formatDateTime } from "@/lib/format";
-import type { ApiError } from "@/lib/api/client";
+import type { ApiError, ApiResult } from "@/lib/api/client";
 import type {
   AssuranceChange,
   AuthenticationEvent,
   FederationConnection,
+  FederationConnectionDetail,
+  FederationVersion,
   PasswordResetRequest,
   PrincipalDetail,
   SessionSummary,
@@ -27,6 +29,7 @@ import type {
 } from "@/lib/api/identity";
 import { ago, elevated, latestEventBy, latestSessionBy, supportState, type IdentityData } from "./data";
 import { canApproveSupport } from "@/lib/support-access";
+import { connectionState, nameOf } from "./federation";
 
 export const BASE = "/admin/identity";
 
@@ -811,26 +814,33 @@ function ResetDrawer({ r, ctx, close, who }: { r: PasswordResetRequest; ctx: Ctx
 
 // ── Federation ───────────────────────────────────────────────────────────────
 
-const CONNECTION_STATE: Record<string, { label: string; tone: Tone }> = {
-  ACTIVE: { label: "Active", tone: "success" },
-  PENDING_APPROVAL: { label: "Awaiting approval", tone: "warning" },
-  DEGRADED: { label: "Keys stale", tone: "danger" },
-  SUSPENDED: { label: "Suspended", tone: "warning" },
-  REVOKED: { label: "Revoked", tone: "neutral" },
-};
+// Filter keys: the connection's status, plus REJECTED for a connection whose only version was rejected
+// (the service keeps it PENDING_APPROVAL; connectionState names it).
+const CONNECTION_FILTER: [string, string][] = [
+  ["ACTIVE", "Active"],
+  ["PENDING_APPROVAL", "Awaiting approval"],
+  ["REJECTED", "Rejected"],
+  ["DEGRADED", "Keys stale"],
+  ["SUSPENDED", "Suspended"],
+  ["REVOKED", "Revoked"],
+];
 
-export function federationRegister(data: IdentityData, ctx: Ctx): RegisterSpec {
+export function federationRegister(data: IdentityData, ctx: Ctx, detail?: ApiResult<FederationConnectionDetail>): RegisterSpec {
   const f = data.federation;
+  const people = new Map(data.principals.rows.map((p) => [p.principal_id, p.display_name]));
   const rows: Row[] = f.rows.map((c) => {
-    const st = CONNECTION_STATE[c.status] ?? { label: c.status.replaceAll("_", " ").toLowerCase(), tone: "neutral" as Tone };
+    const st = connectionState(c);
     return {
       id: c.connection_id,
       idLabel: short(c.connection_id),
       search: `${c.name} ${c.connection_id} ${c.protocol}`,
-      facets: { status: c.status },
+      facets: { status: st.label === "Rejected" ? "REJECTED" : c.status },
       cells: [
         <TwoLine key="n" primary={c.name} secondary={c.protocol.toUpperCase()} />,
-        <Chip key="s" label={st.label} tone={st.tone} />,
+        <span key="s" className="flex flex-col items-start gap-0.5">
+          <Chip label={st.label} tone={st.tone} />
+          {st.change && <span className="text-[11px] text-amber-700 dark:text-amber-300">{st.change}</span>}
+        </span>,
         <span key="v" className="text-[12px] tabular-nums">{c.active_version ? `v${c.active_version}` : "None approved"}</span>,
         <span key="l" className="text-[12px] tabular-nums">{`v${c.latest_version}`}</span>,
         <span key="u" className="text-[12px] text-slate-500">{ago(c.updated_at, ctx.now)}</span>,
@@ -843,8 +853,10 @@ export function federationRegister(data: IdentityData, ctx: Ctx): RegisterSpec {
     idColumn: "Connection",
     columns: [{ label: "Identity provider" }, { label: "Status" }, { label: "Approved version" }, { label: "Latest version" }, { label: "Updated" }],
     rows,
-    filters: [{ name: "status", allLabel: "All statuses", options: Object.entries(CONNECTION_STATE).map(([k, v]) => [k, v.label] as const) }],
+    filters: [{ name: "status", allLabel: "All statuses", options: CONNECTION_FILTER }],
     searchPlaceholder: "Search connection name or ID",
+    // Federation off: there is nothing to search or filter (14 Dec 2026).
+    hideToolbar: !f.enabled,
     empty: f.enabled ? (
       "No enterprise identity provider is connected to this tenant."
     ) : (
@@ -859,13 +871,27 @@ export function federationRegister(data: IdentityData, ctx: Ctx): RegisterSpec {
     drawer: (id, links) => {
       const c = f.rows.find((x) => x.connection_id === id);
       if (!c) return null;
-      return <ConnectionDrawer c={c} close={links.close} />;
+      const d = detail?.ok && detail.data.connection_id === id ? detail.data : null;
+      return <ConnectionDrawer c={c} d={d} unreadable={detail && !detail.ok ? detail.error : null} people={people} close={links.close} />;
     },
   };
 }
 
-function ConnectionDrawer({ c, close }: { c: FederationConnection; close: string }) {
-  const st = CONNECTION_STATE[c.status] ?? { label: c.status, tone: "neutral" as Tone };
+function ConnectionDrawer({
+  c,
+  d,
+  unreadable,
+  people,
+  close,
+}: {
+  c: FederationConnection;
+  d: FederationConnectionDetail | null;
+  unreadable: ApiError | null;
+  people: Map<string, string>;
+  close: string;
+}) {
+  const st = connectionState(c);
+  const versions = d?.versions ?? [];
   return (
     <DetailDrawer
       heading="Federation connection"
@@ -873,10 +899,11 @@ function ConnectionDrawer({ c, close }: { c: FederationConnection; close: string
       icon={Building2}
       title={c.name}
       subtitle={c.connection_id}
-      status={st}
+      status={{ label: st.label, tone: st.tone }}
       actions={
         <DrawerNote>
-          Configuration and approval are governed at the federation API: a second person approves each version against the fingerprint they saw.
+          Configuration and approval are governed at the federation API: a second person approves each version against the fingerprint shown
+          here.
         </DrawerNote>
       }
     >
@@ -884,16 +911,50 @@ function ConnectionDrawer({ c, close }: { c: FederationConnection; close: string
         items={[
           { label: "Protocol", value: c.protocol.toUpperCase() },
           { label: "Approved version", value: c.active_version ? `v${c.active_version}` : "None approved — no logins admitted" },
-          { label: "Latest version", value: `v${c.latest_version}` },
+          { label: "Latest version", value: st.change ? `v${c.latest_version} · ${st.change.replace(/^v\d+ /, "")}` : `v${c.latest_version}` },
           ...(c.status_reason ? [{ label: "Status reason", value: c.status_reason }] : []),
-          { label: "Created by", value: <span className="font-mono text-[11px]">{c.created_by}</span> },
+          { label: "Created by", value: nameOf(people, c.created_by) },
           { label: "Created", value: when(c.created_at) },
           { label: "Updated", value: when(c.updated_at) },
         ]}
       />
+      {unreadable ? (
+        <DrawerNote>{`The versions could not be read (${unreadable.status ?? unreadable.kind}).`}</DrawerNote>
+      ) : (
+        versions.map((v: FederationVersion) => (
+          <section key={v.version} className="mt-4 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+            <h4 className="mb-2 flex items-center gap-2 text-[12.5px] font-semibold text-navy-950 dark:text-slate-100">
+              <Fingerprint className="h-3.5 w-3.5 text-gold-500" />
+              {`Version ${v.version}`}
+              <Chip label={v.status.replaceAll("_", " ").toLowerCase()} tone={VERSION_TONE[v.status] ?? "neutral"} />
+            </h4>
+            <DrawerFacts
+              items={[
+                { label: "Fingerprint", value: <span className="break-all font-mono text-[11px]">{v.fingerprint}</span> },
+                { label: "Issuer", value: <span className="break-all">{v.config.issuer}</span> },
+                { label: "Audience (client id)", value: v.config.audience },
+                { label: "Signing keys from", value: <span className="break-all">{v.config.jwks_uri}</span> },
+                { label: "Algorithms", value: (v.config.allowed_algs ?? []).join(", ") || "—" },
+                { label: "Second factor accepted", value: (v.config.mfa_amr_values ?? []).join(", ") || "None configured" },
+                {
+                  label: "If the keys are unreachable",
+                  value: v.config.outage_behavior === "CACHED_KEYS" ? `Use cached keys for ${v.config.key_grace_seconds ?? 0} s` : "Refuse sign-ins",
+                },
+                { label: "Proposed by", value: `${nameOf(people, v.created_by)} · ${when(v.created_at)}` },
+                ...(v.decided_by
+                  ? [{ label: v.status === "REJECTED" ? "Rejected by" : "Decided by", value: `${nameOf(people, v.decided_by)} · ${when(v.decided_at ?? "")}` }]
+                  : []),
+                ...(v.decision_reason ? [{ label: "Reason", value: v.decision_reason }] : []),
+              ]}
+            />
+          </section>
+        ))
+      )}
     </DetailDrawer>
   );
 }
+
+const VERSION_TONE: Record<string, Tone> = { APPROVED: "success", PENDING_APPROVAL: "warning", REJECTED: "danger", SUPERSEDED: "neutral" };
 
 /** Why a register is empty when identity-context-svc could not be read. */
 export function identityProblem(what: string) {

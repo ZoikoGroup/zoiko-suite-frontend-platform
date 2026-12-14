@@ -75,6 +75,8 @@ export type RegisterSpec = {
   rows: Row[];
   filters: FilterDef[];
   searchPlaceholder: string;
+  /** Hide search and filters, for a register that cannot have rows (a feature switched off). */
+  hideToolbar?: boolean;
   /** When the register holds nothing at all. */
   empty: ReactNode;
   error?: ApiError | null;
@@ -130,13 +132,13 @@ export function RegisterView({ spec, query }: { spec: RegisterSpec; query: Query
 
   return (
     <RegisterBody drawer={drawer}>
-      <RegisterToolbar
+      {!spec.hideToolbar && <RegisterToolbar
         action={base}
         keep={{ ...(query.tab ? { tab: query.tab } : {}), ...(frame as Record<string, string>) }}
         search={{ name: "q", value: q, placeholder: spec.searchPlaceholder }}
         filters={spec.filters.map((f) => ({ ...f, value: values[f.name] }))}
         clearHref={filtered ? href({ tab: query.tab, ...frame }) : undefined}
-      />
+      />}
       {spec.banner && (
         <p role="note" className="border-b border-slate-100 bg-sky-50/60 px-5 py-2.5 text-[12.5px] text-sky-900 dark:border-slate-800 dark:bg-sky-500/10 dark:text-sky-200">
           {spec.banner}

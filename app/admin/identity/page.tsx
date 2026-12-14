@@ -25,6 +25,7 @@ import { identityCommand } from "./actions";
 import {
   explainContextResolution,
   getAssuranceHistory,
+  getFederationConnection,
   getIdentityHealth,
   getJWKS,
   getOidcDiscovery,
@@ -168,9 +169,13 @@ export default async function IdentityContextPage({
     case "resets":
       spec = resetsRegister(data, ctx);
       break;
-    case "federation":
-      spec = federationRegister(data, ctx);
+    case "federation": {
+      // The drawer shows the open connection's versions (config, fingerprint, decisions), read only then.
+      const open = query.drawer === "closed" ? undefined : query.id === undefined ? data.federation.rows[0]?.connection_id : query.id || undefined;
+      const detail = open ? await getFederationConnection(current.identity as SessionIdentity & { principalId: string; tenantId: string }, open) : undefined;
+      spec = federationRegister(data, ctx, detail);
       break;
+    }
     case "sessions":
       spec = sessionsRegister(data, ctx);
       break;
