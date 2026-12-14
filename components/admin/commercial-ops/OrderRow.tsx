@@ -94,7 +94,7 @@ export function OrderRow({ order, columnCount }: OrderRowProps) {
           v{order.version}
         </td>
         <td className={cn(CELL, "whitespace-nowrap text-slate-500 dark:text-slate-400")}>
-          {formatDate(order.issued_at)}
+          {formatDate(order.issued_at ?? order.created_at)}
         </td>
         <td className={cn(CELL, "text-right")}>
           {isClosed ? (

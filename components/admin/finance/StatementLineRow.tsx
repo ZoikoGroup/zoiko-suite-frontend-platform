@@ -23,22 +23,14 @@ import {
   canBeMatched,
   directionLabel,
   formatSignedAmount,
+  presentStatus,
   type StatementLine,
-  type StatementLineStatus,
 } from "@/lib/api/bank-reconciliation";
 
-/**
- * Amber while nothing accounts for the line, rose once it has been recorded as
- * unexplained, emerald once a posted journal proves it. Rose rather than a
- * second amber: an exception is not a further stage of "not done yet", it is a
- * different outcome, and a reader scanning the register needs to see the two
- * apart without reading labels.
- */
-const STATUS_TONE: Record<StatementLineStatus, "warning" | "danger" | "success"> = {
-  UNMATCHED: "warning",
-  EXCEPTION: "danger",
-  MATCHED: "success",
-};
+// Tone and wording come from presentStatus (lib/api/statement-line-status.ts): amber while nothing accounts for the line,
+// blue while a proposed match waits for a checker, rose once it is recorded as unexplained, emerald once a posted journal
+// proves it, grey and read-only for a status this build does not know. Rose rather than a second amber: an exception is
+// not a further stage of "not done yet", it is a different outcome.
 
 /**
  * One bank statement line, with the actions legal from where it stands.
@@ -80,6 +72,7 @@ export function StatementLineRow({
 
   const moneyOut = line.amount < 0;
   const matchable = canBeMatched(line);
+  const present = presentStatus(line.status);
 
   const feedback =
     state.status === "error"
@@ -130,9 +123,14 @@ export function StatementLineRow({
         </td>
 
         <td className={CELL}>
-          <Badge tone={STATUS_TONE[line.status]} dot={line.status !== "MATCHED"}>
-            {line.status}
+          <Badge tone={present.tone} dot={!present.resolvedMatch}>
+            {present.label}
           </Badge>
+          {(line.status === "PENDING_CONFIRMATION" || !present.known) && (
+            <span className="mt-1.5 block break-words text-[11px] text-slate-500 dark:text-slate-400">
+              {present.meaning}
+            </span>
+          )}
           {line.status === "MATCHED" && line.matched_journal_id && (
             <span className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
               <Link2 className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -175,6 +173,12 @@ export function StatementLineRow({
             <span className="text-xs text-slate-400 dark:text-slate-500">
               Terminal — proven by a posted journal
             </span>
+          ) : present.actions.length === 0 ? (
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              {present.known
+                ? "Read-only here — a different person confirms the proposed match"
+                : "Read-only — this console does not recognise this status"}
+            </span>
           ) : matchable ? (
             <div className="space-y-2">
               <details className="group text-left">
@@ -209,7 +213,7 @@ export function StatementLineRow({
                 </form>
               </details>
 
-              {line.status === "UNMATCHED" && (
+              {present.actions.includes("flag") && (
                 <details className="group text-left">
                   <summary className="cursor-pointer list-none text-right text-xs font-medium text-slate-500 underline-offset-2 hover:underline dark:text-slate-400">
                     Nothing accounts for this
@@ -231,8 +235,9 @@ export function StatementLineRow({
                       />
                     </div>
                     <p className="text-[11px] text-slate-400 dark:text-slate-500">
-                      Raises an EXCEPTION. It counts as resolved for completing this statement, and
-                      can still be matched later if the journal turns up.
+                      Raises an EXCEPTION: recorded as unexplained, not matched. It does not block
+                      declaring the statement reconciled, it is not a resolution, and it can still
+                      be matched later if the journal turns up.
                     </p>
                     <Button type="submit" size="sm" variant="secondary" loading={flagPending}>
                       {flagPending ? "Flagging…" : "Flag exception"}

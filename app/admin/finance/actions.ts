@@ -1101,7 +1101,7 @@ export async function flagBankStatementException(
     status: "flagged",
     statementLineId: line.statement_line_id,
     stage: line.status,
-    message: `Statement line ${line.statement_line_id} is flagged as an EXCEPTION, attributed to you. It counts as resolved for the purpose of completing this statement — it has been looked at and recorded as unexplained — and it can still be matched later if the journal that accounts for it turns up.`,
+    message: `Statement line ${line.statement_line_id} is flagged as an EXCEPTION, attributed to you. It is recorded as unexplained, not matched: it stays an open item, it does not block declaring this statement reconciled, and it can still be matched later if the journal that accounts for it turns up.`,
   };
 }
 
@@ -1157,7 +1157,9 @@ export async function lookupStatementLine(
  *
  * Publishes reconciliation.completed and stores nothing: completion is a derived
  * signal, not a record, and there is no reopen. Refused while any line is still
- * UNMATCHED — an EXCEPTION counts as resolved, an untouched line does not.
+ * UNMATCHED or PENDING_CONFIRMATION. An EXCEPTION does not block it but is NOT a
+ * match, and this is not a certification (D6.3: never claim completion from a
+ * successful call alone).
  */
 export async function completeBankStatement(
   _previous: ReconciliationActionState,
@@ -1195,7 +1197,7 @@ export async function completeBankStatement(
 
   return {
     status: "completed",
-    message: `Statement for bank account ${bankAccountId} on ${statementDate} is reconciled, and reconciliation.completed has been published. Every line is either matched to a posted journal or recorded as an exception. Nothing is stored by this step and there is no reopen — it is a signal that the work was finished, not a lock on the data.`,
+    message: `Statement for bank account ${bankAccountId} on ${statementDate} was declared complete, and reconciliation.completed has been published. No line was left untouched or awaiting confirmation when the service checked; any exceptions are still open and unexplained, not matched. This is not a certification. Nothing is stored by this step and there is no reopen — it is a signal, not a lock on the data.`,
   };
 }
 

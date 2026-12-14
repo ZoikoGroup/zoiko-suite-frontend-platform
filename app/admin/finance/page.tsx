@@ -12,14 +12,16 @@ import {
   FinanceProcessTimeline,
   FinancialClosePanel,
   GeneralLedgerPanel,
+  IntercompanyPanel,
   IssueInvoiceForm,
   IngestStatementLineForm,
+  PayeeBankingIdentityWorkbench,
   RecordInvoiceForm,
   RecordJournalForm,
   RegisterPeriodForm,
 } from "@/components/admin/finance";
 import type { InvoiceStatus } from "@/lib/api/accounts-payable";
-import type { StatementLineStatus } from "@/lib/api/bank-reconciliation";
+import { isStatementLineStatus, type StatementLineStatus } from "@/lib/api/bank-reconciliation";
 import type { JournalStatus } from "@/lib/api/general-ledger";
 import { lookupJournal, lookupStatementLine, lookupVendorInvoice } from "./actions";
 
@@ -65,6 +67,11 @@ const WIRED_SERVICES = new Set([
   // old view claimed "Live Local Backend (Port 8101)" from a /healthz probe while
   // displaying mock rows, which is exactly the vouching this set exists to avoid.
   "Accounts Receivable Service",
+  // Both built and exported from components/admin/finance since before this
+  // page existed in its current form, but never imported here — the panels
+  // existed with nothing rendering them. Added once actually wired below.
+  "Intercompany Accounting Service",
+  "Payee Banking Identity Service",
 ]);
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -107,13 +114,10 @@ function isJournalStatus(value: string): value is JournalStatus {
 const RECONCILIATION_STATUS_FILTERS: { label: string; value?: StatementLineStatus }[] = [
   { label: "All" },
   { label: "Unmatched", value: "UNMATCHED" },
+  { label: "Pending confirmation", value: "PENDING_CONFIRMATION" },
   { label: "Matched", value: "MATCHED" },
   { label: "Exception", value: "EXCEPTION" },
 ];
-
-function isStatementLineStatus(value: string): value is StatementLineStatus {
-  return value === "UNMATCHED" || value === "MATCHED" || value === "EXCEPTION";
-}
 
 /** The service compares statement_date against a DATE column as an exact day,
  *  so a half-typed date matches nothing rather than narrowing — checked here
@@ -163,6 +167,8 @@ export default async function FinancePage({ searchParams }: PageProps) {
       "Accounts Payable Service",
       "Bank Reconciliation Service",
       "Financial Close Service",
+      "Intercompany Accounting Service",
+      "Payee Banking Identity Service",
     ],
   };
   const params = await searchParams;
@@ -422,8 +428,10 @@ export default async function FinancePage({ searchParams }: PageProps) {
             <CardDescription>
               Every statement line for this tenant, newest first. Each row offers only the actions
               that are legal from where it stands — the service refuses the rest atomically, and
-              MATCHED is terminal. A statement is declared reconciled per bank account and date,
-              below, once every line is either matched or recorded as an exception.
+              MATCHED is terminal. A line with a proposed match waits for a different person to confirm it.
+              A statement is declared reconciled per bank account and date, below, once no line is
+              left unmatched or awaiting confirmation. An exception is recorded as unexplained: it
+              does not block that declaration, and it is not a match.
             </CardDescription>
           </div>
         </CardHeader>
@@ -798,6 +806,22 @@ export default async function FinancePage({ searchParams }: PageProps) {
           </div>
         </CardContent>
       </Card>
+
+      {/* ── intercompany-accounting-svc (:8105) ───────────────────────────────
+          Live and writable. Records reciprocal transactions between legal
+          entities, matches each one against its counterparty posting in the
+          journal register above, and manages disputes and mismatch
+          resolutions. Renders its own cards for each step rather than a
+          single form + register pair, so it is not nested inside another
+          Card here. */}
+      <IntercompanyPanel />
+
+      {/* ── payee-banking-identity-svc (:8166) ────────────────────────────────
+          Live and writable. Authoritative beneficiary banking identity
+          master: SHA-256 fingerprint duplicate detection, maker-checker SoD
+          approval, and PII masking. Also renders its own cards per workflow
+          step, so it is not nested inside another Card here. */}
+      <PayeeBankingIdentityWorkbench />
     </div>
   );
 }

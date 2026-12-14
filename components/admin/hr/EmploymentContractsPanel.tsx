@@ -11,8 +11,21 @@ import {
   Briefcase,
   UserCheck,
 } from "lucide-react";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent, Button } from "@/components/ui";
-import { FIELD, LABEL, HINT, BANNER_SUCCESS, BANNER_ERROR } from "@/components/admin/shared/form";
+import {
+  Card,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+  CardContent,
+  Button,
+} from "@/components/ui";
+import {
+  FIELD,
+  LABEL,
+  HINT,
+  BANNER_SUCCESS,
+  BANNER_ERROR,
+} from "@/components/admin/shared/form";
 import { JsonBlock } from "@/components/admin/shared/JsonBlock";
 import { ResultBanner } from "@/components/admin/shared/ResultBanner";
 import {
@@ -22,29 +35,32 @@ import {
   lookupContractAction,
   type ContractActionState,
 } from "@/app/admin/hr/contract-actions";
-import { IDLE_LOOKUP, type LookupState } from "@/components/admin/shared/lookup";
+import {
+  IDLE_LOOKUP,
+  type LookupState,
+} from "@/components/admin/shared/lookup";
 
 const IDLE_ACTION: ContractActionState = { status: "idle" };
 
 export function EmploymentContractsPanel() {
   const [issueState, issueSubmit, issuePending] = useActionState(
     issueContractAction,
-    IDLE_ACTION
+    IDLE_ACTION,
   );
 
   const [amendState, amendSubmit, amendPending] = useActionState(
     amendContractAction,
-    IDLE_ACTION
+    IDLE_ACTION,
   );
 
   const [terminateState, terminateSubmit, terminatePending] = useActionState(
     terminateContractAction,
-    IDLE_ACTION
+    IDLE_ACTION,
   );
 
   const [lookupState, lookupSubmit, lookupPending] = useActionState(
     lookupContractAction,
-    IDLE_LOOKUP
+    IDLE_LOOKUP,
   );
 
   return (
@@ -54,8 +70,16 @@ export function EmploymentContractsPanel() {
           Employment Contracts Governance & Lifecycle
         </h2>
         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          Live, writable. Backed by <code className="font-mono text-xs text-indigo-700 dark:text-indigo-300">employment-contracts-svc (:8109)</code> and <code className="font-mono text-xs text-indigo-700 dark:text-indigo-300">employee-master-svc (:8108)</code>.
-          Enforces multi-entity workforce boundaries, strict version lineage on compensation amendments, and irreversible termination workflows.
+          Live, writable. Backed by{" "}
+          <code className="font-mono text-xs text-indigo-700 dark:text-indigo-300">
+            employment-contracts-svc (:8109)
+          </code>{" "}
+          and{" "}
+          <code className="font-mono text-xs text-indigo-700 dark:text-indigo-300">
+            employee-master-svc (:8108)
+          </code>
+          . Enforces multi-entity workforce boundaries, strict version lineage
+          on compensation amendments, and irreversible termination workflows.
         </p>
       </div>
 
@@ -67,9 +91,18 @@ export function EmploymentContractsPanel() {
               <FileText className="h-5 w-5" />
             </span>
             <div>
-              <CardTitle>1. Issue Governed Employment Contract (employment-contracts-svc :8109)</CardTitle>
+              <CardTitle>
+                1. Issue Governed Employment Contract (employment-contracts-svc
+                :8109)
+              </CardTitle>
               <CardDescription>
-                Issues an initial Version 1 contract in <code className="font-mono text-xs">ACTIVE</code> status. Cross-validates legal entity alignment against <code className="font-mono text-xs">employee-master-svc (:8108)</code>.
+                Issues an initial Version 1 contract in{" "}
+                <code className="font-mono text-xs">ACTIVE</code> status.
+                Cross-validates legal entity alignment against{" "}
+                <code className="font-mono text-xs">
+                  employee-master-svc (:8108)
+                </code>
+                .
               </CardDescription>
             </div>
           </div>
@@ -81,9 +114,18 @@ export function EmploymentContractsPanel() {
                 <label htmlFor="legal_entity_id" className={LABEL}>
                   Legal Entity ID (Employer)
                 </label>
-                <select id="legal_entity_id" name="legal_entity_id" defaultValue="11111111-1111-1111-1111-111111111111" className={FIELD}>
-                  <option value="11111111-1111-1111-1111-111111111111">UK Operating Entity (11111111-1111-1111-1111-111111111111)</option>
-                  <option value="22222222-2222-2222-2222-222222222222">US Operations Corp (22222222-2222-2222-2222-222222222222)</option>
+                <select
+                  id="legal_entity_id"
+                  name="legal_entity_id"
+                  defaultValue="11111111-1111-1111-1111-111111111111"
+                  className={FIELD}
+                >
+                  <option value="11111111-1111-1111-1111-111111111111">
+                    UK Operating Entity (11111111-1111-1111-1111-111111111111)
+                  </option>
+                  <option value="22222222-2222-2222-2222-222222222222">
+                    US Operations Corp (22222222-2222-2222-2222-222222222222)
+                  </option>
                 </select>
                 <p className={HINT}>Entity issuing and funding the contract</p>
               </div>
@@ -100,7 +142,10 @@ export function EmploymentContractsPanel() {
                   className={`${FIELD} font-mono text-xs`}
                   required
                 />
-                <p className={HINT}>Must be registered & active in employee-master-svc (e.g. Arthur Pendleton)</p>
+                <p className={HINT}>
+                  Must be registered & active in employee-master-svc (e.g.
+                  Arthur Pendleton)
+                </p>
               </div>
             </div>
 
@@ -109,7 +154,12 @@ export function EmploymentContractsPanel() {
                 <label htmlFor="contract_type" className={LABEL}>
                   Contract Type
                 </label>
-                <select id="contract_type" name="contract_type" defaultValue="FULL_TIME" className={FIELD}>
+                <select
+                  id="contract_type"
+                  name="contract_type"
+                  defaultValue="FULL_TIME"
+                  className={FIELD}
+                >
                   <option value="FULL_TIME">FULL_TIME (Permanent)</option>
                   <option value="PART_TIME">PART_TIME</option>
                   <option value="FIXED_TERM">FIXED_TERM</option>
@@ -134,7 +184,12 @@ export function EmploymentContractsPanel() {
                 <label htmlFor="pay_frequency" className={LABEL}>
                   Pay Frequency
                 </label>
-                <select id="pay_frequency" name="pay_frequency" defaultValue="MONTHLY" className={FIELD}>
+                <select
+                  id="pay_frequency"
+                  name="pay_frequency"
+                  defaultValue="MONTHLY"
+                  className={FIELD}
+                >
                   <option value="MONTHLY">MONTHLY</option>
                   <option value="BIWEEKLY">BIWEEKLY</option>
                   <option value="WEEKLY">WEEKLY</option>
@@ -163,7 +218,12 @@ export function EmploymentContractsPanel() {
                 <label htmlFor="currency" className={LABEL}>
                   Currency (ISO 4217)
                 </label>
-                <select id="currency" name="currency" defaultValue="GBP" className={FIELD}>
+                <select
+                  id="currency"
+                  name="currency"
+                  defaultValue="GBP"
+                  className={FIELD}
+                >
                   <option value="GBP">GBP (£)</option>
                   <option value="USD">USD ($)</option>
                   <option value="EUR">EUR (€)</option>
@@ -196,19 +256,25 @@ export function EmploymentContractsPanel() {
                   type="date"
                   className={FIELD}
                 />
-                <p className={HINT}>Must be on or after Effective From (negative test rule)</p>
+                <p className={HINT}>
+                  Must be on or after Effective From (negative test rule)
+                </p>
               </div>
             </div>
 
             <div className="flex items-center gap-3">
               <Button type="submit" loading={issuePending} size="sm">
                 <Briefcase className="mr-1.5 h-4 w-4" />
-                {issuePending ? "Issuing Contract…" : "Issue Employment Contract"}
+                {issuePending
+                  ? "Issuing Contract…"
+                  : "Issue Employment Contract"}
               </Button>
             </div>
 
             {issueState.status === "success" && (
-              <div className={`flex flex-col gap-2 rounded-lg border p-4 text-sm ${BANNER_SUCCESS}`}>
+              <div
+                className={`flex flex-col gap-2 rounded-lg border p-4 text-sm ${BANNER_SUCCESS}`}
+              >
                 <div className="flex items-center gap-2 font-semibold">
                   <CheckCircle2 className="h-5 w-5 text-emerald-600" />
                   <span>{issueState.message}</span>
@@ -225,7 +291,9 @@ export function EmploymentContractsPanel() {
             )}
 
             {issueState.status === "error" && (
-              <div className={`flex items-center gap-2 rounded-lg border p-3 text-sm ${BANNER_ERROR}`}>
+              <div
+                className={`flex items-center gap-2 rounded-lg border p-3 text-sm ${BANNER_ERROR}`}
+              >
                 <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
                 <span>{issueState.message}</span>
               </div>
@@ -242,9 +310,14 @@ export function EmploymentContractsPanel() {
               <Edit3 className="h-5 w-5" />
             </span>
             <div>
-              <CardTitle>2. Amend Contract (Version Lineage & Compensation Merit)</CardTitle>
+              <CardTitle>
+                2. Amend Contract (Version Lineage & Compensation Merit)
+              </CardTitle>
               <CardDescription>
-                Applies an immutable amendment. Prior version moves to <code className="font-mono text-xs">SUPERSEDED</code> and a new active version (e.g. Version 2) is created with audit justification.
+                Applies an immutable amendment. Prior version moves to{" "}
+                <code className="font-mono text-xs">SUPERSEDED</code> and a new
+                active version (e.g. Version 2) is created with audit
+                justification.
               </CardDescription>
             </div>
           </div>
@@ -327,19 +400,25 @@ export function EmploymentContractsPanel() {
             <div className="flex items-center gap-3">
               <Button type="submit" loading={amendPending} size="sm">
                 <Edit3 className="mr-1.5 h-4 w-4" />
-                {amendPending ? "Applying Amendment…" : "Apply Amendment (Increment Version)"}
+                {amendPending
+                  ? "Applying Amendment…"
+                  : "Apply Amendment (Increment Version)"}
               </Button>
             </div>
 
             {amendState.status === "success" && (
-              <div className={`flex flex-col gap-2 rounded-lg border p-4 text-sm ${BANNER_SUCCESS}`}>
+              <div
+                className={`flex flex-col gap-2 rounded-lg border p-4 text-sm ${BANNER_SUCCESS}`}
+              >
                 <div className="flex items-center gap-2 font-semibold">
                   <CheckCircle2 className="h-5 w-5 text-emerald-600" />
                   <span>{amendState.message}</span>
                 </div>
                 {amendState.contractId && (
                   <div className="mt-1 flex items-center gap-2">
-                    <span className="text-xs font-semibold">New Version Contract ID:</span>
+                    <span className="text-xs font-semibold">
+                      New Version Contract ID:
+                    </span>
                     <code className="select-all rounded bg-emerald-100 px-2 py-1 font-mono text-xs font-bold text-emerald-900 dark:bg-emerald-900/50 dark:text-emerald-200">
                       {amendState.contractId}
                     </code>
@@ -349,7 +428,9 @@ export function EmploymentContractsPanel() {
             )}
 
             {amendState.status === "error" && (
-              <div className={`flex items-center gap-2 rounded-lg border p-3 text-sm ${BANNER_ERROR}`}>
+              <div
+                className={`flex items-center gap-2 rounded-lg border p-3 text-sm ${BANNER_ERROR}`}
+              >
                 <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
                 <span>{amendState.message}</span>
               </div>
@@ -366,9 +447,13 @@ export function EmploymentContractsPanel() {
               <XCircle className="h-5 w-5" />
             </span>
             <div>
-              <CardTitle>3. Terminate Contract (Lifecycle Completion)</CardTitle>
+              <CardTitle>
+                3. Terminate Contract (Lifecycle Completion)
+              </CardTitle>
               <CardDescription>
-                Transitions the active contract into <code className="font-mono text-xs">TERMINATED</code> status. Once terminated, no further amendments are permitted.
+                Transitions the active contract into{" "}
+                <code className="font-mono text-xs">TERMINATED</code> status.
+                Once terminated, no further amendments are permitted.
               </CardDescription>
             </div>
           </div>
@@ -383,7 +468,9 @@ export function EmploymentContractsPanel() {
                 <input
                   id="term_contract_id"
                   name="contract_id"
-                  defaultValue={amendState.contractId ?? issueState.contractId ?? ""}
+                  defaultValue={
+                    amendState.contractId ?? issueState.contractId ?? ""
+                  }
                   placeholder="Paste Contract UUID"
                   className={`${FIELD} font-mono text-xs`}
                   required
@@ -406,20 +493,30 @@ export function EmploymentContractsPanel() {
               </div>
             </div>
 
-            <Button type="submit" loading={terminatePending} size="sm" variant="secondary" className="border-rose-300 text-rose-800 hover:bg-rose-50 dark:border-rose-500/40 dark:text-rose-300">
+            <Button
+              type="submit"
+              loading={terminatePending}
+              size="sm"
+              variant="secondary"
+              className="border-rose-300 text-rose-800 hover:bg-rose-50 dark:border-rose-500/40 dark:text-rose-300"
+            >
               <XCircle className="mr-1.5 h-4 w-4" />
               {terminatePending ? "Terminating…" : "Terminate Contract"}
             </Button>
 
             {terminateState.status === "success" && (
-              <div className={`flex items-center gap-2 rounded-lg border p-3 text-sm ${BANNER_SUCCESS}`}>
+              <div
+                className={`flex items-center gap-2 rounded-lg border p-3 text-sm ${BANNER_SUCCESS}`}
+              >
                 <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
                 <span>{terminateState.message}</span>
               </div>
             )}
 
             {terminateState.status === "error" && (
-              <div className={`flex items-center gap-2 rounded-lg border p-3 text-sm ${BANNER_ERROR}`}>
+              <div
+                className={`flex items-center gap-2 rounded-lg border p-3 text-sm ${BANNER_ERROR}`}
+              >
                 <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
                 <span>{terminateState.message}</span>
               </div>
@@ -436,9 +533,15 @@ export function EmploymentContractsPanel() {
               <Search className="h-5 w-5" />
             </span>
             <div>
-              <CardTitle>4. Look up Contract Audit Record & Live State</CardTitle>
+              <CardTitle>
+                4. Look up Contract Audit Record & Live State
+              </CardTitle>
               <CardDescription>
-                Direct query against <code className="font-mono text-xs">employment-contracts-svc (:8109)</code> to verify live database state, version lineage, and timestamps.
+                Direct query against{" "}
+                <code className="font-mono text-xs">
+                  employment-contracts-svc (:8109)
+                </code>{" "}
+                to verify live database state, version lineage, and timestamps.
               </CardDescription>
             </div>
           </div>
@@ -453,7 +556,12 @@ export function EmploymentContractsPanel() {
                 <input
                   id="lookup_contract_id"
                   name="lookup_contract_id"
-                  defaultValue={terminateState.contractId ?? amendState.contractId ?? issueState.contractId ?? ""}
+                  defaultValue={
+                    terminateState.contractId ??
+                    amendState.contractId ??
+                    issueState.contractId ??
+                    ""
+                  }
                   placeholder="Paste Contract UUID"
                   className={`${FIELD} font-mono text-xs`}
                 />
@@ -471,7 +579,9 @@ export function EmploymentContractsPanel() {
                   placeholder="Paste Employee UUID"
                   className={`${FIELD} font-mono text-xs`}
                 />
-                <p className={HINT}>Queries /v1/contracts/employee/{'{id}'}/active</p>
+                <p className={HINT}>
+                  Queries /v1/contracts/employee/{"{id}"}/active
+                </p>
               </div>
             </div>
 
@@ -482,8 +592,19 @@ export function EmploymentContractsPanel() {
               </Button>
             </div>
 
-            <ResultBanner tone={lookupState.status === "found" ? "success" : lookupState.status === "error" ? "error" : "neutral"} message={lookupState.message}>
-              {lookupState.status === "found" && <JsonBlock value={lookupState.record} />}
+            <ResultBanner
+              tone={
+                lookupState.status === "found"
+                  ? "success"
+                  : lookupState.status === "error"
+                    ? "error"
+                    : "neutral"
+              }
+              message={lookupState.message}
+            >
+              {lookupState.status === "found" && (
+                <JsonBlock value={lookupState.record} />
+              )}
             </ResultBanner>
           </form>
         </CardContent>

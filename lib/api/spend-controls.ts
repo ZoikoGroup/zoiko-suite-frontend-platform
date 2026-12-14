@@ -218,7 +218,7 @@ export type DeactivateResult = {
  */
 export async function deactivateSpendPolicy(
   spendPolicyId: string,
-  identity: Identity & { principalId: string; tenantId: string },
+  identity: Identity & { principalId: string; tenantId: string; legalEntityId: string },
 ): Promise<ApiWriteResult<DeactivateResult>> {
   return apiPost<DeactivateResult>(
     "spendControls",

@@ -118,7 +118,8 @@ export type StatementLine = {
   amount: number;
   currency_code: string;
   bank_reference: string;
-  status: "UNMATCHED" | "MATCHED" | "EXCEPTION";
+  /** As received. Anything but MATCHED (including PENDING_CONFIRMATION and a status this build does not know) is not a resolved match. */
+  status: string;
 };
 
 /**
