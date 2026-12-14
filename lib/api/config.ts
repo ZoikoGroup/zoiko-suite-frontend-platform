@@ -98,7 +98,7 @@ const DEFAULTS = {
 
   // ── BLOCK 8 · Intelligence & Reporting ──────────────────────────────────
   anomalyDetection:           "http://127.0.0.1:8153",  // anomaly-detection-svc
-  forecasting:                "http://127.0.0.1:8135",  // forecasting-svc
+  forecasting:                "http://127.0.0.1:8191",  // forecasting-svc (compose host 8191 -> container 8135; host 8135 is vendor-due-diligence-svc)
   complianceRiskScoring:      "http://127.0.0.1:8177",  // compliance-risk-scoring-svc
   // Host 8193 -> container 8137 in the backend compose; host 8137 is access-control-svc's.
   reconciliationIntel:        "http://127.0.0.1:8193",  // reconciliation-intelligence-svc
