@@ -214,7 +214,7 @@ export function OfficersTable({ officers, hrefFor }: { officers: OfficerAppointm
 
 // ── matters ─────────────────────────────────────────────────────────────────
 
-const MATTER_TONE: Record<string, Tone> = { OPEN: "info", ACTIVE: "success", SETTLING: "warning", ON_HOLD: "warning", CLOSED: "neutral", ARCHIVED: "neutral" };
+const MATTER_TONE: Record<string, Tone> = { INTAKE: "info", OPEN: "info", ACTIVE: "success", SETTLING: "warning", ON_HOLD: "warning", CLOSED: "neutral", ARCHIVED: "neutral" };
 const PRIV_TONE: Record<string, Tone> = { STANDARD: "neutral", CONFIDENTIAL: "warning", PRIVILEGED: "danger" };
 
 export function MattersTable({ matters, hrefFor }: { matters: LegalMatter[]; hrefFor?: (id: string) => string }) {
@@ -238,7 +238,7 @@ export function MattersTable({ matters, hrefFor }: { matters: LegalMatter[]; hre
 
 // ── IP ──────────────────────────────────────────────────────────────────────
 
-const IP_TONE: Record<string, Tone> = { REGISTERED: "success", PENDING: "info", UNREGISTERED: "neutral", EXPIRED: "danger", ABANDONED: "neutral", ASSIGNED_OUT: "neutral" };
+const IP_TONE: Record<string, Tone> = { REGISTERED: "success", PENDING: "info", UNREGISTERED: "neutral", EXPIRED: "danger", ABANDONED: "neutral", ASSIGNED_OUT: "neutral", CANCELLED: "neutral" };
 
 export function expiryText(expiresOn?: string, days?: number): ReactNode {
   if (!expiresOn) return "—";
@@ -268,7 +268,7 @@ export function IPTable({ assets, hrefFor }: { assets: IPAsset[]; hrefFor?: (id:
 
 // ── permits ─────────────────────────────────────────────────────────────────
 
-const PERMIT_TONE: Record<string, Tone> = { ACTIVE: "success", RENEWAL_PENDING: "info", APPLIED: "info", SUSPENDED: "warning", EXPIRED: "danger", REVOKED: "danger", SURRENDERED: "neutral", WITHDRAWN: "neutral" };
+const PERMIT_TONE: Record<string, Tone> = { ACTIVE: "success", RENEWAL_PENDING: "info", APPLIED: "info", PENDING: "info", SUSPENDED: "warning", EXPIRED: "danger", REVOKED: "danger", SURRENDERED: "neutral", WITHDRAWN: "neutral" };
 
 export function PermitsTable({ permits, hrefFor }: { permits: Permit[]; hrefFor?: (id: string) => string }) {
   return (

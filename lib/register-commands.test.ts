@@ -33,9 +33,9 @@ describe("register commands", () => {
 // The statuses a drawer can show for each kind of record. A typo in a command's `when` would hide it for ever, so
 // every status named must be one of these.
 const KNOWN_STATUSES: Record<string, string[]> = {
-  matter: ["OPEN", "ACTIVE", "SETTLING", "ON_HOLD", "CLOSED", "ARCHIVED"],
-  ip: ["UNREGISTERED", "PENDING", "REGISTERED", "EXPIRED", "ABANDONED", "ASSIGNED_OUT"],
-  permit: ["APPLIED", "ACTIVE", "RENEWAL_PENDING", "EXPIRED", "SUSPENDED", "REVOKED", "SURRENDERED", "WITHDRAWN"],
+  matter: ["INTAKE", "OPEN", "ACTIVE", "SETTLING", "ON_HOLD", "CLOSED", "ARCHIVED"],
+  ip: ["UNREGISTERED", "PENDING", "REGISTERED", "EXPIRED", "ABANDONED", "ASSIGNED_OUT", "CANCELLED"],
+  permit: ["APPLIED", "PENDING", "ACTIVE", "RENEWAL_PENDING", "EXPIRED", "SUSPENDED", "REVOKED", "SURRENDERED", "WITHDRAWN"],
   officer: ["PROPOSED", "APPROVED", "ACTIVE", "EXPIRED", "RESIGNED", "REMOVED"],
   owner: ["DECLARED", "CONFIRMED", "CEASED"],
 };
@@ -71,7 +71,18 @@ describe("commands offered by record status", () => {
     expect(keys("matter", "CLOSED")).toContain("matter_hold");
   });
 
+  it("holds an intake matter to accept or decline, not to pause, settle or close", () => {
+    expect(keys("matter", "INTAKE")).toEqual(expect.arrayContaining(["matter_accept_intake", "matter_decline_intake", "matter_issue", "matter_evidence"]));
+    for (const k of ["matter_pause", "matter_settlement", "matter_close"]) expect(keys("matter", "INTAKE"), k).not.toContain(k);
+    for (const st of ["OPEN", "ACTIVE", "CLOSED", "ON_HOLD"]) expect(keys("matter", st), st).not.toContain("matter_accept_intake");
+  });
+
   it("follows the permit lifecycle", () => {
+    expect(keys("permit", "APPLIED")).toContain("permit_submit");
+    expect(keys("permit", "PENDING")).toEqual(expect.arrayContaining(["permit_issue", "permit_withdraw"]));
+    expect(keys("permit", "PENDING")).not.toContain("permit_submit");
+    expect(keys("permit", "ACTIVE")).toContain("permit_record_expiry");
+    expect(keys("permit", "ACTIVE")).not.toContain("permit_submit");
     expect(keys("permit", "APPLIED")).toEqual(expect.arrayContaining(["permit_issue", "permit_withdraw"]));
     expect(keys("permit", "APPLIED")).not.toContain("permit_renew");
     expect(keys("permit", "ACTIVE")).toEqual(expect.arrayContaining(["permit_renew", "permit_suspend", "permit_revoke", "permit_surrender"]));
@@ -89,7 +100,10 @@ describe("commands offered by record status", () => {
     expect(keys("ip", "UNREGISTERED")).toContain("ip_register");
     expect(keys("ip", "REGISTERED")).not.toContain("ip_register");
     expect(keys("ip", "REGISTERED")).toEqual(expect.arrayContaining(["ip_deadline", "ip_licence", "ip_fee_add", "ip_assign", "ip_abandon"]));
-    for (const final of ["ABANDONED", "ASSIGNED_OUT"]) {
+    expect(keys("ip", "REGISTERED")).toEqual(expect.arrayContaining(["ip_record_expiry", "ip_cancel"]));
+    expect(keys("ip", "PENDING")).toContain("ip_cancel");
+    expect(keys("ip", "PENDING")).not.toContain("ip_record_expiry");
+    for (const final of ["ABANDONED", "ASSIGNED_OUT", "CANCELLED"]) {
       const offered = keys("ip", final);
       for (const k of ["ip_deadline", "ip_licence", "ip_fee_add", "ip_assign", "ip_abandon", "ip_register"]) expect(offered, final).not.toContain(k);
       // a payment already owed can still be recorded

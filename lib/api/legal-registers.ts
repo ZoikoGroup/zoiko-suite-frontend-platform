@@ -154,6 +154,8 @@ export type IPAsset = {
   application_no?: string;
   expires_on?: string;
   days_to_expiry?: number;
+  /** AUTHORITY_EVIDENCE when the office recorded the expiry, DATE_ONLY when it is only calculated from the expiry date. */
+  expiry_basis?: string;
   /** Always false: the registration is not checked with the IP office. */
   registry_verified: boolean;
 };
@@ -238,6 +240,8 @@ export type Permit = {
   permit_no?: string;
   expires_on?: string;
   days_to_expiry?: number;
+  /** AUTHORITY_EVIDENCE when the authority recorded the expiry, DATE_ONLY when it is only calculated from the expiry date. */
+  expiry_basis?: string;
   /** Always false: the permit is not checked with the authority. */
   authority_verified: boolean;
 };
