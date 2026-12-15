@@ -64,6 +64,11 @@ describe("commands offered by record status", () => {
     expect(archived).toContain("matter_unarchive");
     expect(archived).not.toContain("matter_reopen");
     expect(archived).not.toContain("matter_privilege");
+    // fully read-only: no new work, no completing, no hold, no new access
+    for (const k of ["matter_counsel", "matter_issue", "matter_deadline", "matter_deadline_complete", "matter_evidence", "matter_hold", "matter_settlement", "matter_close", "matter_pause", "matter_access_grant"]) expect(archived, k).not.toContain(k);
+    // the one exception: taking access away
+    expect(archived).toContain("matter_access_revoke");
+    expect(keys("matter", "CLOSED")).toContain("matter_hold");
   });
 
   it("follows the permit lifecycle", () => {
