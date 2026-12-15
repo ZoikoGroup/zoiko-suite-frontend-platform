@@ -1,12 +1,36 @@
 # Blocks 6–10 end-to-end test report (37 services), 2026-12-15
 
-**Result:** 36 of 37 services pass every live end-to-end test run against them. **compliance-status-svc fails**, because backend `main` removed two features the console uses (see [Failures](#failures-and-root-causes)). Eight services pass inside ZoikoSuite but have **no outside provider connected**, so their provider features are not complete.
+**Result (updated after the Block 7 work, same day):** all 37 services pass end to end. compliance-status-svc, which failed in the first run, now passes: the console keeps Evaluate and the gap register and adds `main`'s new status records, and the backend serves both (local branch `fix/blocks-7-compliance-evaluate-gaps`, see [Backend changes](#backend-defects-found-on-main)). A manual API probe of every service passes 267 of 268 checks (99.6%); the one refusal is esignature-integration-svc sending an envelope, which needs a DocuSign sandbox account (the adapter is now built). Eight services have **no outside provider connected**, so their provider features are not complete.
+
+## Update: Block 7 and the manual probe
+
+| Check | Result |
+|---|---|
+| Tax & Compliance Playwright tests (`--grep` compliance, tax, VAT, withholding, corporate tax, filing, exception, determination) | 32 / 32 pass, including the 4 compliance-status tests that failed below and a new "compliance status by domain" lifecycle test |
+| Manual probe through the gateway, all 37 services: health, create (201 with id), validation (4xx JSON), list (JSON array), read-back, read by id where offered, other tenant sees nothing | 267 / 268 checks; 36 / 37 services at 100%. esignature-integration-svc 9 / 10: profiles pass, envelope send is 503 `esignature_provider_not_configured` |
+| `/admin/service-inputs`, the 37 sample requests sent to each service's registered port | 37 / 37 |
+
+| Block | Services at 100% | Checks | % |
+|---|---|---|---|
+| 6 | 11 / 11 | 79 / 79 | 100% |
+| 7 | 9 / 9 | 67 / 67 | 100% |
+| 8 | 7 / 7 | 49 / 49 | 100% |
+| 9 | 4 / 4 | 28 / 28 | 100% |
+| 10 | 5 / 6 | 44 / 45 | 97.8% |
+| **Total** | **36 / 37** | **267 / 268** | **99.6%** |
+
+Changes since the first run:
+
+- `c2e726c` (console): a "Compliance Status by Domain" section on `/admin/compliance` (record a status, update it from its row with `expected_version`); evaluations are read from `/v1/compliance-status/evaluations`. Evaluate and gaps stay.
+- `543eb23` (`docker-compose.services.yml`): seven local services published host ports that `lib/api/config.ts` does not use, so Service Inputs reached nothing on 8135, 8202, 8176, 8204, 8205 and 8200, and 8129 answered as withholding-tax-svc where the registry has purchase-order-svc. Only the host side moved. Containers started from an older copy of the compose file keep the old ports.
+
+The first run's details follow unchanged.
 
 ## What was tested
 
 | Item | Value |
 |---|---|
-| Frontend | `fix/blocks-8-10-frontend` at `937b610`: `main` (`0597c8b`, PR #61) plus the two fixes below. Production build (`next build`, Next.js 16.4.6). |
+| Frontend | `vasu-deva` at `543eb23` (first run: `937b610`): `main` (`0597c8b`, PR #61) plus the two fixes below. Production build (`next build`, Next.js 16.4.6). |
 | Backend | `zoiko-suite-backend` `origin/main` `c2c2611b` (PR #278), with the two proposed fixes in [Backend defects](#backend-defects-found-on-main). |
 | Runtime | The local `zm` Docker stack (`E:\zaudit\zmain`), reached through its gateway at `http://127.0.0.1:18280`. 13 of the 37 services had changed on `main` since `zm` was built (`26145e73`), so they were rebuilt from `c2c2611b` (`E:\zaudit\zmain\zm-main-override.yml`). Their new migrations were all additive and were applied to the existing databases. exception-escalation and compliance-status run on fresh databases built from `main`'s own migrations. |
 | Suite | `tests/e2e-blocks` (116 tests, `playwright.blocks.config.ts`), driving the console in Edge. |
@@ -141,7 +165,13 @@ All 37 services answered `/healthz` and `/readyz` with 200 through the gateway b
 
 ## Backend defects found on `main`
 
-These are not pushed. The patch is at `E:\zaudit\patches\2026-12-15-backend-main-blocks7-fixes.patch`.
+Not pushed. All are on the local backend branch `fix/blocks-7-compliance-evaluate-gaps` (on `c2c2611b`); patch: `E:\zaudit\patches\2026-12-15-backend-main-blocks7-branch.patch`. The first two were found in the first run; the rest came after it.
+
+- compliance-status-svc: `/evaluate`, `/evaluations` and the gap register restored beside `main`'s ComplianceStatus record (the gap's author cannot resolve it); create and list now set the tenant for RLS; reading a record no longer panics (nil pointer); a stale `expected_version` is 409, not 500.
+- corporate-tax-svc: a return without `accounting_period_start`, `accounting_period_end` or `effective_from` was 500 (SQLSTATE 22007 at the insert); it is now 400 naming the field.
+- esignature-integration-svc: a DocuSign adapter (OAuth JWT grant, eSignature REST v2.1), enabled with `ESIGN_PROVIDERS=DOCUSIGN` and `DOCUSIGN_*` credentials. A caller's SENT/DELIVERED/SIGNED is now checked against DocuSign before it is recorded (409 when ahead of the provider, 502 when DocuSign cannot be asked).
+
+The first run's two:
 
 1. **compliance-status-svc migration `000003_compliance_status.up.sql` fails on every fresh database.** `'cstat-' || md5(…)::uuid` casts before concatenating, so text is inserted into a uuid column. `000001` always creates the legacy table, so the data copy always runs. The whole migration rolls back, so the `compliance_status` table is never created. **Fix:** `md5(status_id::text || tenant_id::text)::uuid`.
 2. **exception-escalation-svc never returns escalation records.** `ListEscalationRecords` queries the bare pool without `setRLS`, and `escalation_records` has `FORCE ROW LEVEL SECURITY`, so the list is always empty. It fails closed: no other tenant's data is exposed. **Fix:** read in the caller's tenant inside a transaction, as `FindEscalationRecordByID` does. Verified live: the record is listed, and another tenant gets an empty list. `go vet` and `go test ./...` pass.
@@ -173,7 +203,15 @@ Each service's page states this beside its records (`lib/provider-status.ts`). N
 | Vitest | 631–633 pass. `AssistantWidget` and `LoginForm` tests failed intermittently under load and pass on their own; both are outside Blocks 6–10 and unchanged here. |
 | Production build | Pass |
 
-## Pending
+## Pending (updated)
+
+1. **DocuSign sandbox credentials** to switch on envelope sending (esignature-integration-svc).
+2. **Backend branch** `fix/blocks-7-compliance-evaluate-gaps` (8 commits on `c2c2611b`, local) to be reviewed and pushed by the backend owners.
+3. **Outside providers:** the other 7 services listed above.
+4. **`currency-registry-svc`** on the verification stack, for banking-connector-svc on `main`.
+5. **A full rerun** of all 116 Playwright tests on the updated stack (only the 32 Tax & Compliance tests were rerun).
+
+### Pending at the first run (kept for history)
 
 1. **Decision on compliance-status-svc:** follow `main`'s status-record API, or restore `/evaluate` and `/gaps`.
 2. **Backend patch:** the two defects above, for the backend owners (exception-escalation and compliance-status were last changed by `207afd79` / `e38692b5`).
