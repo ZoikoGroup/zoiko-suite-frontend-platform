@@ -208,7 +208,11 @@ export async function StatusAndEscalationPanel() {
                     <td className="px-4 py-3 text-xs font-bold text-red-500">{ex.severity_level}</td>
                     <td className="px-4 py-3 text-xs font-medium text-slate-600">{ex.case_status}</td>
                     <td className="px-4 py-3 min-w-[160px]">
-                      <RowActions actions={["exception.escalate", "exception.resolve"]} recordId={ex.exception_case_id} status={ex.case_status} />
+                      <RowActions
+                        actions={["exception.investigate", "exception.escalate", "exception.record-escalation", "exception.resolve", "exception.close"]}
+                        recordId={ex.exception_case_id}
+                        status={ex.case_status}
+                      />
                     </td>
                   </tr>
                 ))}

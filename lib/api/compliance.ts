@@ -347,15 +347,19 @@ export async function listEscalatedExceptions(
   return { ok: true, data: res.data?.exception_cases ?? [] };
 }
 
+/**
+ * A case as exception-escalation-svc on backend main takes it (Doc 04 §13.1).
+ * It stores no jurisdiction and no description, so neither is asked for: a
+ * field the service drops would read as recorded when it was not.
+ */
 export type CreateExceptionInput = {
   identity: WriteIdentity & { legalEntityId: string };
-  jurisdictionId: string;
+  /** MISSED_DEADLINE, INSUFFICIENT_EVIDENCE, RULE_CONFLICT, JURISDICTION_CHANGE or DATA_QUALITY. */
   exceptionType: string;
   severityLevel: ExceptionSeverity;
-  /** What the exception is about, e.g. "FILING" and its filing_id. */
+  /** What the exception is about: OBLIGATION, FILING, POLICY or CONTRACT, and its id. */
   linkedObjectType: string;
   linkedObjectId: string;
-  description: string;
   assignedToRole?: string;
 };
 
@@ -367,12 +371,10 @@ export async function createEscalatedException(
     "/v1/exceptions",
     {
       legal_entity_id: input.identity.legalEntityId,
-      jurisdiction_id: input.jurisdictionId,
       exception_type: input.exceptionType,
       severity_level: input.severityLevel,
       linked_object_type: input.linkedObjectType,
       linked_object_id: input.linkedObjectId,
-      description: input.description,
       ...(input.assignedToRole ? { assigned_to_role: input.assignedToRole } : {}),
       created_by_principal_id: input.identity.principalId,
     },

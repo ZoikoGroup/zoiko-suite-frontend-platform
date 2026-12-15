@@ -208,10 +208,19 @@ test("compliance-status: evaluate; the counts are the caller's, never defaulted"
 });
 
 test("exception-escalation: raise an exception", async ({ request }) => {
-  await roundTrip(request, "exception-escalation/exceptions", {
-    jurisdiction_id: "GB", exception_type: "LATE_FILING", severity_level: "HIGH",
-    linked_object_type: "FILING", linked_object_id: crypto.randomUUID(), description: `e2e ${TAG}`,
+  // exception-escalation-svc on backend main (Doc 04 §13.1): its own type and
+  // linked-record values; no jurisdiction or description is kept.
+  const created = await roundTrip(request, "exception-escalation/exceptions", {
+    exception_type: "MISSED_DEADLINE", severity_level: "HIGH",
+    linked_object_type: "FILING", linked_object_id: crypto.randomUUID(),
   }, "exception-escalation/exceptions", "exceptions", "exception_case_id");
+  expect(created.created_by_principal_id).toBe(ID.principal);
+  expect(created.case_status).toBe("OPEN");
+  // A type the service does not know is refused, not stored.
+  const bad = await consoleApi(request, "POST", "exception-escalation/exceptions", {
+    exception_type: `LATE_FILING_${TAG}`, severity_level: "HIGH", linked_object_type: "FILING", linked_object_id: crypto.randomUUID(),
+  });
+  expect(bad.status).toBe(400);
 });
 
 // ── Blocks 8-10: seeded through the gateway, read and acted on through the console ──

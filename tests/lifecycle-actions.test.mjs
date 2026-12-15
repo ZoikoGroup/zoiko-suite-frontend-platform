@@ -73,7 +73,8 @@ test("catalog routes are /v1 service routes and carry no identity", () => {
   assert.doesNotMatch(CATALOG, /name: "(tenant_id|legal_entity_id|principal_id|created_by|actor_id)"/);
   assert.doesNotMatch(CATALOG, /fixed: \{[^}]*(tenant|principal|legal_entity)/);
   for (const m of CATALOG.matchAll(/actorFields: \[([^\]]*)\]/g)) {
-    for (const f of m[1].match(/"[^"]+"/g) ?? []) assert.match(f, /_by"$/, `actor field ${f} is not a *_by field`);
+    // "*_by", or "*_by_principal_id" (exception-escalation-svc on backend main).
+    for (const f of m[1].match(/"[^"]+"/g) ?? []) assert.match(f, /_by(_principal_id)?"$/, `actor field ${f} is not a *_by field`);
   }
   assert.doesNotMatch(CATALOG, /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/, "hardcoded id in the catalog");
 });
@@ -126,7 +127,12 @@ for (const [key, service, method, p] of entries()) {
     `service registers ${key}: ${method} ${p} (${service})`,
     { skip: HAS_BACKEND ? false : `no Blocks 6-10 backend checkout at ${BACKEND}` },
     () => {
-      const src = serviceSource(service);
+      // A tagged action is served by its release (ZOIKO_BACKEND_DIR). An untagged
+      // one is served by backend main where that checkout is present: since
+      // backend PR #267 main carries the Blocks 6-10 fixes, and some services
+      // were redesigned there afterwards (e.g. exception-escalation-svc's
+      // /v1/exceptions), so the release no longer has every route main does.
+      const src = !gated(key) && HAS_MAIN ? mainSource(service) : serviceSource(service);
       assert.ok(src, `${service} not found`);
       const prefix = p.split("/").slice(0, 3).join("/");
       assert.ok(src.includes(`"${prefix}`), `${service} does not mount ${prefix}`);

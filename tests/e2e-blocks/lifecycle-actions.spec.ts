@@ -196,33 +196,44 @@ test("bridge: a refused submit shows the service's reason", async ({ page, reque
   await expect(actions.getByRole("alert")).toContainText(/purpose/i);
 });
 
-test("exception: escalated, resolution refused to its author, resolved by a second principal", async ({ page, context, request }) => {
-  const created = await seed(request, "exception-escalation-svc", "/v1/exception-escalation/exceptions", {
+// exception-escalation-svc on backend main (Doc 04 §13.1): every move is
+// POST /v1/exceptions/{id}/status; who it is escalated to is a separate
+// escalation record; the raiser may not resolve or close; RESOLVED → CLOSED.
+test("exception: escalated and recorded, resolution refused to its author, resolved and closed by a second principal", async ({ page, context, request }) => {
+  const created = await seed(request, "exception-escalation-svc", "/v1/exceptions", {
     legal_entity_id: ID.entity,
-    jurisdiction_id: crypto.randomUUID(),
-    exception_type: `LATE_FILING_${TAG}`,
+    exception_type: "MISSED_DEADLINE",
     severity_level: "HIGH",
     linked_object_type: "FILING",
     linked_object_id: crypto.randomUUID(),
-    description: "zv lifecycle",
-    created_by: ID.principal,
+    created_by_principal_id: ID.principal,
   });
-  expect(created.status).toBe(201);
-  const id = String(created.json?.exception_case_id ?? (created.json?.exception_case as Record<string, unknown> | undefined)?.exception_case_id);
+  expect(created.status, JSON.stringify(created.json)).toBe(201);
+  const id = String(created.json?.exception_case_id);
 
   await open(page, "/admin/compliance");
   let actions = row(page, id);
   await click(actions, "Escalate");
-  await actions.getByLabel(/^\s*Escalate to role/).fill("COMPLIANCE_LEAD");
-  await actions.getByLabel(/^\s*Escalation reason/).fill("Past the statutory deadline");
-  await actions.getByRole("form", { name: "Escalate" }).getByRole("button", { name: "Escalate" }).click();
   await expectAccepted(actions, "ESCALATED");
 
   await open(page, "/admin/compliance");
   actions = row(page, id);
+  await click(actions, "Record escalation");
+  await actions.getByLabel(/^\s*Escalate to role/).fill("COMPLIANCE_LEAD");
+  await actions.getByLabel(/^\s*Escalation reason/).fill("Past the statutory deadline");
+  await actions.getByRole("form", { name: "Record escalation" }).getByRole("button", { name: "Record escalation" }).click();
+  await expect(actions.getByRole("status")).toBeVisible({ timeout: 15_000 });
+  const records = await request.get(`${process.env.ZOIKO_E2E_GATEWAY}/exception-escalation-svc/v1/exceptions/${id}/escalations`, {
+    headers: { "X-Tenant-Id": ID.tenant, "X-Principal-Id": ID.principal, "X-Legal-Entity-Id": ID.entity, "X-Request-Id": crypto.randomUUID(), "X-Correlation-ID": crypto.randomUUID(), "X-Source-Channel": "web" },
+  });
+  expect(records.status()).toBe(200);
+  const rec = ((await records.json()).escalation_records ?? []) as Record<string, unknown>[];
+  expect(rec.map((r) => r.escalated_to_role)).toContain("COMPLIANCE_LEAD");
+  expect(rec.find((r) => r.escalated_to_role === "COMPLIANCE_LEAD")?.created_by_principal_id).toBe(ID.principal);
+
+  await open(page, "/admin/compliance");
+  actions = row(page, id);
   await click(actions, "Resolve");
-  await actions.getByLabel(/^\s*Closure reason/).fill("Filed");
-  await actions.getByRole("form", { name: "Resolve" }).getByRole("button", { name: "Resolve" }).click();
   await expect(actions.getByRole("alert")).toContainText("HTTP 403");
 
   await context.clearCookies();
@@ -230,8 +241,12 @@ test("exception: escalated, resolution refused to its author, resolved by a seco
   await open(page, "/admin/compliance");
   actions = row(page, id);
   await click(actions, "Resolve");
-  await actions.getByLabel(/^\s*Closure reason/).fill("Filed and acknowledged");
-  await actions.getByRole("form", { name: "Resolve" }).getByRole("button", { name: "Resolve" }).click();
+  await expectAccepted(actions, "RESOLVED");
+
+  await open(page, "/admin/compliance");
+  actions = row(page, id);
+  await click(actions, "Close");
+  await click(actions, "Confirm close");
   await expectAccepted(actions, "CLOSED");
 });
 
