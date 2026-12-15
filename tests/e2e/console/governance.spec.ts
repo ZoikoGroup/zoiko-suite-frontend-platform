@@ -197,6 +197,148 @@ test.describe("Governance Log console (read-only, D-DL-2)", () => {
     }
   });
 
+  // The filter boxes follow the URL. A link that changes the URL without a full
+  // reload (Clear filters, a KPI card, a panel bar) used to leave every box
+  // showing its old value, and the next change sent that stale value again:
+  // Priority Medium, Clear filters, then Jurisdiction GB asked for
+  // priority=MEDIUM&jurisdiction=GB and found nothing (walkthrough 15 Dec 2026).
+  test("filter boxes follow the URL: Clear filters resets them, nothing stale is resent", async ({ authedPage: page }) => {
+    await page.goto("/admin/governance?drawer=closed");
+    const priority = page.getByLabel("Priority", { exact: true });
+    const search = page.getByRole("searchbox", { name: "Search decisions" });
+    await search.fill("vendor");
+    await search.press("Enter");
+    await expect(page).toHaveURL(/q=vendor/);
+    await priority.selectOption("MEDIUM");
+    await expect(page).toHaveURL(/priority=MEDIUM/);
+
+    await page.getByRole("link", { name: "Clear filters" }).click();
+    await expect(page).not.toHaveURL(/priority=MEDIUM/);
+    await expect(priority).toHaveValue("");
+    await expect(search).toHaveValue("");
+
+    await page.getByLabel("Jurisdiction", { exact: true }).selectOption("GB");
+    await expect(page).toHaveURL(/jurisdiction=GB/);
+    expect(page.url()).not.toMatch(/priority=MEDIUM|q=vendor/);
+
+    // The two period boxes (header and Trend panel) show the same period.
+    await page.getByLabel("Period").first().selectOption("90");
+    await expect(page).toHaveURL(/days=90/);
+    await expect(page.getByLabel("Period").nth(1)).toHaveValue("90");
+  });
+
+  // More Filters opens in full even when the register is one row long: the
+  // panel used to be cut off by the register card, hiding the dates and Apply.
+  test("More Filters opens in full over a one-row register", async ({ authedPage: page }) => {
+    await page.goto("/admin/governance?drawer=closed&jurisdiction=EU");
+    // Bring the toolbar to the top of the page, then open the panel. Scrolling
+    // to the button itself would scroll the clipping card's own content and
+    // hide the fault.
+    const more = page.getByText("More Filters");
+    await more.evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await more.click();
+    const apply = page.getByRole("button", { name: "Apply filters" });
+    await expect(apply).toBeVisible();
+    const box = await apply.boundingBox();
+    const hit = await page.evaluate(
+      ([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.textContent?.trim() ?? null,
+      [box!.x + box!.width / 2, box!.y + box!.height / 2],
+    );
+    expect(hit, "the Apply button is the top-most thing at its own centre").toBe("Apply filters");
+    await expect(page.getByLabel("Decided to")).toBeInViewport();
+  });
+
+  // The drawer's four section tabs fit its width with their counts: one
+  // underlined row cut "Audit Trail (n)" off behind a scrollbar (walkthrough F5).
+  test("the drawer's section tabs fit, counts included", async ({ authedPage: page }) => {
+    await page.goto("/admin/governance?q=GD-2026-0001&id=e2e-311f3b75-753a853236");
+    const tabs = page.locator('nav[aria-label="Detail sections"]');
+    await expect(tabs.locator("a")).toHaveCount(4);
+    const { client, scroll } = await tabs.evaluate((n) => ({ client: n.clientWidth, scroll: n.scrollWidth }));
+    expect(scroll, "no tab is cut off").toBeLessThanOrEqual(client);
+    await expect(tabs.locator("a", { hasText: "Approvals" })).toContainText("1");
+  });
+
+  // How a decision was decided reads as facts, not as the raw JSON the
+  // deciding service stored (walkthrough, 15 Dec 2026): an access refusal names
+  // the action, the reason and the scope in words; a workflow approval names
+  // who started it and the approver's rationale.
+  test("the evaluation context reads as facts, not JSON", async ({ authedPage: page }) => {
+    await page.goto("/admin/governance/decisions/8710aeeb-0178-47b6-8cf1-aad60d8ca75a");
+    const how = page.locator("section, div").filter({ has: page.getByRole("heading", { name: "How it was decided" }) }).last();
+    await expect(how.getByText("Action checked")).toBeVisible();
+    await expect(how.getByText("Governance decision read")).toBeVisible();
+    await expect(how.getByText("No matching grant")).toBeVisible();
+    await expect(how.getByText("Whole tenant (platform scope)")).toBeVisible();
+    await expect(page.locator("pre")).toHaveCount(0);
+    await expect(page.getByText('"on_behalf_of"')).toHaveCount(0);
+
+    await page.goto("/admin/governance?q=GD-2026-0006&id=cfa174c7-a6db-47e9-a1fb-b97bf7d57091&pane=evidence");
+    const drawer = page.locator('aside[aria-label="Decision Details"]');
+    await expect(drawer.getByText("How it was decided")).toBeVisible();
+    await expect(drawer.getByText("Elena Rostova")).toBeVisible();
+    await expect(drawer.getByText("Budget confirmed by legal")).toBeVisible();
+    await expect(drawer.getByText("Named approver")).toBeVisible();
+    await expect(drawer.locator("pre")).toHaveCount(0);
+  });
+
+  // A page past the end says so and links back; it used to claim the ledger
+  // was empty ("No governance decision has been recorded yet") and point at a
+  // New Decision button the read-only console no longer has (walkthrough F3).
+  test("a page past the end says so and links back", async ({ authedPage: page }) => {
+    await page.goto("/admin/governance?page=999&drawer=closed");
+    await expect(page.getByText(/Page 999 is past the end/)).toBeVisible();
+    await expect(page.getByText("No governance decision has been recorded yet")).toHaveCount(0);
+    await expect(page.getByText(/New Decision/)).toHaveCount(0);
+    await page.getByRole("link", { name: "Go to the last page" }).click();
+    await expect(page).not.toHaveURL(/page=999/);
+    await expect(page.getByText(/^Showing [\d,]+–[\d,]+ of [\d,]+ decisions$/)).toBeVisible();
+
+    // The Replays tab, the same way.
+    await page.goto("/admin/governance?tab=replays&page=50");
+    await expect(page.getByText(/Page 50 is past the end/)).toBeVisible();
+    await expect(page.getByText(/Replay an APPROVAL_THRESHOLD decision/)).toHaveCount(0);
+  });
+
+  // More Filters, all at once, typed the way the register shows things: the
+  // owner as the User column names them, the action as the Title column words
+  // it, part of a rule basis in any case. Each used to need the exact stored
+  // value (a principal ID, WORKFLOW_STAGE_APPROVE, the whole basis string), so
+  // a reader typing what they saw found nothing (walkthrough, 15 Dec 2026).
+  test("More Filters, all at once, take what the register shows", async ({ authedPage: page }) => {
+    await page.goto("/admin/governance?drawer=closed");
+    await page.getByText("More Filters").click();
+    await page.getByLabel("Legal entity").selectOption({ label: "Zoiko Demo UK" });
+    await page.getByLabel("Decision owner").fill("svc-workflow");
+    await page.getByLabel("Action type").fill("Workflow stage approve");
+    await page.getByLabel("Rule basis").fill("e2e_tasks_inbox");
+    await page.getByLabel("Decided from").fill("2026-12-01");
+    await page.getByLabel("Decided to").fill("2026-12-08");
+    await page.getByRole("button", { name: "Apply filters" }).click();
+
+    await expect(page).toHaveURL(/rule_basis=e2e_tasks_inbox/);
+    await expect(page.getByText("Showing 1–3 of 3 decisions")).toBeVisible();
+    for (const ref of ["GD-2026-0023", "GD-2026-0022", "GD-2026-0021"]) {
+      await expect(page.getByRole("link", { name: ref, exact: true })).toBeVisible();
+    }
+    // Applied: the panel closes and its button counts the six filters.
+    await expect(page.locator("#gdl-more-filters")).toBeHidden();
+    await expect(page.locator("summary", { hasText: "More Filters" })).toContainText("6");
+
+    // A person by the name the User column shows (admin@ is Lingaraj).
+    await page.goto("/admin/governance?drawer=closed&actor=lingaraj&action=data%20access%20exception");
+    await expect(page.getByText("Showing 1–1 of 1 decisions")).toBeVisible();
+    await expect(page.getByRole("link", { name: "GD-2026-0003", exact: true })).toBeVisible();
+
+    // A From after the To is stopped in the browser, before any query.
+    await page.goto("/admin/governance?drawer=closed&from=2026-11-30");
+    await page.getByText("More Filters").click();
+    await page.getByLabel("Decided to").fill("2026-11-25");
+    await page.getByRole("button", { name: "Apply filters" }).click();
+    await expect(page).not.toHaveURL(/to=2026-11-25/);
+    expect(await page.getByLabel("Decided to").evaluate((el: HTMLInputElement) => el.validity.valid)).toBe(false);
+  });
+
   test("no button writes to the ledger: no New Decision, Record Outcome, Replay or Seal", async ({ authedPage: page }) => {
     const writes = /^(New Decision|Record Outcome|Record Follow-up|Replay|Seal Package)$/;
     await page.goto("/admin/governance");

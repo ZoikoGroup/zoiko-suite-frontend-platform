@@ -31,6 +31,7 @@ import type { LegalEntity } from "@/lib/api/tenants";
 import { decisionTitle, splitRuleBasis, statusView, type GovernanceDecision } from "@/lib/api/governance";
 import { BASE, entityName, href, type DecisionDetail, type Query } from "./data";
 import { PriorityMark, StatusBadge } from "./register";
+import { EvaluationFacts } from "./EvaluationFacts";
 
 /** Label (with its icon) in the first column, the value left-aligned in the
  *  second — the v2.0 mock's drawer list. */
@@ -83,7 +84,7 @@ function Shell({
 }: {
   closeHref: string;
   head?: ReactNode;
-  panes?: { key: string; label: string; href: string }[];
+  panes?: { key: string; label: string; count?: number; href: string }[];
   activePane?: string;
   actions?: ReactNode;
   children: ReactNode;
@@ -106,7 +107,10 @@ function Shell({
       </div>
       {head && <div className="px-4 pt-4">{head}</div>}
       {panes.length > 1 && (
-        <nav aria-label="Detail sections" className="mt-3 flex gap-4 overflow-x-auto border-b border-slate-100 px-4 scrollbar-thin dark:border-slate-800">
+        // A segmented control, two by two: four underlined tabs in one row
+        // did not fit the drawer's width ("Audit Trail (6)" was cut off behind
+        // a scrollbar), and they had no visible shape as buttons.
+        <nav aria-label="Detail sections" className="mx-4 mt-3 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800/70">
           {panes.map((p) => (
             <Link
               key={p.key}
@@ -114,13 +118,23 @@ function Shell({
               scroll={false}
               aria-current={p.key === activePane ? "page" : undefined}
               className={cn(
-                "-mb-px whitespace-nowrap border-b-2 pb-2 pt-1 text-[12px] transition-colors",
+                "inline-flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1.5 text-[12px] transition-colors",
                 p.key === activePane
-                  ? "border-navy-800 font-semibold text-navy-950 dark:border-slate-200 dark:text-slate-100"
-                  : "border-transparent font-medium text-slate-500 hover:text-navy-800 dark:text-slate-400",
+                  ? "bg-white font-semibold text-navy-950 shadow-sm ring-1 ring-slate-200 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
+                  : "font-medium text-slate-600 hover:bg-white/60 hover:text-navy-900 dark:text-slate-300 dark:hover:bg-slate-900/50 dark:hover:text-white",
               )}
             >
               {p.label}
+              {p.count !== undefined && (
+                <span
+                  className={cn(
+                    "rounded-full px-1.5 text-[10.5px] font-semibold leading-4 tabular-nums",
+                    p.key === activePane ? "bg-navy-600 text-white" : "bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-200",
+                  )}
+                >
+                  {p.count}
+                </span>
+              )}
             </Link>
           ))}
         </nav>
@@ -225,9 +239,9 @@ export function DecisionDrawer({
   const pane = ["details", "approvals", "evidence", "audit"].includes(query.pane ?? "") ? query.pane! : "details";
   const panes = [
     { key: "details", label: "Details" },
-    { key: "approvals", label: `Approvals${d.follow_up_count ? ` (${d.follow_up_count})` : ""}` },
+    { key: "approvals", label: "Approvals", count: d.follow_up_count || undefined },
     { key: "evidence", label: "Evidence" },
-    { key: "audit", label: `Audit Trail (${items.length})` },
+    { key: "audit", label: "Audit Trail", count: items.length },
   ].map((p) => ({ ...p, href: href(query, { id: d.decision_id, drawer: undefined, pane: p.key === "details" ? undefined : p.key }) }));
   const status = statusView(d);
   const owner = person(d.actor_id);
@@ -254,7 +268,7 @@ export function DecisionDrawer({
       }
       actions={
         <Link href={`${BASE}/decisions/${encodeURIComponent(d.decision_id)}`}
-          className="inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 text-[13px] font-medium text-navy-900 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+          className="inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 text-[13px] font-medium text-navy-900 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white">
           View Full Record
           <ExternalLink className="h-3.5 w-3.5" />
         </Link>
@@ -366,9 +380,10 @@ export function DecisionDrawer({
             </dl>
           ) : null}
           {d.evaluation_context !== undefined && d.evaluation_context !== null && (
-            <pre className="max-h-48 overflow-auto rounded-lg bg-slate-50 p-3 text-[11px] text-slate-700 dark:bg-slate-800/60 dark:text-slate-300">
-              {JSON.stringify(d.evaluation_context, null, 2)}
-            </pre>
+            <div className="mt-3 rounded-lg bg-slate-50 p-3 dark:bg-slate-800/50">
+              <h3 className="mb-2 text-[11.5px] font-semibold uppercase tracking-wide text-slate-500">How it was decided</h3>
+              <EvaluationFacts context={d.evaluation_context} entities={entities} compact />
+            </div>
           )}
         </div>
       )}

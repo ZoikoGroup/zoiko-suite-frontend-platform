@@ -15,6 +15,7 @@ import { listEntities } from "@/lib/api/tenants";
 import { decisionTitle, explainDecisionError } from "@/lib/api/governance";
 import { BASE, entityName, href, loadDetail } from "@/components/admin/governance/console/data";
 import { PriorityMark, StatusBadge } from "@/components/admin/governance/console/register";
+import { EvaluationFacts } from "@/components/admin/governance/console/EvaluationFacts";
 
 export const metadata: Metadata = { title: "Governance Decision | Zoiko Suite" };
 
@@ -57,7 +58,7 @@ export default async function DecisionRecordPage({ params }: { params: Promise<{
   const d = detail.decision.data;
 
   const back = (
-    <Link href={BASE} className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-navy-900 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+    <Link href={BASE} className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-navy-900 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white">
       <ArrowLeft className="h-4 w-4" />
       Governance Log
     </Link>
@@ -190,11 +191,9 @@ export default async function DecisionRecordPage({ params }: { params: Promise<{
         </div>
       </div>
 
-      <Section title="Evaluation context">
+      <Section title="How it was decided">
         {d.evaluation_context !== undefined && d.evaluation_context !== null ? (
-          <pre className="max-h-96 overflow-auto rounded-lg bg-slate-50 p-3 text-[12px] text-slate-700 dark:bg-slate-800/60 dark:text-slate-300">
-            {JSON.stringify(d.evaluation_context, null, 2)}
-          </pre>
+          <EvaluationFacts context={d.evaluation_context} entities={entityMap} />
         ) : (
           <p className="text-[13px] text-slate-500">None recorded.</p>
         )}

@@ -22,7 +22,7 @@ import {
   type Query,
 } from "@/components/admin/governance/console/data";
 import { GovernanceKpis, GovernancePanels } from "@/components/admin/governance/console/overview";
-import { DecisionTable, DecisionToolbar, Pager } from "@/components/admin/governance/console/register";
+import { DecisionTable, DecisionToolbar, Pager, PastTheEnd } from "@/components/admin/governance/console/register";
 import { DecisionDrawer } from "@/components/admin/governance/console/drawer";
 import { EvidenceTab, PackageDrawer, ReplaysTab } from "@/components/admin/governance/console/ledger";
 
@@ -157,11 +157,15 @@ export default async function GovernancePage({
               <DecisionTable rows={data.decisions.data.records} query={query} domains={domains} entities={data.entities} selectedId={selectedId} />
               <Pager query={query} page={page} size={size} total={data.decisions.data.total_count} noun="decisions" />
             </>
+          ) : data.decisions?.data && data.decisions.data.total_count > 0 ? (
+            // A page past the end (an old link, a hand-typed ?page=, or the
+            // list shrinking under a filter): say so, not "nothing recorded".
+            <PastTheEnd query={query} page={page} pages={Math.ceil(data.decisions.data.total_count / size)} total={data.decisions.data.total_count} noun="decisions" />
           ) : (
             <div className="px-5 py-14 text-center text-[13px] text-slate-500 dark:text-slate-400">
               {isFiltered(query)
                 ? "No decision matches these filters."
-                : "No governance decision has been recorded yet. Services record their decisions here automatically; record one by hand with New Decision."}
+                : "No governance decision has been recorded yet. Services record their decisions here automatically as they make them."}
             </div>
           ))}
 

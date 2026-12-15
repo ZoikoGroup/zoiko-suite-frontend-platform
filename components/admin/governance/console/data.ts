@@ -24,6 +24,7 @@ import {
   type ReplayManifest,
 } from "@/lib/api/governance";
 import { listEntities, type LegalEntity } from "@/lib/api/tenants";
+import { directory } from "@/lib/directory";
 
 export const BASE = "/admin/governance";
 
@@ -72,11 +73,46 @@ export function pageOf(q: Query): { page: number; size: number } {
   return { page, size };
 }
 
-/** datetime-local / date input → RFC3339 the service accepts. */
+/**
+ * date / datetime-local input → RFC3339 the service accepts. A bare date is a
+ * day in the zone the register shows its dates in (this server's, the same
+ * formatDate uses), not a UTC day: otherwise a decision shown as 1 Dec fell
+ * inside "to 30 Nov" when it was made before 05:30 IST.
+ */
 function rfc3339(v: string | undefined, endOfDay = false): string | undefined {
   if (!v) return undefined;
-  const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(v) ? `${v}T${endOfDay ? "23:59:59" : "00:00:00"}Z` : v);
-  return Number.isNaN(d.getTime()) ? undefined : d.toISOString().replace(/\.\d{3}Z$/, "Z");
+  const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(v) ? `${v}T${endOfDay ? "23:59:59.999" : "00:00:00"}` : v);
+  return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
+}
+
+/**
+ * The Decision owner box takes what the register shows: a person's name (or
+ * any one word of it, or the start of it) or email, as well as a principal or
+ * workload ID. The service filters on the exact actor_id, so a name the
+ * directory knows is turned into that person's ID; anything else is sent as
+ * typed, trimmed.
+ */
+export function ownerOf(typed: string | undefined): string | undefined {
+  const t = typed?.trim();
+  if (!t) return undefined;
+  const want = t.toLowerCase();
+  const plain = (name: string) => name.toLowerCase().replace(/\(.*?\)/g, " ").replace(/[.,]/g, " ").replace(/\s+/g, " ").trim();
+  const hits = directory().filter((p) => {
+    const n = plain(p.name);
+    return p.email.toLowerCase() === want || n === plain(t) || n.split(" ").includes(want) || n.startsWith(want);
+  });
+  if (hits.length === 1) return hits[0].principalId;
+  return /^svc-/i.test(t) ? want : t;
+}
+
+/**
+ * The Action type box takes the action as the register words it ("Workflow
+ * stage approve") as well as its code: action types are UPPER_SNAKE codes and
+ * the service matches them exactly.
+ */
+export function actionOf(typed: string | undefined): string | undefined {
+  const t = typed?.trim();
+  return t ? t.toUpperCase().replace(/[\s-]+/g, "_") : undefined;
 }
 
 export function filtersOf(q: Query): DecisionFilters {
@@ -87,10 +123,11 @@ export function filtersOf(q: Query): DecisionFilters {
     status: q.status,
     priority: q.priority,
     jurisdiction: q.jurisdiction,
-    actor: q.actor,
+    actor: ownerOf(q.actor),
     entity: q.entity,
-    action: q.action,
-    ruleBasis: q.rule_basis,
+    action: actionOf(q.action),
+    // Matched as any part of the basis, in any case, by the service.
+    ruleBasis: q.rule_basis?.trim() || undefined,
     from: rfc3339(q.from),
     to: rfc3339(q.to, true),
     limit: size,
