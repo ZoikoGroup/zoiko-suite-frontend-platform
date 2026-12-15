@@ -5,7 +5,6 @@ import { PanelEmptyState } from "@/components/admin/shared";
 import { SESSION_COOKIE, decodeSession, toIdentity } from "@/lib/auth";
 import { listEscalatedExceptions } from "@/lib/api/compliance";
 import { listAnomalies, listRecommendations } from "@/lib/api/intelligence";
-import { loadJurisdictionOptions } from "@/components/admin/tax/jurisdiction-options";
 import { CreateExceptionForm } from "./CreateExceptionForm";
 import { AlertOctagon, Activity, Sparkles, ShieldCheck, ShieldAlert, CloudOff } from "lucide-react";
 
@@ -28,11 +27,10 @@ export async function ExceptionAndAnomalyPanels() {
   }
   const identity = toIdentity(session);
 
-  const [excRes, anomRes, decRes, jurisdictions] = await Promise.all([
+  const [excRes, anomRes, decRes] = await Promise.all([
     listEscalatedExceptions(identity),
     listAnomalies(identity),
     listRecommendations(identity),
-    loadJurisdictionOptions(),
   ]);
 
   const open = excRes.ok
@@ -41,7 +39,7 @@ export async function ExceptionAndAnomalyPanels() {
 
   return (
     <div className="space-y-6">
-      <CreateExceptionForm jurisdictions={jurisdictions} />
+      <CreateExceptionForm />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Exception Escalation Queue */}

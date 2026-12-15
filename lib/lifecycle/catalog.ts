@@ -111,7 +111,11 @@ const CORPORATE = {
 
 // ── Tax and compliance (Block 7) ─────────────────────────────────────────────
 
-const EXCEPTION_OPEN = ["OPEN", "UNDER_INVESTIGATION", "ESCALATED"] as const;
+// exception-escalation-svc's case lifecycle (Doc 04 §13.1, domain.caseTransitions
+// on backend main): OPEN → INVESTIGATING | ESCALATED | RESOLVED,
+// INVESTIGATING → ESCALATED | RESOLVED, ESCALATED → INVESTIGATING | RESOLVED,
+// RESOLVED → CLOSED. Every move is POST /v1/exceptions/{id}/status.
+const EXCEPTION_OPEN = ["OPEN", "INVESTIGATING", "ESCALATED"] as const;
 
 const TAX = {
   "tax-determination.override": {
@@ -173,27 +177,57 @@ const TAX = {
     path: "/v1/tax-authority/filings/{id}/poll", label: "Check status", from: ["SUBMITTED", "PENDING_UNKNOWN", "ACCEPTED"],
     purposeContext: "tax.authority.filing.poll",
   },
+  "exception.investigate": {
+    service: "exceptionEscalation", serviceLabel: "exception-escalation-svc", method: "POST",
+    path: "/v1/exceptions/{id}/status", label: "Investigate", from: ["OPEN", "ESCALATED"],
+    fixed: { case_status: "INVESTIGATING" },
+  },
   "exception.escalate": {
     service: "exceptionEscalation", serviceLabel: "exception-escalation-svc", method: "POST",
-    path: "/v1/exception-escalation/exceptions/{id}/escalate", label: "Escalate", from: EXCEPTION_OPEN,
-    actorFields: ["escalated_by"],
+    path: "/v1/exceptions/{id}/status", label: "Escalate", from: ["OPEN", "INVESTIGATING"],
+    fixed: { case_status: "ESCALATED" },
+    note: "Moves the case to ESCALATED. Record who it is escalated to with Record escalation.",
+  },
+  "exception.record-escalation": {
+    service: "exceptionEscalation", serviceLabel: "exception-escalation-svc", method: "POST",
+    path: "/v1/exceptions/{id}/escalations", label: "Record escalation", from: ["ESCALATED"],
+    idField: "exception_case_id", actorFields: ["created_by_principal_id"],
     fields: [
       { name: "escalated_to_role", label: "Escalate to role", kind: "text", required: true },
-      { name: "escalated_to_user", label: "Escalate to user (principal id)", kind: "text" },
       { name: "escalation_reason", label: "Escalation reason", kind: "textarea", required: true },
     ],
   },
   "exception.resolve": {
     service: "exceptionEscalation", serviceLabel: "exception-escalation-svc", method: "POST",
-    path: "/v1/exception-escalation/exceptions/{id}/resolve", label: "Resolve", from: EXCEPTION_OPEN,
-    actorFields: ["closed_by"],
+    path: "/v1/exceptions/{id}/status", label: "Resolve", from: EXCEPTION_OPEN,
+    fixed: { case_status: "RESOLVED" },
     note: "The person who raised the exception cannot resolve it.",
-    fields: [{ name: "closure_reason", label: "Closure reason", kind: "textarea", required: true }],
   },
+  "exception.close": {
+    service: "exceptionEscalation", serviceLabel: "exception-escalation-svc", method: "POST",
+    path: "/v1/exceptions/{id}/status", label: "Close", from: ["RESOLVED"],
+    fixed: { case_status: "CLOSED" }, confirm: true,
+    note: "Closed is final. The person who raised the exception cannot close it.",
+  },
+  // A compliance domain's status record (Doc 04 §13.1): a new status, reason
+  // and evidence state. The service bumps its version.
+  "compliance-status.update": {
+    service: "complianceStatus", serviceLabel: "compliance-status-svc", method: "POST",
+    path: "/v1/compliance-status/{id}", label: "Update status",
+    fields: [
+      { name: "status_code", label: "Status", kind: "select", required: true, options: opts("COMPLIANT", "NON_COMPLIANT", "AT_RISK", "UNKNOWN", "WAIVED") },
+      { name: "status_reason", label: "Reason", kind: "textarea", required: true },
+      { name: "evidence_sufficiency_state", label: "Evidence", kind: "select", required: true, options: opts("SUFFICIENT", "INSUFFICIENT", "PENDING", "NOT_APPLICABLE") },
+    ],
+  },
+  // The gap register is not on backend main (207afd79 removed it); it is
+  // restored on backend branch fix/blocks-7-compliance-evaluate-gaps. Offered
+  // only where a release that serves it runs.
   "compliance-gap.resolve": {
     service: "complianceStatus", serviceLabel: "compliance-status-svc", method: "POST",
     path: "/v1/compliance-status/gaps/{id}/resolve", label: "Resolve", from: ["OPEN", "IN_REMEDIATION", "DISMISSED"],
     fields: [{ name: "remediation_notes", label: "Remediation notes", kind: "textarea" }],
+    backendRelease: "blocks-6-10-final",
   },
 } satisfies Record<string, LifecycleActionSpec>;
 
