@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { BadgeCheck, Fingerprint, HeartPulse, KeyRound, ListChecks, Search, ShieldAlert, Timer } from "lucide-react";
+import { BadgeCheck, Fingerprint, HeartPulse, KeyRound, ListChecks, Lock, Search, ShieldAlert, Timer } from "lucide-react";
 import { PageHeader } from "@/components/admin/shared";
 import {
   ButtonLink,
@@ -38,6 +38,7 @@ import {
   type ProbeResult,
 } from "@/lib/api/gateway-auth";
 import { currentSession, sessionTrust, type SessionTrust } from "@/lib/authz-inbox";
+import { GATEWAY_DIAGNOSTICS_ACTION, gatewayAccess, type GatewayAccess } from "./access";
 
 export const metadata: Metadata = { title: "Gateway Authentication | Zoiko Suite" };
 
@@ -57,17 +58,23 @@ const TABS = [
 type TabKey = (typeof TABS)[number]["key"];
 type Query = Record<string, string>;
 
-/** /verify's stages in handler order; each refusal in DENIAL_REASONS names one. */
+/** /verify's stages in handler order; each refusal in DENIAL_REASONS names one.
+ *  Tenant runs before Risk since 15 Dec 2026 (carta-svc scores off-hours in the
+ *  tenant's timezone, which only the registry knows); the residency check on
+ *  writes still follows the risk score. */
 const STAGES: { key: GatewayStage; label: string; caption: string }[] = [
   { key: "admission", label: "Admission", caption: "size, version, rate" },
-  { key: "identity", label: "Identity", caption: "envelope, session" },
-  { key: "risk", label: "Risk", caption: "carta-svc" },
+  { key: "identity", label: "Identity", caption: "envelope, session, audience" },
   { key: "tenant", label: "Tenant", caption: "registry, residency" },
+  { key: "risk", label: "Risk", caption: "carta-svc" },
 ];
 
 const STATUSES = [...new Set(DENIAL_REASONS.map((r) => r.status))].sort((a, b) => a - b);
 
 const PAGE_SIZE = 20;
+
+/** Rows shown before the register scrolls inside its card. */
+const VISIBLE_ROWS = 10;
 
 /** Outside the component: "now" is a fact about this request, read once. */
 function requestTime(): number {
@@ -170,6 +177,7 @@ function Kpis({ health, trust, now }: { health: GatewayHealth; trust: SessionTru
 function Panels({ health }: { health: GatewayHealth }) {
   const viaGateway = process.env.ZOIKO_USE_GATEWAY === "true";
   const ready = probeOk(health.readiness);
+  const down = !health.liveness.reachable;
 
   return (
     <PanelGrid>
@@ -222,7 +230,12 @@ function Panels({ health }: { health: GatewayHealth }) {
             { label: "Keys the console sees", value: health.jwks.reachable ? health.jwks.keys.length : "Not reachable" },
           ]}
         />
-        {!ready ? (
+        {down ? (
+          <PanelCallout tone="warning">
+            The gateway is not answering at all. Traefik cannot ask it, so every gated request fails with a 5xx before
+            it reaches a service — nothing is checked and nothing gets through.
+          </PanelCallout>
+        ) : !ready ? (
           <PanelCallout tone="warning">
             The gateway cannot confirm it can fetch identity-context-svc&apos;s keys. While that lasts, every gated request is
             refused as invalid_token.
@@ -318,6 +331,7 @@ function ReasonsRegister({ q }: { q: Query }) {
           };
         })}
         empty="No refusal matches. A code the gateway sends that is not listed here is a gap in this page — report it."
+        maxRows={VISIBLE_ROWS}
       />
       <RegisterPager page={page} pageSize={PAGE_SIZE} total={rows.length} noun="reasons" hrefFor={(p) => href({ ...keep, page: String(p) })} />
     </RegisterBody>
@@ -364,8 +378,58 @@ function KeysRegister({ health, q }: { health: GatewayHealth; q: Query }) {
           };
         })}
         empty={jwks.reachable ? "identity-context-svc publishes no signing keys, so no envelope can verify." : jwks.detail}
+        maxRows={VISIBLE_ROWS}
       />
     </RegisterBody>
+  );
+}
+
+// ── closed ───────────────────────────────────────────────────────────────────
+
+/**
+ * What a person without GATEWAY_DIAGNOSTICS_READ sees: no probes, no session
+ * facts, no refusal reference. It says why and who to ask, nothing about how
+ * the gateway decides.
+ */
+function GatewayClosed({ access }: { access: Exclude<GatewayAccess, { kind: "granted" }> }) {
+  const denied = access.kind === "denied";
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title="Gateway Authentication"
+        description="Diagnostics for the check every request passes before it reaches a service."
+      />
+      <div className="mx-auto max-w-2xl rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-start gap-4">
+          <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300">
+            <Lock className="h-5 w-5" />
+          </span>
+          <div className="min-w-0 space-y-2 text-[13px] text-slate-600 dark:text-slate-300">
+            <h2 className="text-[15px] font-semibold text-navy-950 dark:text-slate-100">
+              {denied ? "This page is for platform and security operators" : "Your access could not be checked"}
+            </h2>
+            {denied ? (
+              <>
+                <p>
+                  It explains how the gateway checks each request, so it needs the{" "}
+                  <code className="text-[12px]">{GATEWAY_DIAGNOSTICS_ACTION}</code> permission, which your roles do not include.
+                </p>
+                <p>If your work needs it, ask an administrator to grant it on Roles &amp; Access.</p>
+                {access.decisionId && (
+                  <p className="text-[12px] text-slate-400">
+                    Decision <code>{access.decisionId}</code>
+                  </p>
+                )}
+              </>
+            ) : (
+              <p>
+                The authorization service did not answer, so the page stays closed until it does. Try again in a moment.
+              </p>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -390,6 +454,11 @@ export default async function GatewayPage({
       </div>
     );
   }
+
+  // Operators only, and closed when the answer is anything but GRANTED: the
+  // probes and the refusal reference below are not read for anyone else.
+  const access = await gatewayAccess(current.identity);
+  if (access.kind !== "granted") return <GatewayClosed access={access} />;
 
   const now = requestTime();
   const health = await readGatewayHealth();

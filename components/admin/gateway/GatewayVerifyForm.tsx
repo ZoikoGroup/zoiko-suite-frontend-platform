@@ -24,6 +24,17 @@ function tone(state: GatewayVerifyState) {
   }
 }
 
+/** 503 and 429 decide nothing (the banner says so too), so they never read
+ *  as "refused": that label is for the gateway actually deciding against
+ *  the request. */
+function answerLabel(outcome: { status: number; allowed: boolean }): string {
+  if (outcome.status === 0) return "No answer";
+  if (outcome.allowed) return `${outcome.status} — allowed`;
+  if (outcome.status === 503) return "503 — not decided";
+  if (outcome.status === 429) return "429 — throttled, not decided";
+  return `${outcome.status} — refused`;
+}
+
 const SUGGESTED_PATHS = [
   "/policy-svc/v1/policies",
   "/obligations-svc/v1/obligations",
@@ -80,10 +91,7 @@ export function GatewayVerifyForm() {
           <div className="space-y-3">
             <DetailList
               items={[
-                {
-                  label: "Gateway answer",
-                  value: state.outcome.status === 0 ? "No answer" : `${state.outcome.status}${state.outcome.allowed ? " — allowed" : " — refused"}`,
-                },
+                { label: "Gateway answer", value: answerLabel(state.outcome) },
                 { label: "Reason given", value: state.outcome.denialReason, hint: state.outcome.body || undefined },
                 { label: "Tenant context", value: state.outcome.tenantContext },
                 { label: "Risk engine said", value: state.outcome.cartaDecision },
