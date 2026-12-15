@@ -1,12 +1,16 @@
 import { randomUUID } from "node:crypto";
 import type { Metadata } from "next";
+import Link from "next/link";
 import { BookOpenCheck, CalendarClock, FileBadge2, Gavel, ShieldAlert, Users } from "lucide-react";
 import { PageHeader } from "@/components/admin/shared";
 import { ControlsFooter, KpiCard, KpiGrid, LifecycleStrip, RegisterCard } from "@/components/admin/console";
 import { SignInAgain } from "@/components/admin/authorization/kit";
 import {
+  BeneficialOwnerReviewView,
+  BeneficialOwnersTable,
   CalendarTable,
   CapTableView,
+  LegalDeadlinesView,
   IPTable,
   MattersTable,
   OfficersTable,
@@ -15,6 +19,7 @@ import {
 import { CommandPanel } from "@/components/admin/registers/CommandPanel";
 import { OfficerDrawer, RecordDrawer } from "@/components/admin/registers/RecordDrawer";
 import { COMMAND_BY_KEY } from "@/lib/register-commands";
+import { buildLegalCalendar } from "@/lib/legal-calendar";
 import { currentSession } from "@/lib/authz-inbox";
 import type { ApiError } from "@/lib/api/client";
 import {
@@ -22,8 +27,14 @@ import {
   expiringWithin,
   getBoard,
   getCapTable,
+  listBeneficialOwners,
+  reviewBeneficialOwners,
   getRecordDetail,
   listCalendar,
+  listIPDeadlines,
+  listIPFees,
+  listMatterDeadlines,
+  listPermitConditions,
   listIPAssets,
   listMatters,
   listOfficers,
@@ -48,7 +59,7 @@ type TabKey = (typeof TABS)[number]["key"];
 
 /** The commands that create a record, offered on the tab of the register they add to. */
 const CREATE_ON: Partial<Record<TabKey, { label: string; keys: string[] }>> = {
-  ownership: { label: "Add a share class or propose a transaction", keys: ["share_class_create", "share_txn_propose"] },
+  ownership: { label: "Add a share class, propose a transaction or declare a beneficial owner", keys: ["share_class_create", "share_txn_propose", "bo_declare"] },
   officers: { label: "Propose an appointment", keys: ["officer_propose"] },
   matters: { label: "Open a legal matter", keys: ["matter_open"] },
   ip: { label: "Add an IP asset", keys: ["ip_create"] },
@@ -108,16 +119,23 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
     );
   }
 
-  const [cap, officers, board, matters, ip, permits, overdue, upcoming] = await Promise.all([
+  const [cap, owners, boReview, officers, board, matters, ip, permits, overdue, upcoming, matterDl, ipDl, ipFees, conditions] = await Promise.all([
     getCapTable(identity, entity),
+    listBeneficialOwners(identity, entity),
+    reviewBeneficialOwners(identity, entity),
     listOfficers(identity, entity),
     getBoard(identity, entity),
-    listMatters(identity, entity),
+    listMatters(identity, entity, first(params.archived) === "1" ? "ARCHIVED" : undefined),
     listIPAssets(identity, entity),
     listPermits(identity, entity),
     listCalendar(identity, entity, "overdue"),
     listCalendar(identity, entity, "upcoming"),
+    listMatterDeadlines(identity, entity),
+    listIPDeadlines(identity, entity),
+    listIPFees(identity, entity),
+    listPermitConditions(identity, entity),
   ]);
+  const legalCalendar = buildLegalCalendar({ matters: matterDl, ip: ipDl, fees: ipFees, conditions, permits, today: new Date().toISOString().slice(0, 10) });
 
   const kpi = {
     directors: board.ok ? board.data.count : null,
@@ -137,7 +155,24 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
   const create = CREATE_ON[tab];
 
   let drawer: React.ReactNode = null;
-  if (openId && tab === "officers") {
+  if (openId && tab === "ownership") {
+    const b = owners.ok ? (owners.data.beneficial_owners ?? []).find((x) => x.ubo_id === openId) : undefined;
+    drawer = b ? (
+      <OfficerDrawer
+        id={b.ubo_id}
+        kind="owner"
+        heading="Act on this declaration"
+        title={`Beneficial owner — ${b.owner_name}`}
+        status={b.status}
+        closeHref={closeHref}
+        entityId={entity}
+        correlationId={correlationId}
+        facts={[["Owner type", b.owner_type], ["Control", b.control_type], ["Ownership %", b.ownership_percentage != null ? String(b.ownership_percentage) : "—"], ["Holder id", b.source_holder_id ?? "—"], ["Declared by", b.declared_by], ["Confirmed by", b.confirmed_by ?? "not confirmed"], ["Evidence", b.evidence_ref ? `${b.evidence_ref} (carried as given)` : "none"], ["Sanctions screening", b.sanctions_screening_status], ...(b.ceased_on ? ([["Ceased on", b.ceased_on], ["Reason", b.cease_reason ?? ""]] as [string, string][]) : [])]}
+      />
+    ) : (
+      <Unavailable what="That declaration" error={{ status: 404, message: "not found" } as ApiError} />
+    );
+  } else if (openId && tab === "officers") {
     const o = officers.ok ? (officers.data.officers ?? []).find((x) => x.appointment_id === openId) : undefined;
     drawer = o ? (
       <OfficerDrawer
@@ -209,8 +244,25 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
             : undefined,
         }))}
       >
-        {tab === "ownership" && (cap.ok ? <CapTableView table={cap.data} /> : <Unavailable what="The share register" error={cap.error} />)}
+        {tab === "ownership" && (
+          <>
+            {cap.ok ? <CapTableView table={cap.data} /> : <Unavailable what="The share register" error={cap.error} />}
+            <div className="border-t border-slate-100 dark:border-slate-800">
+              <h3 className="px-5 pt-5 text-[13px] font-semibold text-navy-950 dark:text-slate-100">Beneficial owners</h3>
+              {boReview.ok ? <BeneficialOwnerReviewView review={boReview.data} /> : <Unavailable what="The beneficial owner review" error={boReview.error} />}
+              {owners.ok ? <BeneficialOwnersTable owners={owners.data.beneficial_owners ?? []} hrefFor={rowHref} /> : <Unavailable what="The beneficial owner declarations" error={owners.error} />}
+            </div>
+          </>
+        )}
         {tab === "officers" && (officers.ok ? <OfficersTable officers={officers.data.officers ?? []} hrefFor={rowHref} /> : <Unavailable what="The officer register" error={officers.error} />)}
+        {tab === "matters" && (
+          <div className="flex items-center justify-end gap-3 px-5 pt-4 text-[12px]">
+            <span className="text-slate-500">{first(params.archived) === "1" ? "Showing archived matters" : "Archived matters are hidden"}</span>
+            <Link href={`${href(entity, "matters")}${first(params.archived) === "1" ? "" : "&archived=1"}`} className="font-medium text-navy-700 hover:underline dark:text-slate-200">
+              {first(params.archived) === "1" ? "Show current matters" : "Show archived"}
+            </Link>
+          </div>
+        )}
         {tab === "matters" && (matters.ok ? <MattersTable matters={matters.data.matters ?? []} hrefFor={rowHref} /> : <Unavailable what="The legal matters register" error={matters.error} />)}
         {tab === "ip" && (ip.ok ? <IPTable assets={ip.data.assets ?? []} hrefFor={rowHref} /> : <Unavailable what="The IP register" error={ip.error} />)}
         {tab === "permits" && (permits.ok ? <PermitsTable permits={permits.data.permits ?? []} hrefFor={rowHref} /> : <Unavailable what="The permits register" error={permits.error} />)}
@@ -227,6 +279,12 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
                 <CalendarClock className="h-4 w-4" /> Upcoming
               </h3>
               {upcoming.ok ? <CalendarTable clocks={upcoming.data} empty="Nothing is coming due." /> : <Unavailable what="The upcoming calendar" error={upcoming.error} />}
+            </div>
+            <div>
+              <h3 className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-navy-950 dark:text-slate-100">
+                <Gavel className="h-4 w-4" /> Matter, IP and permit deadlines
+              </h3>
+              <LegalDeadlinesView calendar={legalCalendar} hrefFor={(t, id) => href(entity, t, id)} />
             </div>
           </div>
         )}

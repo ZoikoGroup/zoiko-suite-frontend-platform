@@ -42,6 +42,53 @@ export function getCapTable(identity: Identity, entityId: string, asOf?: string)
   });
 }
 
+// ── LEG-03 beneficial owners ────────────────────────────────────────────────
+
+export type BeneficialOwner = {
+  ubo_id: string;
+  legal_entity_id: string;
+  owner_type: string;
+  owner_name: string;
+  source_holder_id?: string;
+  ownership_percentage?: number;
+  control_type: string;
+  basis?: string;
+  status: "DECLARED" | "CONFIRMED" | "CEASED";
+  evidence_ref?: string;
+  /** Always NOT_CONNECTED: no sanctions screening service is integrated. */
+  sanctions_screening_status: string;
+  declared_by: string;
+  confirmed_by?: string;
+  ceased_on?: string;
+  cease_reason?: string;
+};
+
+export type ReviewFinding = {
+  code: "UNDECLARED_OVER_THRESHOLD" | "PERCENTAGE_MISMATCH" | "DECLARATION_UNCONFIRMED";
+  holder_id?: string;
+  ubo_id?: string;
+  register_percent?: number;
+  declared_percent?: number;
+  detail: string;
+};
+
+export type BeneficialOwnerReview = {
+  as_of: string;
+  threshold_percent: number;
+  findings: ReviewFinding[];
+  /** NOT_PERFORMED: holders that are entities are not looked through. */
+  chain_tracing: string;
+  sanctions_screening: string;
+};
+
+export function listBeneficialOwners(identity: Identity, entityId: string): Promise<ApiResult<{ beneficial_owners: BeneficialOwner[]; total: number }>> {
+  return apiGet("corporateActions", "/v1/beneficial-owners", { identity, query: { legal_entity_id: entityId } });
+}
+
+export function reviewBeneficialOwners(identity: Identity, entityId: string): Promise<ApiResult<BeneficialOwnerReview>> {
+  return apiGet("corporateActions", "/v1/beneficial-owners/review", { identity, query: { legal_entity_id: entityId } });
+}
+
 // ── LEG-02 officer register ─────────────────────────────────────────────────
 
 export type OfficerAppointment = {
@@ -129,6 +176,54 @@ export function listIPDeadlines(identity: Identity, entityId: string): Promise<A
   return apiGet("contracts", "/v1/ip-deadlines", { identity, query: { legal_entity_id: entityId } });
 }
 
+export type MatterDeadline = {
+  deadline_id: string;
+  matter_id: string;
+  matter_title?: string;
+  title: string;
+  due_date: string;
+  basis: string;
+  effective_status: string;
+};
+
+/** Open deadlines on the matters the caller may see. A restricted matter's deadlines are not returned to anyone off its access list. */
+export function listMatterDeadlines(identity: Identity, entityId: string): Promise<ApiResult<{ deadlines: MatterDeadline[]; count: number }>> {
+  return apiGet("contracts", "/v1/legal-matter-deadlines", { identity, query: { legal_entity_id: entityId } });
+}
+
+export type PermitConditionRow = {
+  condition_id: string;
+  permit_id: string;
+  permit_title?: string;
+  description: string;
+  due_date?: string;
+  effective_status: string;
+};
+
+export function listPermitConditions(identity: Identity, entityId: string): Promise<ApiResult<{ conditions: PermitConditionRow[]; count: number }>> {
+  return apiGet("filingTracker", "/v1/permit-conditions", { identity, query: { legal_entity_id: entityId } });
+}
+
+export type IPFeeRow = {
+  fee_id: string;
+  asset_id: string;
+  asset_title?: string;
+  fee_type: string;
+  description: string;
+  amount: string;
+  currency: string;
+  due_date: string;
+  status: string;
+  effective_status: string;
+  /** Always false: a payment reference is carried as given. */
+  payment_verified: boolean;
+};
+
+/** Fees on the entity's live IP assets. Totals are per currency: no exchange rate is applied. */
+export function listIPFees(identity: Identity, entityId: string): Promise<ApiResult<{ fees: IPFeeRow[]; count: number; outstanding_by_currency: Record<string, string> }>> {
+  return apiGet("contracts", "/v1/ip-fees", { identity, query: { legal_entity_id: entityId } });
+}
+
 // ── LEG-10 permits ──────────────────────────────────────────────────────────
 
 export type Permit = {
@@ -194,7 +289,7 @@ export type RecordDetail = {
   status: string;
   facts: [string, string][];
   /** Sections that could not be read keep their error, so they are not drawn as empty. */
-  sections: { label: string; items: SubItem[]; error?: string; subCommand?: string }[];
+  sections: { label: string; items: SubItem[]; error?: string; subCommand?: string | string[] }[];
 };
 
 type Rec = Record<string, unknown>;
@@ -208,7 +303,7 @@ async function list(service: "contracts" | "filingTracker", path: string, key: s
   return { rows: Array.isArray(v) ? (v as Rec[]) : [] };
 }
 
-function section(label: string, got: { rows: Rec[] } | { error: string }, map: (r: Rec) => SubItem, subCommand?: string): RecordDetail["sections"][number] {
+function section(label: string, got: { rows: Rec[] } | { error: string }, map: (r: Rec) => SubItem, subCommand?: string | string[]): RecordDetail["sections"][number] {
   return "error" in got ? { label, items: [], error: got.error } : { label, items: got.rows.map(map), subCommand };
 }
 
@@ -222,18 +317,19 @@ export async function getRecordDetail(identity: Identity, kind: RecordKind, id: 
     if (!head.ok) return head;
     const m = head.data;
     const base = `/v1/legal-matters/${e}`;
-    const [counsel, issues, deadlines, holds, evidence, events] = await Promise.all(
-      ["counsel", "issues", "deadlines", "hold-requests", "evidence", "events"].map((p) => list("contracts", `${base}/${p}`, p.replace("-", "_"), identity)),
+    const [counsel, issues, deadlines, holds, evidence, events, access] = await Promise.all(
+      ["counsel", "issues", "deadlines", "hold-requests", "evidence", "events", "access"].map((p) => list("contracts", `${base}/${p}`, p.replace("-", "_"), identity)),
     );
     return {
       ok: true,
       data: {
         kind, id, title: s(m.title), status: s(m.status),
-        facts: [["Type", s(m.matter_type)], ["Privilege", s(m.privilege_class)], ["Forum", s(m.forum) || "—"], ["Jurisdiction", s(m.jurisdiction) || "—"], ["Open deadlines", s(m.open_deadlines)], ["Overdue deadlines", s(m.overdue_deadlines)]],
+        facts: [["Type", s(m.matter_type)], ["Privilege", s(m.privilege_class)], ["Forum", s(m.forum) || "—"], ["Jurisdiction", s(m.jurisdiction) || "—"], ["Open deadlines", s(m.open_deadlines)], ["Overdue deadlines", s(m.overdue_deadlines)], ...(s(m.status) === "ON_HOLD" ? ([["Paused because", s(m.hold_reason)], ["Paused by", s(m.held_by)], ["Resumes to", s(m.resume_status)]] as [string, string][]) : []), ...(s(m.status) === "ARCHIVED" ? ([["Archived because", s(m.archive_reason)], ["Archived by", s(m.archived_by)]] as [string, string][]) : [])],
         sections: [
           section("Counsel", counsel, (r) => ({ id: s(r.counsel_id), title: s(r.display_name), lines: join(r.kind, r.scope, `access ${s(r.access_from)} → ${s(r.access_until) || "open"}`) })),
           section("Issues", issues, (r) => ({ id: s(r.issue_id), title: s(r.title), lines: join(r.description) })),
           section("Deadlines", deadlines, (r) => ({ id: s(r.deadline_id), title: s(r.title), status: s(r.effective_status), actionable: s(r.status) !== "COMPLETED", lines: join(`due ${s(r.due_date)}`, r.basis, r.completed_on && `completed ${s(r.completed_on)}`) }), "matter_deadline_complete"),
+          section("Access list", access, (r) => ({ id: s(r.access_id), title: `${s(r.principal_id)} — ${s(r.role) === "EDIT" ? "view and change" : "view only"}`, status: s(r.effective_status), actionable: !r.revoked_at, lines: join(r.reason, `${s(r.access_from)} → ${s(r.access_until) || "open"}`, r.revoked_at && `revoked: ${s(r.revoke_reason)}`) }), "matter_access_revoke"),
           section("Hold requests", holds, (r) => ({ id: s(r.request_id), title: s(r.reason), status: s(r.hold_status) || s(r.status), lines: join(r.scope_description, r.authority, r.failure) })),
           section("Evidence", evidence, evidenceItem),
           section("History", events, eventItem),
@@ -246,7 +342,7 @@ export async function getRecordDetail(identity: Identity, kind: RecordKind, id: 
     const head = await apiGet<Rec>("contracts", base, { identity });
     if (!head.ok) return head;
     const a = head.data;
-    const [deadlines, licences, evidence, events] = await Promise.all(["deadlines", "licences", "evidence", "events"].map((p) => list("contracts", `${base}/${p}`, p, identity)));
+    const [deadlines, licences, fees, evidence, events] = await Promise.all(["deadlines", "licences", "fees", "evidence", "events"].map((p) => list("contracts", `${base}/${p}`, p, identity)));
     return {
       ok: true,
       data: {
@@ -255,6 +351,7 @@ export async function getRecordDetail(identity: Identity, kind: RecordKind, id: 
         sections: [
           section("Deadlines", deadlines, (r) => ({ id: s(r.deadline_id), title: s(r.title), status: s(r.effective_status), actionable: s(r.status) !== "COMPLETED", lines: join(r.kind, `due ${s(r.due_date)}`, r.basis, r.completed_on && `completed ${s(r.completed_on)}`) }), "ip_deadline_complete"),
           section("Licences", licences, (r) => ({ id: s(r.licence_id), title: `${s(r.direction) === "IN" ? "From" : "To"} ${s(r.counterparty_name)}`, status: s(r.effective_status), actionable: !r.terminated_on, lines: join(r.territory, r.exclusive ? "exclusive" : "non-exclusive", `${s(r.starts_on)} → ${s(r.ends_on) || "open"}`, r.terminated_on && `terminated ${s(r.terminated_on)}`) }), "ip_licence_end"),
+          section("Fees", fees, (r) => ({ id: s(r.fee_id), title: `${s(r.fee_type).toLowerCase()} — ${s(r.amount)} ${s(r.currency)}`, status: s(r.effective_status), actionable: s(r.status) === "DUE", lines: join(r.description, `due ${s(r.due_date)}`, r.paid_on && `paid ${s(r.paid_on)} (ref ${s(r.payment_ref)}, not verified)`, r.waive_reason && `waived: ${s(r.waive_reason)}`) }), ["ip_fee_pay", "ip_fee_waive"]),
           section("Evidence", evidence, evidenceItem),
           section("History", events, eventItem),
         ],
@@ -265,13 +362,14 @@ export async function getRecordDetail(identity: Identity, kind: RecordKind, id: 
   const head = await apiGet<Rec>("filingTracker", base, { identity });
   if (!head.ok) return head;
   const p = head.data;
-  const [conditions, evidence, events] = await Promise.all(["conditions", "evidence", "events"].map((x) => list("filingTracker", `${base}/${x}`, x, identity)));
+  const [scope, conditions, evidence, events] = await Promise.all(["scope", "conditions", "evidence", "events"].map((x) => list("filingTracker", `${base}/${x}`, x, identity)));
   return {
     ok: true,
     data: {
       kind, id, title: s(p.title), status: s(p.effective_status) || s(p.status),
       facts: [["Type", s(p.permit_type)], ["Authority", s(p.authority)], ["Jurisdiction", s(p.jurisdiction_id)], ["Permit no.", s(p.permit_no) || "—"], ["Expires", s(p.expires_on) || "—"], ["Authority check", "Not verified"]],
       sections: [
+        section("Scope", scope, (r) => ({ id: s(r.scope_id), title: `${s(r.kind).toLowerCase()}: ${s(r.value)}`, status: s(r.effective_status), actionable: !r.ended_on, lines: join(r.detail, r.ended_on && `ended ${s(r.ended_on)}: ${s(r.end_reason)}`, "As stated, not checked with the authority") }), "permit_scope_end"),
         section("Conditions", conditions, (r) => ({ id: s(r.condition_id), title: s(r.description), status: s(r.effective_status), actionable: s(r.status) !== "MET", lines: join(r.due_date ? `due ${s(r.due_date)}` : "standing", r.met_on && `met ${s(r.met_on)}`) }), "permit_condition_meet"),
         section("Evidence", evidence, evidenceItem),
         section("History", events, eventItem),
@@ -300,7 +398,7 @@ export function expiringWithin(items: { effective_status: string; status: string
 }
 
 export function openMatterCount(matters: LegalMatter[]): number {
-  return matters.filter((m) => m.status !== "CLOSED").length;
+  return matters.filter((m) => m.status !== "CLOSED" && m.status !== "ARCHIVED").length;
 }
 
 /** Permits that need someone: expired, or expiring within 90 days. A permit under renewal still counts while it is in the window. */

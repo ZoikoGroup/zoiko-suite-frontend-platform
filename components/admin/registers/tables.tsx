@@ -6,7 +6,10 @@ import Link from "next/link";
 import { Badge } from "@/components/ui";
 import { TwoLine, type RegisterColumn } from "@/components/admin/console";
 import { cn } from "@/lib/utils";
+import { SOURCE_LABEL, type LegalCalendar } from "@/lib/legal-calendar";
 import type {
+  BeneficialOwner,
+  BeneficialOwnerReview,
   CalendarClock,
   CapTable,
   IPAsset,
@@ -128,6 +131,61 @@ export function CapTableView({ table }: { table: CapTable }) {
   );
 }
 
+// ── beneficial owners ──────────────────────────────────────────────────────
+
+const BO_TONE: Record<string, Tone> = { DECLARED: "warning", CONFIRMED: "success", CEASED: "neutral" };
+const FINDING_LABEL: Record<string, string> = {
+  UNDECLARED_OVER_THRESHOLD: "Over the threshold, not declared",
+  PERCENTAGE_MISMATCH: "Declared percentage differs from the register",
+  DECLARATION_UNCONFIRMED: "Declared, not yet confirmed",
+};
+
+export function BeneficialOwnersTable({ owners, hrefFor }: { owners: BeneficialOwner[]; hrefFor?: (id: string) => string }) {
+  return (
+    <RegisterTable
+      columns={[{ label: "Owner" }, { label: "Control" }, { label: "Holder" }, { label: "Status" }, { label: "Checked" }]}
+      rows={rows(owners.map((b) => ({
+        key: b.ubo_id,
+        cells: [
+          <span key="o">{open(hrefFor, b.ubo_id, <TwoLine primary={b.owner_name} secondary={words(b.owner_type)} />)}</span>,
+          cell("c", `${words(b.control_type)}${b.ownership_percentage != null ? ` · ${b.ownership_percentage}%` : ""}`),
+          cell("h", b.source_holder_id ?? "—"),
+          <StatusBadge key="s" status={b.status} tones={BO_TONE} />,
+          <div key="u" className="flex flex-col gap-1">
+            <Unchecked>{b.status === "CONFIRMED" ? "Evidence carried as given" : "No evidence confirmed"}</Unchecked>
+            <Unchecked>Sanctions screening {b.sanctions_screening_status}</Unchecked>
+          </div>,
+        ],
+      })))}
+      empty="No beneficial owner is declared for this entity."
+    />
+  );
+}
+
+/** What the register and the declarations say about each other, and what the review did not do. */
+export function BeneficialOwnerReviewView({ review }: { review: BeneficialOwnerReview }) {
+  return (
+    <div className="space-y-3 p-5">
+      <div className="flex flex-wrap items-center gap-2 text-[12px] text-slate-600 dark:text-slate-300">
+        <span>Review as of {fmtDate(review.as_of)}, threshold {review.threshold_percent}% of voting shares</span>
+        <Badge tone={review.findings.length === 0 ? "success" : "warning"}>{review.findings.length === 0 ? "No findings" : `${review.findings.length} finding${review.findings.length === 1 ? "" : "s"}`}</Badge>
+        <Unchecked>Ownership through entity holders {review.chain_tracing}</Unchecked>
+        <Unchecked>Sanctions screening {review.sanctions_screening}</Unchecked>
+      </div>
+      {review.findings.length > 0 && (
+        <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200 text-[12.5px] dark:divide-slate-800 dark:border-slate-800">
+          {review.findings.map((f, i) => (
+            <li key={`${f.code}-${f.ubo_id ?? f.holder_id ?? i}`} className="flex flex-col gap-0.5 px-4 py-2.5">
+              <span className="font-medium text-slate-800 dark:text-slate-200">{FINDING_LABEL[f.code] ?? f.code}</span>
+              <span className="text-slate-600 dark:text-slate-400">{f.detail}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 // ── officers ────────────────────────────────────────────────────────────────
 
 const OFFICER_TONE: Record<string, Tone> = { ACTIVE: "success", PROPOSED: "info", APPROVED: "info", EXPIRED: "neutral", RESIGNED: "neutral", REMOVED: "danger", ENDED: "neutral" };
@@ -156,7 +214,7 @@ export function OfficersTable({ officers, hrefFor }: { officers: OfficerAppointm
 
 // ── matters ─────────────────────────────────────────────────────────────────
 
-const MATTER_TONE: Record<string, Tone> = { OPEN: "info", ACTIVE: "success", SETTLING: "warning", CLOSED: "neutral" };
+const MATTER_TONE: Record<string, Tone> = { OPEN: "info", ACTIVE: "success", SETTLING: "warning", ON_HOLD: "warning", CLOSED: "neutral", ARCHIVED: "neutral" };
 const PRIV_TONE: Record<string, Tone> = { STANDARD: "neutral", CONFIDENTIAL: "warning", PRIVILEGED: "danger" };
 
 export function MattersTable({ matters, hrefFor }: { matters: LegalMatter[]; hrefFor?: (id: string) => string }) {
@@ -210,7 +268,7 @@ export function IPTable({ assets, hrefFor }: { assets: IPAsset[]; hrefFor?: (id:
 
 // ── permits ─────────────────────────────────────────────────────────────────
 
-const PERMIT_TONE: Record<string, Tone> = { ACTIVE: "success", RENEWAL_PENDING: "info", APPLIED: "info", SUSPENDED: "warning", EXPIRED: "danger", REVOKED: "danger", SURRENDERED: "neutral" };
+const PERMIT_TONE: Record<string, Tone> = { ACTIVE: "success", RENEWAL_PENDING: "info", APPLIED: "info", SUSPENDED: "warning", EXPIRED: "danger", REVOKED: "danger", SURRENDERED: "neutral", WITHDRAWN: "neutral" };
 
 export function PermitsTable({ permits, hrefFor }: { permits: Permit[]; hrefFor?: (id: string) => string }) {
   return (
@@ -252,5 +310,45 @@ export function CalendarTable({ clocks, empty }: { clocks: CalendarClock[]; empt
       })))}
       empty={empty}
     />
+  );
+}
+
+const DEADLINE_TONE: Record<string, Tone> = { OVERDUE: "danger", DUE_SOON: "warning", OPEN: "info", PAUSED: "neutral" };
+
+/** The dated obligations of the matters, IP and permits registers. A source that failed to load is named, so its absence is not read as "nothing due". */
+export function LegalDeadlinesView({ calendar, hrefFor }: { calendar: LegalCalendar; hrefFor: (tab: "matters" | "ip" | "permits", id: string) => string }) {
+  const failed = calendar.sources.filter((s) => !s.ok);
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2 text-[12px] text-slate-600 dark:text-slate-300">
+        {calendar.sources.map((s) => (
+          <Badge key={s.source} tone={s.ok ? "neutral" : "warning"}>
+            {s.label}: {s.ok ? s.count : "could not be read"}
+          </Badge>
+        ))}
+      </div>
+      {failed.length > 0 && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-[12.5px] text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+          {failed.map((s) => `${s.label}: ${s.error}`).join(" · ")}. Deadlines from {failed.length === 1 ? "this source are" : "these sources are"} missing from the list below, not absent from the register.
+        </div>
+      )}
+      <RegisterTable
+        columns={[{ label: "Deadline" }, { label: "Source" }, { label: "Due" }, { label: "State" }]}
+        rows={rows(calendar.items.map((d) => ({
+          key: d.key,
+          cells: [
+            <span key="t">
+              <Link href={hrefFor(d.tab, d.recordId)} className="hover:underline">
+                <TwoLine primary={d.title} secondary={d.subject} />
+              </Link>
+            </span>,
+            cell("s", SOURCE_LABEL[d.source]),
+            cell("d", fmtDate(d.dueDate)),
+            <StatusBadge key="st" status={d.state} tones={DEADLINE_TONE} />,
+          ],
+        })))}
+        empty="No open matter, IP or permit deadline is recorded."
+      />
+    </div>
   );
 }

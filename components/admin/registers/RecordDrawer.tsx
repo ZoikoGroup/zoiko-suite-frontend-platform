@@ -31,8 +31,9 @@ export function RecordDrawer({ detail, closeHref, entityId, correlationId }: { d
   const commands = commandsFor(detail.kind);
   const subOptions: Record<string, SubOption[]> = {};
   for (const sec of detail.sections) {
-    if (sec.subCommand) {
-      subOptions[sec.subCommand] = sec.items.filter((i) => i.actionable).map((i) => ({ value: i.id, label: i.title }));
+    // A section can serve more than one command (a fee can be paid or waived).
+    for (const key of [sec.subCommand ?? []].flat()) {
+      subOptions[key] = sec.items.filter((i) => i.actionable).map((i) => ({ value: i.id, label: i.title }));
     }
   }
   return (
@@ -82,8 +83,7 @@ export function RecordDrawer({ detail, closeHref, entityId, correlationId }: { d
 }
 
 /** Officers have no detail read: the drawer shows what the list already carries, plus the appointment commands. */
-export function OfficerDrawer({ title, status, facts, closeHref, id, entityId, correlationId }: { title: string; status: string; facts: [string, string][]; closeHref: string; id: string; entityId: string; correlationId: string }) {
-  const kind: RegisterKind = "officer";
+export function OfficerDrawer({ title, status, facts, closeHref, id, entityId, correlationId, kind = "officer", heading = "Act on this appointment" }: { title: string; status: string; facts: [string, string][]; closeHref: string; id: string; entityId: string; correlationId: string; kind?: RegisterKind; heading?: string }) {
   return (
     <Shell title={title} status={status} closeHref={closeHref}>
       <div className="grid gap-6 p-5 lg:grid-cols-[1fr_22rem]">
@@ -96,7 +96,7 @@ export function OfficerDrawer({ title, status, facts, closeHref, id, entityId, c
           ))}
         </dl>
         <div className="border-t border-slate-100 pt-5 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0 dark:border-slate-800">
-          <h3 className="mb-3 text-[12px] font-semibold uppercase tracking-wide text-slate-500">Act on this appointment</h3>
+          <h3 className="mb-3 text-[12px] font-semibold uppercase tracking-wide text-slate-500">{heading}</h3>
           <CommandPanel commands={commandsFor(kind)} recordId={id} entityId={entityId} correlationId={correlationId} />
         </div>
       </div>
