@@ -183,14 +183,81 @@ export type ComplianceEvaluation = {
   updated_at: string;
 };
 
+/**
+ * Evaluations (GET /v1/compliance-status/evaluations). On backend main
+ * GET /v1/compliance-status lists the Doc 04 §13.1 status records instead
+ * (listComplianceStatusRecords); evaluations moved beside them.
+ */
 export async function listComplianceEvaluations(identity?: Identity): Promise<ApiResult<ComplianceEvaluation[]>> {
   const res = await apiGet<{ compliance_status_records?: ComplianceEvaluation[] | null }>(
     "complianceStatus",
-    "/v1/compliance-status",
+    "/v1/compliance-status/evaluations",
     { identity },
   );
   if (!res.ok) return res;
   return { ok: true, data: res.data?.compliance_status_records ?? [] };
+}
+
+// ─── 2a. Compliance status records (Doc 04 §13.1, GET/POST /v1/compliance-status) ──
+
+export const COMPLIANCE_DOMAIN_CODES = ["TAX", "PAYROLL", "HR", "FINANCE", "LEGAL", "COMMERCIAL"] as const;
+export const COMPLIANCE_STATUS_CODES = ["COMPLIANT", "NON_COMPLIANT", "AT_RISK", "UNKNOWN", "WAIVED"] as const;
+export const EVIDENCE_SUFFICIENCY_STATES = ["SUFFICIENT", "INSUFFICIENT", "PENDING", "NOT_APPLICABLE"] as const;
+
+/** Wire shape of domain.ComplianceStatus: the recorded status of one compliance domain. */
+export type ComplianceStatusRecord = {
+  compliance_status_id: string;
+  tenant_id: string;
+  legal_entity_id: string;
+  domain_code: (typeof COMPLIANCE_DOMAIN_CODES)[number] | string;
+  status_code: (typeof COMPLIANCE_STATUS_CODES)[number] | string;
+  status_reason: string;
+  evaluated_at: string;
+  evidence_sufficiency_state: (typeof EVIDENCE_SUFFICIENCY_STATES)[number] | string;
+  created_at: string;
+  created_by_principal_id: string;
+  updated_at: string;
+  version: number;
+};
+
+export async function listComplianceStatusRecords(identity?: Identity): Promise<ApiResult<ComplianceStatusRecord[]>> {
+  const res = await apiGet<{ compliance_statuses?: ComplianceStatusRecord[] | null }>(
+    "complianceStatus",
+    "/v1/compliance-status",
+    { identity, ...(identity?.legalEntityId ? { query: { legal_entity_id: identity.legalEntityId } } : {}) },
+  );
+  if (!res.ok) return res;
+  return { ok: true, data: res.data?.compliance_statuses ?? [] };
+}
+
+export type CreateComplianceStatusInput = {
+  identity: WriteIdentity & { legalEntityId: string };
+  domainCode: string;
+  statusCode: string;
+  statusReason: string;
+  evidenceSufficiencyState: string;
+  /** RFC 3339, when the status was evaluated. The reader's, never defaulted. */
+  evaluatedAt: string;
+};
+
+/** Record a domain's status. The legal entity and author are the session's. */
+export async function createComplianceStatusRecord(
+  input: CreateComplianceStatusInput,
+): Promise<ApiWriteResult<ComplianceStatusRecord>> {
+  return apiPost<ComplianceStatusRecord>(
+    "complianceStatus",
+    "/v1/compliance-status",
+    {
+      legal_entity_id: input.identity.legalEntityId,
+      domain_code: input.domainCode,
+      status_code: input.statusCode,
+      status_reason: input.statusReason,
+      evidence_sufficiency_state: input.evidenceSufficiencyState,
+      evaluated_at: input.evaluatedAt,
+      created_by_principal_id: input.identity.principalId,
+    },
+    { identity: input.identity },
+  );
 }
 
 export type EvaluateComplianceInput = {

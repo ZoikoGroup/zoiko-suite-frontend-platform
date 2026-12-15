@@ -176,6 +176,47 @@ test("compliance gap: recorded through the form, resolution refused to its autho
   await expect(page.getByText(`MISSING_FILING_${TAG}`)).toHaveCount(0);
 });
 
+// compliance-status-svc's Doc 04 §13.1 record: one status per compliance
+// domain, at version 1, each update bumping it.
+test("compliance status: recorded for a domain through the form, updated from its row, another tenant sees nothing", async ({ page }) => {
+  const reason = `one overdue VAT return ${TAG}`;
+  await open(page, "/admin/compliance");
+  await page.getByRole("button", { name: "Record compliance status" }).click();
+  const form = page.getByRole("form", { name: "Record compliance status" });
+  await form.getByLabel(/^\s*Compliance domain/).selectOption("TAX");
+  await form.getByLabel(/^\s*Status/).selectOption("AT_RISK");
+  await form.getByLabel(/^\s*Evidence/).selectOption("INSUFFICIENT");
+  await form.getByLabel(/^\s*Evaluated at/).fill(`${TODAY}T09:30`);
+  await form.getByLabel(/^\s*Reason/).fill(reason);
+  await form.getByRole("button", { name: "Record status" }).click();
+  await expect(page.getByText("compliance-status-svc recorded it.")).toBeVisible({ timeout: 15_000 });
+
+  await open(page, "/admin/compliance");
+  const statusRow = page.getByRole("row").filter({ hasText: reason });
+  await expect(statusRow).toHaveCount(1);
+  await expect(statusRow).toContainText("AT_RISK");
+  const actions = statusRow.locator("[data-row-actions]");
+  await click(actions, "Update status");
+  await actions.getByLabel(/^\s*Status/).selectOption("COMPLIANT");
+  await actions.getByLabel(/^\s*Reason/).fill(`filed ${TAG}`);
+  await actions.getByLabel(/^\s*Evidence/).selectOption("SUFFICIENT");
+  await actions.getByRole("form", { name: "Update status" }).getByRole("button", { name: "Update status" }).click();
+  // The record keeps its state in status_code, so the notice says only that the
+  // service accepted it; the row after reload shows the new state and version.
+  await expect(actions.getByRole("status")).toContainText("compliance-status-svc accepted it", { timeout: 15_000 });
+
+  await open(page, "/admin/compliance");
+  const updated = page.getByRole("row").filter({ hasText: `filed ${TAG}` });
+  await expect(updated).toHaveCount(1);
+  await expect(updated).toContainText("COMPLIANT");
+  await expect(updated.locator("td").nth(5)).toHaveText("2");
+
+  await page.context().clearCookies();
+  await signIn(page.context(), sessionValue(ID.principal, ID.otherTenant, ID.otherEntity));
+  await open(page, "/admin/compliance");
+  await expect(page.getByText(`filed ${TAG}`)).toHaveCount(0);
+});
+
 test("bridge: a refused submit shows the service's reason", async ({ page, request }) => {
   const created = await seed(request, "connectivity-api-bridge-svc", "/v1/bridges", {
     legal_entity_id: ID.entity,

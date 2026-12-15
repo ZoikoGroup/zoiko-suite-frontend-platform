@@ -209,9 +209,20 @@ const TAX = {
     fixed: { case_status: "CLOSED" }, confirm: true,
     note: "Closed is final. The person who raised the exception cannot close it.",
   },
-  // compliance-status-svc on backend main (207afd79, Doc 04 §13.1) has no gap
-  // register: /v1/compliance-status/gaps is gone. Offered only where the
-  // Blocks 6-10 release that serves it runs.
+  // A compliance domain's status record (Doc 04 §13.1): a new status, reason
+  // and evidence state. The service bumps its version.
+  "compliance-status.update": {
+    service: "complianceStatus", serviceLabel: "compliance-status-svc", method: "POST",
+    path: "/v1/compliance-status/{id}", label: "Update status",
+    fields: [
+      { name: "status_code", label: "Status", kind: "select", required: true, options: opts("COMPLIANT", "NON_COMPLIANT", "AT_RISK", "UNKNOWN", "WAIVED") },
+      { name: "status_reason", label: "Reason", kind: "textarea", required: true },
+      { name: "evidence_sufficiency_state", label: "Evidence", kind: "select", required: true, options: opts("SUFFICIENT", "INSUFFICIENT", "PENDING", "NOT_APPLICABLE") },
+    ],
+  },
+  // The gap register is not on backend main (207afd79 removed it); it is
+  // restored on backend branch fix/blocks-7-compliance-evaluate-gaps. Offered
+  // only where a release that serves it runs.
   "compliance-gap.resolve": {
     service: "complianceStatus", serviceLabel: "compliance-status-svc", method: "POST",
     path: "/v1/compliance-status/gaps/{id}/resolve", label: "Resolve", from: ["OPEN", "IN_REMEDIATION", "DISMISSED"],
