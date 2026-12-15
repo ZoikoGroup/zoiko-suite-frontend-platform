@@ -347,7 +347,7 @@ export function LegalDeadlinesView({ calendar, hrefFor }: { calendar: LegalCalen
             <StatusBadge key="st" status={d.state} tones={DEADLINE_TONE} />,
           ],
         })))}
-        empty="No open matter, IP or permit deadline is recorded."
+        empty={failed.length > 0 ? "Nothing can be shown for the sources that could not be read. This is not the same as none being due." : "No open matter, IP or permit deadline is recorded."}
       />
     </div>
   );
