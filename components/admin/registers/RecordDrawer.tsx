@@ -27,15 +27,27 @@ function Shell({ title, status, closeHref, children }: { title: string; status?:
   );
 }
 
+/** The commands that apply to the record as it stands, or a plain statement that none do. */
+function Actions({ status, commands, recordId, entityId, correlationId, subOptions }: { status: string; commands: ReturnType<typeof commandsFor>; recordId: string; entityId: string; correlationId: string; subOptions?: Record<string, SubOption[]> }) {
+  if (commands.length === 0) {
+    return <p className="text-[12.5px] text-slate-500">No further action applies: this record is {words(status).toLowerCase()}.</p>;
+  }
+  return <CommandPanel commands={commands} recordId={recordId} entityId={entityId} correlationId={correlationId} subOptions={subOptions} />;
+}
+
 export function RecordDrawer({ detail, closeHref, entityId, correlationId }: { detail: RecordDetail; closeHref: string; entityId: string; correlationId: string }) {
-  const commands = commandsFor(detail.kind);
   const subOptions: Record<string, SubOption[]> = {};
+  const unreadable = new Set<string>();
   for (const sec of detail.sections) {
     // A section can serve more than one command (a fee can be paid or waived).
     for (const key of [sec.subCommand ?? []].flat()) {
       subOptions[key] = sec.items.filter((i) => i.actionable).map((i) => ({ value: i.id, label: i.title }));
+      if (sec.error) unreadable.add(key);
     }
   }
+  // A command that acts on one item of a list (complete a deadline, revoke a grant) is offered only when the list has
+  // an item it can act on. If the list could not be read we cannot tell, so the command stays and the service decides.
+  const commands = commandsFor(detail.kind, detail.status).filter((c) => !c.needsSub || unreadable.has(c.key) || (subOptions[c.key]?.length ?? 0) > 0);
   return (
     <Shell title={detail.title} status={detail.status} closeHref={closeHref}>
       <div className="grid gap-6 p-5 lg:grid-cols-[1fr_22rem]">
@@ -75,7 +87,7 @@ export function RecordDrawer({ detail, closeHref, entityId, correlationId }: { d
         </div>
         <div className="border-t border-slate-100 pt-5 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0 dark:border-slate-800">
           <h3 className="mb-3 text-[12px] font-semibold uppercase tracking-wide text-slate-500">Act on this record</h3>
-          <CommandPanel commands={commands} recordId={detail.id} entityId={entityId} correlationId={correlationId} subOptions={subOptions} />
+          <Actions status={detail.status} commands={commands} recordId={detail.id} entityId={entityId} correlationId={correlationId} subOptions={subOptions} />
         </div>
       </div>
     </Shell>
@@ -97,7 +109,7 @@ export function OfficerDrawer({ title, status, facts, closeHref, id, entityId, c
         </dl>
         <div className="border-t border-slate-100 pt-5 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0 dark:border-slate-800">
           <h3 className="mb-3 text-[12px] font-semibold uppercase tracking-wide text-slate-500">{heading}</h3>
-          <CommandPanel commands={commandsFor(kind)} recordId={id} entityId={entityId} correlationId={correlationId} />
+          <Actions status={status} commands={commandsFor(kind, status)} recordId={id} entityId={entityId} correlationId={correlationId} />
         </div>
       </div>
     </Shell>

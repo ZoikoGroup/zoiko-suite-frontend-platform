@@ -4,7 +4,7 @@
 // command has one definition for what it asks and what it sends. The panel holds no rules of its own: the service
 // decides, and its refusal is shown as given.
 
-import { useState, useActionState } from "react";
+import { useId, useState, useActionState } from "react";
 import { Button } from "@/components/ui";
 import { ResultBanner } from "@/components/admin/shared";
 import { FIELD, HINT, LABEL, OPTIONAL } from "@/components/admin/shared/form";
@@ -83,6 +83,7 @@ function CommandForm({ cmd, recordId, entityId, correlationId, subOptions }: { c
 }
 
 export function CommandPanel({ commands, recordId = "", entityId, correlationId, subOptions = {} }: { commands: readonly Command[]; recordId?: string; entityId: string; correlationId: string; subOptions?: Record<string, SubOption[]> }) {
+  const pickId = useId();
   const [key, setKey] = useState(commands[0]?.key ?? "");
   const cmd = commands.find((c) => c.key === key) ?? commands[0];
   if (!cmd) return null;
@@ -90,8 +91,8 @@ export function CommandPanel({ commands, recordId = "", entityId, correlationId,
     <div className="space-y-4">
       {commands.length > 1 && (
         <div>
-          <label htmlFor="cmd-pick" className={LABEL}>Action</label>
-          <select id="cmd-pick" value={cmd.key} onChange={(e) => setKey(e.target.value)} className={FIELD}>
+          <label htmlFor={pickId} className={LABEL}>Action</label>
+          <select id={pickId} value={cmd.key} onChange={(e) => setKey(e.target.value)} className={FIELD}>
             {commands.map((c) => <option key={c.key} value={c.key}>{c.title}</option>)}
           </select>
         </div>
