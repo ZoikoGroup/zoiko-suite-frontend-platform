@@ -1,6 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import {
   LifeBuoy,
+  BookOpenCheck,
   LayoutDashboard,
   Scale,
   Percent,
@@ -458,6 +459,7 @@ export const NAV_SECTIONS: { title: string; icon: LucideIcon; items: typeof SECO
     icon: Wallet,
     items: [
       { label: "Finance & Payments", href: "/admin/finance", icon: CircleDollarSign },
+      { label: "General Ledger", href: "/admin/finance/general-ledger", icon: BookOpenCheck },
     ],
   },
   {

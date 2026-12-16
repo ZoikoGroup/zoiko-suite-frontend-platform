@@ -107,10 +107,12 @@ Sign in at http://localhost:3000/login with the demo credentials in
 | Commercial Ops | purchase-order-svc | **5/5** — list, get, issue, amend, close |
 | Legal & Contracts | contract-lifecycle-svc | **8/8** — list, get, versions, create, revise, submit, activate, terminate |
 | Settings | configuration-feature-flag-svc | **6/6** — flags and config: list, get, upsert each |
+| Finance → General Ledger | general-ledger-svc | journals (list, get, record, lifecycle); chart of accounts (list); ledger entries (keyset-paged) and account balance; trial balance compile, get, validate, CSV export. Amounts are exact decimal strings, summed with [lib/decimal.ts](lib/decimal.ts). The service has no endpoint that lists past trial balances, so one is reopened by id |
 | Platform → Services Control Center | every registered service | readiness (`/readyz`) of each service, probed per request; domains, owners and release state from the register in [lib/api/service-register.ts](lib/api/service-register.ts) |
 
-The remaining domain pages (Finance, Payroll, HR, Tax, Compliance) are still
-placeholders.
+The rest of Finance (the summary page at `/admin/finance`, plus AP, AR, bank
+reconciliation, treasury, close, consolidation, reporting, budgets) and the
+Payroll, HR, Tax and Compliance pages are still placeholders.
 
 ### Governance-plane pages
 

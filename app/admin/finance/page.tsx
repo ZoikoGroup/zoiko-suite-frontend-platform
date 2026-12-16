@@ -254,6 +254,12 @@ export default async function FinancePage({ searchParams }: PageProps) {
           {domain.label} Domain & Microservices
         </h1>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{domain.purpose}</p>
+        <p className="mt-2 text-sm">
+          <Link href="/admin/finance/general-ledger" className="font-semibold text-navy-700 hover:underline dark:text-navy-300">
+            Open the General Ledger
+          </Link>
+          <span className="text-slate-500 dark:text-slate-400"> for the chart of accounts, posted ledger entries and trial balances.</span>
+        </p>
       </div>
 
       {/* ── general-ledger-svc (:8098) ────────────────────────────────────────
