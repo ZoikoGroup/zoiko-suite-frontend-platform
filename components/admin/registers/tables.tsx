@@ -2,6 +2,7 @@
 // view is the URL. Facts a service marks UNVERIFIED or NOT_CHECKED are shown as such, never as confirmed.
 
 import type { ReactNode } from "react";
+import type { ApiResult } from "@/lib/api/client";
 import Link from "next/link";
 import { Badge } from "@/components/ui";
 import { TwoLine, type RegisterColumn } from "@/components/admin/console";
@@ -13,6 +14,8 @@ import type {
   CalendarClock,
   CapTable,
   IPAsset,
+  LeadProfile,
+  LeadProfiles,
   LegalMatter,
   OfficerAppointment,
   Permit,
@@ -316,7 +319,7 @@ export function CalendarTable({ clocks, empty }: { clocks: CalendarClock[]; empt
 const DEADLINE_TONE: Record<string, Tone> = { OVERDUE: "danger", DUE_SOON: "warning", OPEN: "info", PAUSED: "neutral" };
 
 /** The dated obligations of the matters, IP and permits registers. A source that failed to load is named, so its absence is not read as "nothing due". */
-export function LegalDeadlinesView({ calendar, hrefFor }: { calendar: LegalCalendar; hrefFor: (tab: "matters" | "ip" | "permits", id: string) => string }) {
+export function LegalDeadlinesView({ calendar, hrefFor }: { calendar: LegalCalendar; hrefFor: (tab: "matters" | "ip" | "permits" | "officers", id: string) => string }) {
   const failed = calendar.sources.filter((s) => !s.ok);
   return (
     <div className="space-y-3">
@@ -339,7 +342,7 @@ export function LegalDeadlinesView({ calendar, hrefFor }: { calendar: LegalCalen
           cells: [
             <span key="t">
               <Link href={hrefFor(d.tab, d.recordId)} className="hover:underline">
-                <TwoLine primary={d.title} secondary={d.subject} />
+                <TwoLine primary={d.title} secondary={d.note ? `${d.subject} — ${d.note}` : d.subject} />
               </Link>
             </span>,
             cell("s", SOURCE_LABEL[d.source]),
@@ -347,8 +350,40 @@ export function LegalDeadlinesView({ calendar, hrefFor }: { calendar: LegalCalen
             <StatusBadge key="st" status={d.state} tones={DEADLINE_TONE} />,
           ],
         })))}
-        empty={failed.length > 0 ? "Nothing can be shown for the sources that could not be read. This is not the same as none being due." : "No open matter, IP or permit deadline is recorded."}
+        empty={failed.length > 0 ? "Nothing can be shown for the sources that could not be read. This is not the same as none being due." : "No open matter, IP, permit or officer date is recorded."}
       />
+    </div>
+  );
+}
+
+function leadLine(r: ApiResult<LeadProfiles>, pick: (p: LeadProfile) => number | undefined, none: string): ReactNode {
+  if (!r.ok) return <span className="text-amber-800 dark:text-amber-200">Could not be read: {r.error.message}</span>;
+  if (r.data.profiles.length === 0) return <span>{none}</span>;
+  return (
+    <span>
+      {r.data.profiles
+        .map((p) => `${pick(p)} days${p.jurisdiction_id ? ` for ${p.jurisdiction_id === "*" ? "every jurisdiction" : p.jurisdiction_id}` : ""} (v${p.version}, set by ${p.set_by} on ${fmtDate(p.set_at.slice(0, 10))})`)
+        .join("; ")}
+    </span>
+  );
+}
+
+/** How far ahead each register announces a date. A lead is the tenant's preference; an unset one is shown as unset. */
+export function LeadTimesView({ permits, ip, officers }: { permits: ApiResult<LeadProfiles>; ip: ApiResult<LeadProfiles>; officers: ApiResult<LeadProfiles> }) {
+  const rowsData: [string, ReactNode][] = [
+    ["Permit renewal", leadLine(permits, (p) => p.renewal_lead_days, "None set: the service default of 90 days applies, and each notice says so.")],
+    ["IP renewal", leadLine(ip, (p) => p.renewal_lead_days, "None set: the service default of 90 days applies, and each notice says so.")],
+    ["Officer term ending", leadLine(officers, (p) => p.term_notice_lead_days, "NOT CONFIGURED: no early notice is sent until one is set.")],
+  ];
+  return (
+    <div className="space-y-1.5 rounded-lg border border-slate-200 px-4 py-3 text-[12.5px] text-slate-700 dark:border-slate-800 dark:text-slate-300">
+      {rowsData.map(([label, body]) => (
+        <div key={label} className="flex flex-wrap gap-x-3">
+          <span className="w-40 shrink-0 font-semibold text-navy-950 dark:text-slate-100">{label}</span>
+          {body}
+        </div>
+      ))}
+      <p className="pt-1 text-[11.5px] text-slate-500">A notice lead is your own preference. It is not a statutory period and does not change any date or status.</p>
     </div>
   );
 }

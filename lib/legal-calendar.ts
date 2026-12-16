@@ -8,11 +8,11 @@
 // Pure functions with no server imports, so they can be checked without a service.
 
 import type { ApiResult } from "@/lib/api/client";
-import type { IPDeadline, IPFeeRow, MatterDeadline, Permit, PermitConditionRow } from "@/lib/api/legal-registers";
+import type { IPAsset, IPDeadline, IPFeeRow, MatterDeadline, OfficerAppointment, Permit, PermitConditionRow } from "@/lib/api/legal-registers";
 
-export type DeadlineSource = "MATTER" | "IP" | "IP_FEE" | "PERMIT_CONDITION" | "PERMIT_EXPIRY";
+export type DeadlineSource = "MATTER" | "IP" | "IP_FEE" | "IP_EXPIRY" | "PERMIT_CONDITION" | "PERMIT_EXPIRY" | "OFFICER_TERM";
 export type DeadlineState = "OVERDUE" | "DUE_SOON" | "OPEN" | "PAUSED";
-export type RecordTab = "matters" | "ip" | "permits";
+export type RecordTab = "matters" | "ip" | "permits" | "officers";
 
 export type LegalDeadline = {
   key: string;
@@ -22,6 +22,8 @@ export type LegalDeadline = {
   subject: string;
   dueDate: string;
   state: DeadlineState;
+  /** What the date rests on, said plainly, when it is a calculation or a schedule rather than an official finding. */
+  note?: string;
   tab: RecordTab;
   recordId: string;
 };
@@ -32,9 +34,14 @@ export const SOURCE_LABEL: Record<DeadlineSource, string> = {
   MATTER: "Legal matter",
   IP: "IP register",
   IP_FEE: "IP fee",
+  IP_EXPIRY: "IP right expiry",
   PERMIT_CONDITION: "Permit condition",
   PERMIT_EXPIRY: "Permit expiry",
+  OFFICER_TERM: "Officer term end",
 };
+
+const DATE_ONLY_NOTE = "calculated from the expiry date; not the issuing office's own finding";
+const TERM_NOTE = "scheduled end of term; a resignation or removal is recorded separately";
 
 /** A deadline within this many days is DUE_SOON. */
 export const DUE_SOON_DAYS = 30;
@@ -57,6 +64,10 @@ export type CalendarInput = {
   fees: ApiResult<{ fees: IPFeeRow[] }>;
   conditions: ApiResult<{ conditions: PermitConditionRow[] }>;
   permits: ApiResult<{ permits: Permit[] }>;
+  /** The IP register and the officer register, for the dates that belong to the right or the term itself. Optional: a
+   *  caller that has not read them gets no such sources, not sources that look empty. */
+  ipAssets?: ApiResult<{ assets: IPAsset[] }>;
+  officers?: ApiResult<{ officers: OfficerAppointment[] }>;
   today: string;
 };
 
@@ -100,7 +111,21 @@ export function buildLegalCalendar(input: CalendarInput): LegalCalendar {
     for (const p of input.permits.data.permits ?? []) {
       // Only a permit still in force has an expiry to watch. A revoked, surrendered or suspended one does not.
       if (!p.expires_on || p.status !== "ACTIVE") continue;
-      items.push({ key: `p-${p.permit_id}`, source: "PERMIT_EXPIRY", title: `${p.title} expires`, subject: p.permit_no ? `${p.title} (${p.permit_no})` : p.title, dueDate: p.expires_on, state: stateOf(p.expires_on, today), tab: "permits", recordId: p.permit_id });
+      items.push({ key: `p-${p.permit_id}`, source: "PERMIT_EXPIRY", title: `${p.title} expires`, subject: p.permit_no ? `${p.title} (${p.permit_no})` : p.title, dueDate: p.expires_on, state: stateOf(p.expires_on, today), note: p.expiry_basis === "DATE_ONLY" ? DATE_ONLY_NOTE : undefined, tab: "permits", recordId: p.permit_id });
+    }
+  }
+  if (input.ipAssets?.ok) {
+    for (const a of input.ipAssets.data.assets ?? []) {
+      // Only a registered right still in force has an expiry to watch; one the office recorded as expired is history.
+      if (!a.expires_on || a.status !== "REGISTERED") continue;
+      items.push({ key: `x-${a.asset_id}`, source: "IP_EXPIRY", title: `${a.title} expires`, subject: a.registration_no ? `${a.title} (${a.registration_no})` : a.title, dueDate: a.expires_on, state: stateOf(a.expires_on, today), note: a.expiry_basis === "DATE_ONLY" ? DATE_ONLY_NOTE : undefined, tab: "ip", recordId: a.asset_id });
+    }
+  }
+  if (input.officers?.ok) {
+    for (const o of input.officers.data.officers ?? []) {
+      // A term only ends on its date while the person is still appointed; a resigned or removed one has already ended.
+      if (!o.term_end || o.status !== "APPOINTED") continue;
+      items.push({ key: `o-${o.appointment_id}`, source: "OFFICER_TERM", title: `${o.office_title} term ends`, subject: o.person_id, dueDate: o.term_end, state: stateOf(o.term_end, today), note: TERM_NOTE, tab: "officers", recordId: o.appointment_id });
     }
   }
 
@@ -108,14 +133,14 @@ export function buildLegalCalendar(input: CalendarInput): LegalCalendar {
   items.sort((a, b) => rank[a.state] - rank[b.state] || a.dueDate.localeCompare(b.dueDate) || a.key.localeCompare(b.key));
 
   const n = (s: DeadlineSource) => items.filter((i) => i.source === s).length;
-  return {
-    items,
-    sources: [
-      status("MATTER", input.matters, n("MATTER")),
-      status("IP", input.ip, n("IP")),
-      status("IP_FEE", input.fees, n("IP_FEE")),
-      status("PERMIT_CONDITION", input.conditions, n("PERMIT_CONDITION")),
-      status("PERMIT_EXPIRY", input.permits, n("PERMIT_EXPIRY")),
-    ],
-  };
+  const sources = [
+    status("MATTER", input.matters, n("MATTER")),
+    status("IP", input.ip, n("IP")),
+    status("IP_FEE", input.fees, n("IP_FEE")),
+    status("PERMIT_CONDITION", input.conditions, n("PERMIT_CONDITION")),
+    status("PERMIT_EXPIRY", input.permits, n("PERMIT_EXPIRY")),
+  ];
+  if (input.ipAssets) sources.push(status("IP_EXPIRY", input.ipAssets, n("IP_EXPIRY")));
+  if (input.officers) sources.push(status("OFFICER_TERM", input.officers, n("OFFICER_TERM")));
+  return { items, sources };
 }

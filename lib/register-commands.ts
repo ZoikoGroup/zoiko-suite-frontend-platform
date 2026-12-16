@@ -69,7 +69,17 @@ const PERMIT_LIVE = ["APPLIED", "PENDING", "ACTIVE", "RENEWAL_PENDING", "EXPIRED
 const evidence = (hint?: string): Field => ({ name: "evidence_ref", label: "Evidence reference", required: true, hint: hint ?? "A document-vault reference. It is carried as given and not checked against the vault." });
 const reason = (label = "Reason"): Field => ({ name: "reason", label, kind: TXT, required: true });
 
+const LEAD_DAYS = (name: string, hint: string): Field => ({ name, label: "Days ahead", kind: "number", required: true, hint });
+
 export const COMMANDS: readonly Command[] = [
+  // ── notice lead times (entity level) ──
+  { key: "permit_set_lead", kind: "entity", title: "Set the permit renewal notice lead", description: "How many days before a permit's expiry date its renewal notice is sent. It is your own preference, not a statutory period. With none set the service uses 90 days and says so. A change is a new recorded version.", service: "filingTracker", path: "/v1/permit-lead-profiles", withEntity: true, done: "Permit notice lead recorded.",
+    fields: [{ name: "jurisdiction_id", label: "Jurisdiction", required: true, hint: "A jurisdiction code, or * for every permit of the entity. The code is carried as given and not checked.", placeholder: "*" }, LEAD_DAYS("renewal_lead_days", "1 to 365."), reason()] },
+  { key: "ip_set_lead", kind: "entity", title: "Set the IP renewal notice lead", description: "How many days before a registered right's expiry date its renewal notice is sent. It is your own preference, not a statutory period. With none set the service uses 90 days and says so.", service: "contracts", path: "/v1/ip-lead-profiles", withEntity: true, done: "IP notice lead recorded.",
+    fields: [{ name: "jurisdiction_id", label: "Jurisdiction", required: true, hint: "A jurisdiction or office code, or * for every IP right of the entity. Carried as given and not checked.", placeholder: "*" }, LEAD_DAYS("renewal_lead_days", "1 to 365."), reason()] },
+  { key: "officer_set_lead", kind: "entity", title: "Set the officer term-ending notice lead", description: "How many days before an appointment's scheduled end of term a notice is sent. With none set no early notice is sent. The notice reports the schedule only; a resignation or removal is recorded separately.", service: "corporateActions", path: "/v1/officer-lead-profiles", withEntity: true, done: "Officer notice lead recorded.",
+    fields: [LEAD_DAYS("term_notice_lead_days", "1 to 365."), reason()] },
+
   // ── ownership (entity level) ──
   { key: "share_class_create", kind: "entity", title: "Add a share class", description: "A class of share with an authorised quantity. Issues past it are refused.", service: "corporateActions", path: "/v1/share-classes", withEntity: true, done: "Share class recorded.",
     fields: [{ name: "class_code", label: "Class code", required: true, placeholder: "ORD" }, { name: "name", label: "Name", required: true, placeholder: "Ordinary shares" }, { name: "authorized_quantity", label: "Authorised quantity", kind: "number", required: true }, { name: "nominal_value", label: "Nominal value" }, { name: "currency", label: "Currency", placeholder: "GBP" }, { name: "voting_rights", label: "Carries voting rights", kind: "checkbox" }] },

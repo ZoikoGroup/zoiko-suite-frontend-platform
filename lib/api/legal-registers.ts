@@ -256,6 +256,35 @@ export function getPermitSummary(identity: Identity, entityId: string): Promise<
   return apiGet("filingTracker", "/v1/permits/summary", { identity, query: { legal_entity_id: entityId } });
 }
 
+// ── notice lead times ───────────────────────────────────────────────────────
+// How far ahead of a date the register announces it is the tenant's own preference, set per legal entity. It is not a
+// statutory period. The current version of each profile is read; nothing is invented when none is set.
+
+export type LeadProfile = {
+  profile_id: string;
+  legal_entity_id: string;
+  /** Permits and IP only: a jurisdiction code, or "*" for the whole entity. Carried as given (jurisdiction_check NOT_CHECKED). */
+  jurisdiction_id?: string;
+  jurisdiction_check?: string;
+  version: number;
+  renewal_lead_days?: number;
+  term_notice_lead_days?: number;
+  reason: string;
+  set_by: string;
+  set_at: string;
+};
+export type LeadProfiles = { profiles: LeadProfile[]; count: number; default_renewal_lead_days?: number };
+
+export function listPermitLeadProfiles(identity: Identity, entityId: string): Promise<ApiResult<LeadProfiles>> {
+  return apiGet("filingTracker", "/v1/permit-lead-profiles", { identity, query: { legal_entity_id: entityId } });
+}
+export function listIPLeadProfiles(identity: Identity, entityId: string): Promise<ApiResult<LeadProfiles>> {
+  return apiGet("contracts", "/v1/ip-lead-profiles", { identity, query: { legal_entity_id: entityId } });
+}
+export function listOfficerLeadProfiles(identity: Identity, entityId: string): Promise<ApiResult<LeadProfiles>> {
+  return apiGet("corporateActions", "/v1/officer-lead-profiles", { identity, query: { legal_entity_id: entityId } });
+}
+
 // ── LEG-12 obligation calendar ──────────────────────────────────────────────
 
 export type CalendarClock = {

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { BookOpenCheck, CalendarClock, FileBadge2, Gavel, ShieldAlert, Users } from "lucide-react";
+import { BellRing, BookOpenCheck, CalendarClock, FileBadge2, Gavel, ShieldAlert, Users } from "lucide-react";
 import { PageHeader } from "@/components/admin/shared";
 import { ControlsFooter, KpiCard, KpiGrid, LifecycleStrip, RegisterCard } from "@/components/admin/console";
 import { SignInAgain } from "@/components/admin/authorization/kit";
@@ -9,6 +9,7 @@ import {
   BeneficialOwnerReviewView,
   BeneficialOwnersTable,
   CalendarTable,
+  LeadTimesView,
   CapTableView,
   LegalDeadlinesView,
   IPTable,
@@ -35,6 +36,9 @@ import {
   listIPFees,
   listMatterDeadlines,
   listPermitConditions,
+  listPermitLeadProfiles,
+  listIPLeadProfiles,
+  listOfficerLeadProfiles,
   listIPAssets,
   listMatters,
   listOfficers,
@@ -64,6 +68,7 @@ const CREATE_ON: Partial<Record<TabKey, { label: string; keys: string[] }>> = {
   matters: { label: "Open a legal matter", keys: ["matter_open"] },
   ip: { label: "Add an IP asset", keys: ["ip_create"] },
   permits: { label: "Add a permit or licence", keys: ["permit_create"] },
+  calendar: { label: "Set how far ahead renewal and term notices are sent", keys: ["permit_set_lead", "ip_set_lead", "officer_set_lead"] },
 };
 
 type Params = Record<string, string | string[] | undefined>;
@@ -119,7 +124,7 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
     );
   }
 
-  const [cap, owners, boReview, officers, board, matters, ip, permits, overdue, upcoming, matterDl, ipDl, ipFees, conditions] = await Promise.all([
+  const [cap, owners, boReview, officers, board, matters, ip, permits, overdue, upcoming, matterDl, ipDl, ipFees, conditions, permitLeads, ipLeads, officerLeads] = await Promise.all([
     getCapTable(identity, entity),
     listBeneficialOwners(identity, entity),
     reviewBeneficialOwners(identity, entity),
@@ -134,8 +139,11 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
     listIPDeadlines(identity, entity),
     listIPFees(identity, entity),
     listPermitConditions(identity, entity),
+    listPermitLeadProfiles(identity, entity),
+    listIPLeadProfiles(identity, entity),
+    listOfficerLeadProfiles(identity, entity),
   ]);
-  const legalCalendar = buildLegalCalendar({ matters: matterDl, ip: ipDl, fees: ipFees, conditions, permits, today: new Date().toISOString().slice(0, 10) });
+  const legalCalendar = buildLegalCalendar({ matters: matterDl, ip: ipDl, fees: ipFees, conditions, permits, ipAssets: ip, officers, today: new Date().toISOString().slice(0, 10) });
 
   const kpi = {
     directors: board.ok ? board.data.count : null,
@@ -282,9 +290,15 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
             </div>
             <div>
               <h3 className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-navy-950 dark:text-slate-100">
-                <Gavel className="h-4 w-4" /> Matter, IP and permit deadlines
+                <Gavel className="h-4 w-4" /> Matter, IP, permit and officer dates
               </h3>
               <LegalDeadlinesView calendar={legalCalendar} hrefFor={(t, id) => href(entity, t, id)} />
+            </div>
+            <div>
+              <h3 className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-navy-950 dark:text-slate-100">
+                <BellRing className="h-4 w-4" /> Notice lead times
+              </h3>
+              <LeadTimesView permits={permitLeads} ip={ipLeads} officers={officerLeads} />
             </div>
           </div>
         )}

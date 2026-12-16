@@ -121,6 +121,19 @@ describe("commands offered by record status", () => {
     expect(keys("owner", "CEASED")).toEqual([]);
   });
 
+it("has the three notice-lead commands, entity level, each sending its own days field and a reason", () => {
+    for (const [key, field] of [["permit_set_lead", "renewal_lead_days"], ["ip_set_lead", "renewal_lead_days"], ["officer_set_lead", "term_notice_lead_days"]] as const) {
+      const c = COMMAND_BY_KEY.get(key)!;
+      expect(c.kind).toBe("entity");
+      expect(c.withEntity).toBe(true);
+      const built = buildBody(c, { jurisdiction_id: "*", [field]: "45", reason: "policy" }, "E1");
+      expect(built.ok).toBe(true);
+      if (built.ok) expect(built.body[field]).toBe(45);
+      expect(buildBody(c, { jurisdiction_id: "*", [field]: "", reason: "policy" }, "E1").ok).toBe(false);
+      expect(buildBody(c, { jurisdiction_id: "*", [field]: "45", reason: "" }, "E1").ok).toBe(false);
+    }
+  });
+
   it("offers every command of the kind when no status is given", () => {
     expect(commandsFor("matter").length).toBe(COMMANDS.filter((c) => c.kind === "matter").length);
   });
