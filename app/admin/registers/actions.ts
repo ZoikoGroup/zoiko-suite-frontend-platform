@@ -9,8 +9,9 @@
 import { cookies } from "next/headers";
 import { refresh } from "next/cache";
 import { SESSION_COOKIE, decodeSession } from "@/lib/auth";
-import { apiPost } from "@/lib/api/client";
+import { apiPost, apiPut } from "@/lib/api/client";
 import { COMMAND_BY_KEY, buildBody, resolvePath } from "@/lib/register-commands";
+import { explainConflict } from "@/lib/legal-extra-commands";
 import type { CommandState } from "./state";
 
 const EXPIRED = "Your session has expired — sign in again.";
@@ -34,16 +35,18 @@ export async function runCommandAction(_prev: CommandState, formData: FormData):
   const entityId = String(formData.get("legal_entity_id") ?? "").trim() || session.legalEntityId || "";
   const values: Record<string, string> = {};
   for (const f of cmd.fields) values[f.name] = String(formData.get(f.name) ?? "");
-  const built = buildBody(cmd, values, entityId);
+  const built = buildBody(cmd, values, entityId, session.principalId);
   if (!built.ok) return { status: "error", message: built.message };
 
   const key = String(formData.get("correlation_id") ?? "").trim();
   if (!key) return { status: "error", message: "A correlation id is required; it is the idempotency key." };
 
-  const result = await apiPost<unknown>(cmd.service, resolvePath(cmd, id, sub), built.body, {
+  const send = cmd.method === "PUT" ? apiPut : apiPost;
+  const result = await send<unknown>(cmd.service, resolvePath(cmd, id, sub), built.body, {
     identity: { principalId: session.principalId, tenantId: session.tenantId, legalEntityId: entityId || session.legalEntityId },
     correlationId: key,
     idempotencyKey: key,
+    purposeContext: cmd.purpose,
   });
 
   if (!result.ok) {
@@ -51,7 +54,7 @@ export async function runCommandAction(_prev: CommandState, formData: FormData):
     if (status === 401) return { status: "unauthorized", message: EXPIRED };
     if (status === 403) return { status: "refused", message: message || "You do not hold the permission this needs." };
     if (status === 404) return { status: "error", message: "The service does not show this record to you." };
-    if (status === 409 || status === 422) return { status: "conflict", message };
+    if (status === 409 || status === 422) return { status: "conflict", message: explainConflict(message) };
     return { status: "error", message: message || "The service could not complete this." };
   }
 

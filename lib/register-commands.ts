@@ -8,8 +8,11 @@
 // Pure data with no server imports, so a client form can read the field list.
 
 import type { ServiceName } from "@/lib/api/config";
+import { LEGAL_OPS_COMMANDS } from "@/lib/legal-ops-commands";
+import { LEGAL_EXTRA_COMMANDS } from "@/lib/legal-extra-commands";
 
-export type FieldKind = "text" | "textarea" | "date" | "number" | "select" | "checkbox";
+/** "list" is a comma- or line-separated list, sent as an array of strings. */
+export type FieldKind = "text" | "textarea" | "date" | "number" | "select" | "checkbox" | "list";
 
 export type Field = {
   name: string;
@@ -19,9 +22,16 @@ export type Field = {
   options?: readonly (readonly [string, string])[];
   hint?: string;
   placeholder?: string;
+  /** Sent inside this object of the body (`particulars`), not at its top level. */
+  group?: string;
 };
 
-export type RegisterKind = "entity" | "officer" | "owner" | "matter" | "ip" | "permit";
+export type RegisterKind =
+  | "entity" | "officer" | "owner" | "matter" | "ip" | "permit"
+  // contracts, clauses, counterparties, ownership and corporate actions (lib/legal-ops-commands.ts)
+  | "contract" | "clause" | "template" | "deviation" | "relationship" | "opportunity" | "share_txn" | "caction" | "obligation"
+  // board meetings and the corporate record (lib/legal-extra-commands.ts)
+  | "meeting" | "crecord";
 
 export type Command = {
   key: string;
@@ -44,6 +54,15 @@ export type Command = {
   /** Final or hard-to-reverse: the form asks for an explicit confirmation. */
   danger?: boolean;
   needsSub?: boolean;
+  /** HTTP method. POST unless the service takes the change as a PUT. */
+  method?: "POST" | "PUT";
+  /**
+   * The body field that names the acting principal (proposed_by, decided_by, updated_by). The services refuse an actor
+   * that is not the calling principal, so the console sets it from the session and never from the form.
+   */
+  actor?: string;
+  /** X-Purpose-Context, for the services that require one on writes. */
+  purpose?: string;
   /** A short success sentence. */
   done: string;
 };
@@ -160,11 +179,13 @@ export const COMMANDS: readonly Command[] = [
   { key: "permit_evidence", kind: "permit", title: "Link evidence", description: "A supporting document.", service: "filingTracker", path: "/v1/permits/{id}/evidence", done: "Evidence linked.", fields: [{ name: "document_ref", label: "Document reference", required: true }, { name: "description", label: "Description" }] },
 ];
 
-export const COMMAND_BY_KEY: ReadonlyMap<string, Command> = new Map(COMMANDS.map((c) => [c.key, c]));
+const ALL_COMMANDS: readonly Command[] = [...COMMANDS, ...LEGAL_OPS_COMMANDS, ...LEGAL_EXTRA_COMMANDS];
+
+export const COMMAND_BY_KEY: ReadonlyMap<string, Command> = new Map(ALL_COMMANDS.map((c) => [c.key, c]));
 
 /** The commands for a kind of record. With a status, only those that apply to a record in that status. */
 export function commandsFor(kind: RegisterKind, status?: string): Command[] {
-  return COMMANDS.filter((c) => c.kind === kind && (status === undefined || !c.when || c.when.includes(status)));
+  return ALL_COMMANDS.filter((c) => c.kind === kind && (status === undefined || !c.when || c.when.includes(status)));
 }
 
 /** Fill `{id}` and `{sub}` in a command's path. Both are encoded, so an id cannot carry a path of its own. */
@@ -175,28 +196,45 @@ export function resolvePath(cmd: Command, id: string, sub: string): string {
 export type BodyResult = { ok: true; body: Record<string, unknown> } | { ok: false; message: string };
 
 /** Build a command's request body from submitted form values. Empty optional fields are left out. */
-export function buildBody(cmd: Command, values: Record<string, string>, entityId: string): BodyResult {
+export function buildBody(cmd: Command, values: Record<string, string>, entityId: string, principalId = ""): BodyResult {
   const body: Record<string, unknown> = {};
+  if (cmd.actor) {
+    if (!principalId) return { ok: false, message: "No signed-in principal: the service needs to know who is acting." };
+    body[cmd.actor] = principalId;
+  }
   if (cmd.withEntity) {
     if (!entityId) return { ok: false, message: "No legal entity is selected." };
     body.legal_entity_id = entityId;
   }
+  const put = (f: Field, v: unknown) => {
+    if (!f.group) {
+      body[f.name] = v;
+      return;
+    }
+    const g = (body[f.group] ?? {}) as Record<string, unknown>;
+    g[f.name] = v;
+    body[f.group] = g;
+  };
   for (const f of cmd.fields) {
     const raw = (values[f.name] ?? "").trim();
     if (f.kind === "checkbox") {
-      body[f.name] = raw === "on";
+      put(f, raw === "on");
       continue;
     }
     if (!raw) {
       if (f.required) return { ok: false, message: `${f.label} is required.` };
       continue;
     }
-    if (f.kind === "number") {
+    if (f.kind === "list") {
+      const items = raw.split(/[\s,]+/).filter(Boolean);
+      if (items.length === 0 && f.required) return { ok: false, message: `${f.label} is required.` };
+      put(f, items);
+    } else if (f.kind === "number") {
       const n = Number(raw);
       if (!Number.isFinite(n)) return { ok: false, message: `${f.label} must be a number.` };
-      body[f.name] = n;
+      put(f, n);
     } else {
-      body[f.name] = raw;
+      put(f, raw);
     }
   }
   return { ok: true, body };

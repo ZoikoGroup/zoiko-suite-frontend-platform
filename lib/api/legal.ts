@@ -44,7 +44,7 @@ function counterpartyManagementUrl(): string {
 
 // One wire type for contracts, owned by contracts.ts, so the two readers of
 // contract-lifecycle-svc cannot disagree about its statuses again.
-import type { Contract, ContractStatus, ContractType } from "./contracts";
+import type { Contract } from "./contracts";
 export type { Contract, ContractStatus, ContractType } from "./contracts";
 
 type ContractsResponse = { contracts: Contract[]; total: number };
@@ -111,9 +111,18 @@ export type ContractTemplate = {
 type ClausesResponse = { clauses: Clause[]; total: number };
 type TemplatesResponse = { templates: ContractTemplate[]; total: number };
 
-export async function listClauses(identity?: Identity): Promise<ApiResult<Clause[]>> {
+/**
+ * The caller's legal entity, when the identity carries one, narrows a list to it. The services take it as an optional
+ * filter and otherwise answer for the whole tenant, so a list that does not send it shows every entity's records.
+ */
+function entityQuery(identity: Identity | undefined, legalEntityId?: string): string {
+  const id = legalEntityId ?? identity?.legalEntityId;
+  return id ? `?legal_entity_id=${encodeURIComponent(id)}` : "";
+}
+
+export async function listClauses(identity?: Identity, options?: { legalEntityId?: string }): Promise<ApiResult<Clause[]>> {
   const base = clauseTemplateUrl();
-  const url = `${base}/v1/clauses`;
+  const url = `${base}/v1/clauses${entityQuery(identity, options?.legalEntityId)}`;
   return fetchDomainService<ClausesResponse, Clause[]>(
     url,
     base,
@@ -123,9 +132,9 @@ export async function listClauses(identity?: Identity): Promise<ApiResult<Clause
   );
 }
 
-export async function listTemplates(identity?: Identity): Promise<ApiResult<ContractTemplate[]>> {
+export async function listTemplates(identity?: Identity, options?: { legalEntityId?: string }): Promise<ApiResult<ContractTemplate[]>> {
   const base = clauseTemplateUrl();
-  const url = `${base}/v1/templates`;
+  const url = `${base}/v1/templates${entityQuery(identity, options?.legalEntityId)}`;
   return fetchDomainService<TemplatesResponse, ContractTemplate[]>(
     url,
     base,
@@ -320,7 +329,7 @@ export async function getObligationRollup(
 
 // ─── 4. Board Resolutions & Meetings ─────────────────────────────────────────
 
-export type MeetingStatus = "SCHEDULED" | "IN_PROGRESS" | "ADJOURNED" | "CANCELLED";
+export type MeetingStatus = "SCHEDULED" | "IN_PROGRESS" | "ADJOURNED" | "CANCELLED" | "COMPLETED";
 
 export type BoardMeeting = {
   meeting_id: string;
@@ -849,9 +858,8 @@ const MEETING_STATUS_MEANING: Record<
     label: "Scheduled",
     meaning:
       "The meeting is in the diary and has not been marked as started, adjourned, or " +
-      "cancelled. Every meeting created here stays at this stage: the service has no way " +
-      "to move a meeting on, so this says the meeting was booked, not that it has yet to " +
-      "happen.",
+      "cancelled. It moves on only when someone records that it started or was cancelled, " +
+      "so this says the meeting was booked, not that it has yet to happen.",
     tone: "info",
   },
   IN_PROGRESS: {
@@ -872,6 +880,13 @@ const MEETING_STATUS_MEANING: Record<
       "The meeting did not go ahead. Resolutions already attached to it are not withdrawn " +
       "by this, and can still be passed.",
     tone: "danger",
+  },
+  COMPLETED: {
+    label: "Completed",
+    meaning:
+      "The meeting was recorded as held and closed. It is final: no further step applies, " +
+      "and no resolution can be added to it.",
+    tone: "neutral",
   },
 };
 
@@ -1374,9 +1389,9 @@ export type CorporateAction = {
 
 type CorporateActionsResponse = { actions: CorporateAction[]; total: number };
 
-export async function listCorporateActions(identity?: Identity): Promise<ApiResult<CorporateAction[]>> {
+export async function listCorporateActions(identity?: Identity, options?: { legalEntityId?: string }): Promise<ApiResult<CorporateAction[]>> {
   const base = corporateActionsUrl();
-  const url = `${base}/v1/corporate-actions`;
+  const url = `${base}/v1/corporate-actions${entityQuery(identity, options?.legalEntityId)}`;
 
   return fetchDomainService<CorporateActionsResponse, CorporateAction[]>(
     url,

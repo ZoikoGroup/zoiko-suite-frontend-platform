@@ -18,6 +18,7 @@ import {
   PermitsTable,
 } from "@/components/admin/registers/tables";
 import { CommandPanel } from "@/components/admin/registers/CommandPanel";
+import { IPEncumbranceRegister, OPS_TABS, OpsTab, isOpsTab } from "@/components/admin/registers/OpsTab";
 import { OfficerDrawer, RecordDrawer } from "@/components/admin/registers/RecordDrawer";
 import { COMMAND_BY_KEY } from "@/lib/register-commands";
 import { buildLegalCalendar } from "@/lib/legal-calendar";
@@ -58,6 +59,7 @@ const TABS = [
   { key: "ip", label: "Intellectual property" },
   { key: "permits", label: "Permits & licences" },
   { key: "calendar", label: "Obligation calendar" },
+  ...OPS_TABS,
 ] as const;
 type TabKey = (typeof TABS)[number]["key"];
 
@@ -124,26 +126,30 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
     );
   }
 
+  // The KPI cards and tab counts need the first six reads on every tab. The rest are read only by the tab that shows them,
+  // so an ops tab does not pay for the ownership and calendar registers it never draws.
+  const onOwnership = tab === "ownership";
+  const onCalendar = tab === "calendar";
   const [cap, owners, boReview, officers, board, matters, ip, permits, overdue, upcoming, matterDl, ipDl, ipFees, conditions, permitLeads, ipLeads, officerLeads] = await Promise.all([
-    getCapTable(identity, entity),
-    listBeneficialOwners(identity, entity),
-    reviewBeneficialOwners(identity, entity),
+    onOwnership ? getCapTable(identity, entity) : null,
+    onOwnership ? listBeneficialOwners(identity, entity) : null,
+    onOwnership ? reviewBeneficialOwners(identity, entity) : null,
     listOfficers(identity, entity),
     getBoard(identity, entity),
     listMatters(identity, entity, first(params.archived) === "1" ? "ARCHIVED" : undefined),
     listIPAssets(identity, entity),
     listPermits(identity, entity),
     listCalendar(identity, entity, "overdue"),
-    listCalendar(identity, entity, "upcoming"),
-    listMatterDeadlines(identity, entity),
-    listIPDeadlines(identity, entity),
-    listIPFees(identity, entity),
-    listPermitConditions(identity, entity),
-    listPermitLeadProfiles(identity, entity),
-    listIPLeadProfiles(identity, entity),
-    listOfficerLeadProfiles(identity, entity),
+    onCalendar ? listCalendar(identity, entity, "upcoming") : null,
+    onCalendar ? listMatterDeadlines(identity, entity) : null,
+    onCalendar ? listIPDeadlines(identity, entity) : null,
+    onCalendar ? listIPFees(identity, entity) : null,
+    onCalendar ? listPermitConditions(identity, entity) : null,
+    onCalendar ? listPermitLeadProfiles(identity, entity) : null,
+    onCalendar ? listIPLeadProfiles(identity, entity) : null,
+    onCalendar ? listOfficerLeadProfiles(identity, entity) : null,
   ]);
-  const legalCalendar = buildLegalCalendar({ matters: matterDl, ip: ipDl, fees: ipFees, conditions, permits, ipAssets: ip, officers, today: new Date().toISOString().slice(0, 10) });
+  const legalCalendar = matterDl && ipDl && ipFees && conditions ? buildLegalCalendar({ matters: matterDl, ip: ipDl, fees: ipFees, conditions, permits, ipAssets: ip, officers, today: new Date().toISOString().slice(0, 10) }) : null;
 
   const kpi = {
     directors: board.ok ? board.data.count : null,
@@ -164,7 +170,7 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
 
   let drawer: React.ReactNode = null;
   if (openId && tab === "ownership") {
-    const b = owners.ok ? (owners.data.beneficial_owners ?? []).find((x) => x.ubo_id === openId) : undefined;
+    const b = owners?.ok ? (owners.data.beneficial_owners ?? []).find((x) => x.ubo_id === openId) : undefined;
     drawer = b ? (
       <OfficerDrawer
         id={b.ubo_id}
@@ -252,7 +258,7 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
             : undefined,
         }))}
       >
-        {tab === "ownership" && (
+        {tab === "ownership" && cap && owners && boReview && (
           <>
             {cap.ok ? <CapTableView table={cap.data} /> : <Unavailable what="The share register" error={cap.error} />}
             <div className="border-t border-slate-100 dark:border-slate-800">
@@ -273,8 +279,18 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
         )}
         {tab === "matters" && (matters.ok ? <MattersTable matters={matters.data.matters ?? []} hrefFor={rowHref} /> : <Unavailable what="The legal matters register" error={matters.error} />)}
         {tab === "ip" && (ip.ok ? <IPTable assets={ip.data.assets ?? []} hrefFor={rowHref} /> : <Unavailable what="The IP register" error={ip.error} />)}
+        {tab === "ip" && <IPEncumbranceRegister identity={identity} entity={entity} hrefFor={rowHref} />}
         {tab === "permits" && (permits.ok ? <PermitsTable permits={permits.data.permits ?? []} hrefFor={rowHref} /> : <Unavailable what="The permits register" error={permits.error} />)}
-        {tab === "calendar" && (
+        {isOpsTab(tab) && (
+          <OpsTab
+            tab={tab}
+            identity={identity}
+            entity={entity}
+            params={{ open: first(params.open), kind: first(params.kind), holder: first(params.holder), as_of: first(params.as_of), basis: first(params.basis), rtype: first(params.rtype), digest: first(params.digest) }}
+            correlationId={correlationId}
+          />
+        )}
+        {tab === "calendar" && upcoming && legalCalendar && permitLeads && ipLeads && officerLeads && (
           <div className="space-y-4 p-5">
             <div>
               <h3 className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-navy-950 dark:text-slate-100">

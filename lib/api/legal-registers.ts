@@ -343,6 +343,68 @@ function section(label: string, got: { rows: Rec[] } | { error: string }, map: (
 const evidenceItem = (r: Rec): SubItem => ({ id: s(r.evidence_id), title: s(r.document_ref), lines: join(r.description, "Link not verified against the vault") });
 const eventItem = (r: Rec): SubItem => ({ id: s(r.event_id), title: s(r.event_type).replace(/_/g, " ").toLowerCase(), lines: join(`${s(r.occurred_at).slice(0, 10)} by ${s(r.actor_id)}`) });
 
+// ── IP model (priority, ownership, classes, territories, encumbrances) ─────────
+
+const words = (v: string): string => v.toLowerCase().replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+const day10 = (v: unknown): string => s(v).slice(0, 10);
+
+/** What the office has not been asked. Every one of these is stated, never dropped, so a recorded fact is not read as a verified one. */
+const NOT_CHECKED = "Not checked";
+
+/** The facts line of an IP asset, with the basis of its expiry and who owns it stated as the service gave them. */
+export function ipFacts(a: Rec): [string, string][] {
+  const owner = (a.current_owner ?? null) as Rec | null;
+  const basis = s(a.expiry_basis);
+  const facts: [string, string][] = [
+    ["Type", s(a.ip_type)],
+    ["Jurisdiction", s(a.jurisdiction) || "—"],
+    ["Registration no.", s(a.registration_no) || "—"],
+    ["Application no.", s(a.application_no) || "—"],
+    ["Expires", s(a.expires_on) || "—"],
+    ["Expiry basis", basis === "DATE_ONLY" ? "Calculated from the expiry date; not the office's own finding" : basis === "" ? "—" : words(basis)],
+    ["Owner", owner ? `${s(owner.owner_name)} (${s(owner.source) === "LEGAL_ENTITY_DEFAULT" ? "the owning legal entity; no change of owner recorded" : `recorded${owner.since ? ` since ${s(owner.since)}` : ""}`})` : "—"],
+    ["Priority", s(a.priority_date) ? `${s(a.priority_date)}, ${s(a.priority_country)}, application ${s(a.priority_application_no)}${s(a.priority_period_check) ? " (period not checked)" : ""}` : "None recorded"],
+    ["Ownership changes", s(a.ownership_changes) || "0"],
+    ["Active classes", s(a.active_classes) || "0"],
+    ["Territories", s(a.territories) || "0"],
+    ["Active encumbrances", s(a.active_encumbrances) || "0"],
+    ["Registry check", "Not verified"],
+  ];
+  return facts;
+}
+
+const ownershipItem = (r: Rec): SubItem => ({
+  id: s(r.ownership_id),
+  title: s(r.owner_name),
+  status: r.current ? "CURRENT" : undefined,
+  lines: join(words(s(r.basis)), `from ${day10(r.effective_from)}${r.effective_to ? ` to ${day10(r.effective_to)}` : ""}`, r.contract_id && `contract ${s(r.contract_id)}`, r.evidence_ref && `evidence ${s(r.evidence_ref)} (carried as given)`, `Office record: ${s(r.office_record_check) === "NOT_CHECKED" || !r.office_record_check ? NOT_CHECKED : s(r.office_record_check)}`),
+});
+
+const classItem = (r: Rec): SubItem => ({
+  id: s(r.class_id),
+  title: `${s(r.scheme)} ${s(r.class_code)}`,
+  status: s(r.status),
+  actionable: s(r.status) === "ACTIVE",
+  lines: join(r.description, r.withdrawn_on && `withdrawn ${day10(r.withdrawn_on)}: ${s(r.withdraw_reason)}`, `Classification: ${NOT_CHECKED}`),
+});
+
+const TERRITORY_FINAL = ["REFUSED", "LAPSED"];
+const territoryItem = (r: Rec): SubItem => ({
+  id: s(r.territory_id),
+  title: s(r.territory),
+  status: s(r.status),
+  actionable: !TERRITORY_FINAL.includes(s(r.status)),
+  lines: join(r.status_on && `since ${day10(r.status_on)}`, r.reference_no && `no. ${s(r.reference_no)}`, `Territory code: ${NOT_CHECKED}`),
+});
+
+const encumbranceItem = (r: Rec): SubItem => ({
+  id: s(r.encumbrance_id),
+  title: `${words(s(r.kind))}: ${s(r.holder_name)}`,
+  status: s(r.status),
+  actionable: s(r.status) === "ACTIVE",
+  lines: join(r.description, `granted ${day10(r.granted_on)}`, r.contract_id && `contract ${s(r.contract_id)}`, r.released_on && `released ${day10(r.released_on)}: ${s(r.release_reason)}`, `Security register: ${NOT_CHECKED}`),
+});
+
 export async function getRecordDetail(identity: Identity, kind: RecordKind, id: string): Promise<ApiResult<RecordDetail>> {
   const e = encodeURIComponent(id);
   if (kind === "matter") {
@@ -375,16 +437,20 @@ export async function getRecordDetail(identity: Identity, kind: RecordKind, id: 
     const head = await apiGet<Rec>("contracts", base, { identity });
     if (!head.ok) return head;
     const a = head.data;
-    const [deadlines, licences, fees, evidence, events] = await Promise.all(["deadlines", "licences", "fees", "evidence", "events"].map((p) => list("contracts", `${base}/${p}`, p, identity)));
+    const [deadlines, licences, fees, evidence, events, ownership, classes, territories, encumbrances] = await Promise.all(["deadlines", "licences", "fees", "evidence", "events", "ownership", "classes", "territories", "encumbrances"].map((p) => list("contracts", `${base}/${p}`, p, identity)));
     return {
       ok: true,
       data: {
         kind, id, title: s(a.title), status: s(a.effective_status) || s(a.status),
-        facts: [["Type", s(a.ip_type)], ["Jurisdiction", s(a.jurisdiction) || "—"], ["Registration no.", s(a.registration_no) || "—"], ["Application no.", s(a.application_no) || "—"], ["Expires", s(a.expires_on) || "—"], ["Registry check", "Not verified"]],
+        facts: ipFacts(a),
         sections: [
           section("Deadlines", deadlines, (r) => ({ id: s(r.deadline_id), title: s(r.title), status: s(r.effective_status), actionable: s(r.status) !== "COMPLETED", lines: join(r.kind, `due ${s(r.due_date)}`, r.basis, r.completed_on && `completed ${s(r.completed_on)}`) }), "ip_deadline_complete"),
           section("Licences", licences, (r) => ({ id: s(r.licence_id), title: `${s(r.direction) === "IN" ? "From" : "To"} ${s(r.counterparty_name)}`, status: s(r.effective_status), actionable: !r.terminated_on, lines: join(r.territory, r.exclusive ? "exclusive" : "non-exclusive", `${s(r.starts_on)} → ${s(r.ends_on) || "open"}`, r.terminated_on && `terminated ${s(r.terminated_on)}`) }), "ip_licence_end"),
           section("Fees", fees, (r) => ({ id: s(r.fee_id), title: `${s(r.fee_type).toLowerCase()} — ${s(r.amount)} ${s(r.currency)}`, status: s(r.effective_status), actionable: s(r.status) === "DUE", lines: join(r.description, `due ${s(r.due_date)}`, r.paid_on && `paid ${s(r.paid_on)} (ref ${s(r.payment_ref)}, not verified)`, r.waive_reason && `waived: ${s(r.waive_reason)}`) }), ["ip_fee_pay", "ip_fee_waive"]),
+          section("Ownership history", ownership, ownershipItem),
+          section("Classes", classes, classItem, "ip_class_withdraw"),
+          section("Territories", territories, territoryItem, "ip_territory_status"),
+          section("Encumbrances", encumbrances, encumbranceItem, "ip_encumbrance_release"),
           section("Evidence", evidence, evidenceItem),
           section("History", events, eventItem),
         ],
