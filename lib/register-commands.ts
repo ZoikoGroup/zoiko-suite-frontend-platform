@@ -33,7 +33,9 @@ export type RegisterKind =
   // board meetings and the corporate record (lib/legal-extra-commands.ts)
   | "meeting" | "crecord"
   // LEG-12 register feed rules (obligations-svc)
-  | "feedrule";
+  | "feedrule"
+  // parked outbox events of corporate-actions-svc
+  | "outbox";
 
 export type Command = {
   key: string;

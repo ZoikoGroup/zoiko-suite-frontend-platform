@@ -115,6 +115,10 @@ export const LEGAL_EXTRA_COMMANDS: readonly Command[] = [
   { key: "feed_rule_retire", kind: "feedrule", when: ["ACTIVE"], title: "Retire this rule", service: "obligations", path: "/v1/register-feed/rules/{id}/retire", danger: true, done: "Feed rule retired.",
     description: "New register events stop being matched to it. Clocks and outcomes it already produced stay as they are, and the rule stays listed as retired.",
     fields: [reason("Why it is retired")] },
+  // ── parked outbox events (corporate-actions-svc) ──
+  { key: "outbox_requeue", kind: "outbox", title: "Requeue this event", service: "corporateActions", path: "/v1/admin/outbox/{id}/requeue", danger: true, done: "Event requeued. The relay will deliver it again; reload the list to see it leave.",
+    description: "Puts an event that could not be delivered back in the queue, after the cause (the broker, a topic, a credential) has been fixed. The event is sent again exactly as it was committed, so a consumer may see it twice and must treat the repeat as the same event. Every requeue is kept: who, why and what the event had failed with.",
+    fields: [reason("Why it is safe to send again"), { name: "evidence_ref", label: "Evidence reference", hint: "The incident or change that fixed the cause. Optional; carried as given." }] },
   { key: "feed_reevaluate", kind: "entity", title: "Look again at the gaps of this entity", service: "obligations", path: "/v1/register-feed:reevaluate", withEntity: true, done: "Gaps looked at again. Reload the section to see what changed.",
     description: "Run after a rule or jurisdiction content has been added: it asks the jurisdiction service again for this entity's register events that had no rule, no certified pack or a refused calculation. It starts a clock only where a certified due date now exists; the rest stay listed as gaps. A missing date or jurisdiction in the event itself does not change by looking again.",
     fields: [optional("limit", "How many to look at", { kind: "number", hint: "1 to 200. Left blank, 100." })] },
@@ -140,6 +144,12 @@ export function explainConflict(message: string): string {
   }
   if (m.includes("obligation_definition_retired")) {
     return `That obligation definition is retired. Choose an active one. ${message}`;
+  }
+  if (m.includes("outbox event is not parked")) {
+    return `That event is no longer parked: it was delivered, or it is still being retried. Reload the list. ${message}`;
+  }
+  if (m.includes("names no legal entity")) {
+    return `This event is not tied to a legal entity, so it cannot be authorized from here. It needs a platform operator. ${message}`;
   }
   if (m.includes("register_feed_refused")) {
     return `The service refused the rule. ${message}`;

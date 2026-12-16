@@ -10,6 +10,8 @@ import { CommandPanel, type SubOption } from "./CommandPanel";
 import { COMMAND_BY_KEY, commandsFor, type RegisterKind } from "@/lib/register-commands";
 import type { ApiError, ApiResult, Identity } from "@/lib/api/client";
 import { explainRegisterError } from "@/lib/api/legal-registers";
+import { listParkedEvents } from "@/lib/api/outbox";
+import { ParkedEventsView } from "./ParkedEvents";
 import {
   getHolderPosition,
   getOpsDetail,
@@ -229,7 +231,7 @@ export async function IPEncumbranceRegister({ identity, entity, hrefFor }: { ide
   );
 }
 
-async function body(tab: OpsTabKey, identity: Identity, entity: string, params: Params, href: (open?: string, kind?: string) => string): Promise<React.ReactNode> {
+async function body(tab: OpsTabKey, identity: Identity, entity: string, params: Params, href: (open?: string, kind?: string) => string, correlationId: string): Promise<React.ReactNode> {
   const mk = (kind: string) => (id: string) => href(id, kind);
   switch (tab) {
     case "contracts": {
@@ -317,7 +319,7 @@ async function body(tab: OpsTabKey, identity: Identity, entity: string, params: 
     }
     case "records": {
       const basis: RecordBasis = params.basis === "recorded" ? "recorded" : "effective";
-      const [book, asOf] = await Promise.all([listCorporateRecords(identity, entity), params.as_of ? getRecordsAsOf(identity, entity, params.as_of, basis, params.rtype) : Promise.resolve(null)]);
+      const [book, asOf, parked] = await Promise.all([listCorporateRecords(identity, entity), params.as_of ? getRecordsAsOf(identity, entity, params.as_of, basis, params.rtype) : Promise.resolve(null), listParkedEvents(identity, entity)]);
       return (
         <>
           <Heading>Look up the record book on a date</Heading>
@@ -347,6 +349,8 @@ async function body(tab: OpsTabKey, identity: Identity, entity: string, params: 
           {asOf && (asOf.ok ? <Table list={asOf.data} hrefFor={mk("crecord")} empty="No record was in force on that date." /> : <Unavailable what="The record book on that date" error={asOf.error} />)}
           <div className="border-t border-slate-100 dark:border-slate-800"><Heading>Record book</Heading></div>
           {book.ok ? <Table list={book.data} hrefFor={mk("crecord")} empty="No corporate record is recorded for this entity." /> : <Unavailable what="The record book" error={book.error} />}
+          <div className="border-t border-slate-100 dark:border-slate-800"><Heading>Events that could not be delivered</Heading></div>
+          <div className="px-5 pb-5 pt-2"><ParkedEventsView parked={parked} entityId={entity} correlationId={correlationId} /></div>
         </>
       );
     }
@@ -401,7 +405,7 @@ export async function OpsTab({ tab, identity, entity, params, correlationId }: {
           </div>
         </details>
       )}
-      {await body(tab, identity, entity, params, href)}
+      {await body(tab, identity, entity, params, href, correlationId)}
     </>
   );
 }
