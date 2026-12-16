@@ -23,6 +23,8 @@ const OWNERSHIP_BASES = [["ORIGINAL", "Original owner"], ["ASSIGNMENT", "Assignm
 const CLASS_SCHEMES = [["NICE", "Nice (trademarks)"], ["LOCARNO", "Locarno (designs)"], ["IPC", "IPC (patents)"], ["CPC", "CPC (patents)"], ["OTHER", "Other"]] as const;
 const TERRITORY_ADD = [["CLAIMED", "Claimed"], ["FILED", "Filed"], ["GRANTED", "Granted"]] as const;
 const TERRITORY_MOVE = [["FILED", "Filed"], ["GRANTED", "Granted"], ["REFUSED", "Refused"], ["LAPSED", "Lapsed"]] as const;
+const FEED_ANCHOR_KINDS = [["EVENT_DATE", "The date of the event"], ["REGISTRATION_DATE", "A registration date"], ["ANNIVERSARY_DATE", "An anniversary date"], ["PERIOD_END", "The end of a period"]] as const;
+const FEED_CLOCK_CLASSES = [["HARD_LEGAL", "Hard legal"], ["REGULATORY", "Regulatory"], ["CONTRACTUAL", "Contractual"], ["INTERNAL_SLA", "Internal SLA"], ["ADVISORY", "Advisory"]] as const;
 const ENCUMBRANCE_KINDS = [["SECURITY_INTEREST", "Security interest"], ["CHARGE", "Charge"], ["LIEN", "Lien"], ["PLEDGE", "Pledge"], ["COVENANT", "Covenant"], ["OTHER", "Other"]] as const;
 
 const RECORD_TYPES = [["REGISTRY_PARTICULARS", "Registry particulars"], ["CONSTITUTIONAL_DOCUMENT", "Constitutional document"], ["CERTIFICATE", "Certificate"], ["FILING_ARTIFACT", "Filing artifact"], ["RECORD_BOOK_ENTRY", "Record book entry"]] as const;
@@ -92,6 +94,30 @@ export const LEGAL_EXTRA_COMMANDS: readonly Command[] = [
     description: "The record is not to be used. Final. It stays in the history.", fields: [reason()] },
   { key: "crecord_archive", kind: "crecord", when: ["SUPERSEDED", "WITHDRAWN"], title: "Archive", service: "corporateActions", path: "/v1/corporate-records/{id}/archive", done: "Record archived.",
     description: "Puts away a record that is no longer in force. It is still readable as of earlier dates.", fields: [] },
+
+  // ── LEG-12 register feed rules (obligations-svc) ──
+  // Rules are platform-scope (they apply to every legal entity of the tenant), so create and retire carry no legal entity.
+  { key: "feed_rule_create", kind: "entity", title: "Map a register event to a deadline rule", service: "obligations", path: "/v1/register-feed/rules", done: "Feed rule recorded.",
+    description: "Tells the calendar which register event (a permit issued, an IP right registered, an officer's term ending) should ask the jurisdiction service for a legal deadline. With no rule there is no clock: the event is listed as having no certified deadline. A rule only produces a clock once jurisdiction-rules-svc holds the named obligation rule in a verified pack and calculates a due date; it never supplies a date itself.",
+    fields: [
+      { name: "source_service", label: "Source service", required: true, placeholder: "filing-tracker-svc", hint: "The service that emits the event." },
+      { name: "event_type", label: "Event type", required: true, placeholder: "permit.issued", hint: "As the source service publishes it." },
+      optional("jurisdiction_code", "Jurisdiction", { placeholder: "*", hint: "A jurisdiction code, or * (or blank) for whichever jurisdiction the event names." }),
+      optional("jurisdiction_path", "Where the event names its jurisdiction", { hint: "A field path in the event, when it carries the jurisdiction. Officer events carry none, so a rule for them needs this or a fixed jurisdiction." }),
+      { name: "anchor_path", label: "Where the date is", required: true, placeholder: "payload.asset.registered_on", hint: "The field of the event the due date is counted from." },
+      { name: "anchor_kind", label: "What that date is", kind: SEL, required: true, options: FEED_ANCHOR_KINDS },
+      { name: "rule_obligation_code", label: "Jurisdiction obligation code", required: true, hint: "The code of an obligation rule that jurisdiction-rules-svc holds. It is not invented here: if no such rule exists the event shows as having no rule." },
+      { name: "obligation_definition_id", label: "Obligation definition id", required: true, hint: "The catalogue definition (an active one) the obligation is raised from." },
+      { name: "clock_class", label: "Clock class", kind: SEL, required: true, options: FEED_CLOCK_CLASSES },
+      optional("due_soon_days", "Due-soon window (days)", { kind: "number", hint: "0 to 366. Left blank, the service's default applies." }),
+      reason("Why this event should become a deadline"),
+    ] },
+  { key: "feed_rule_retire", kind: "feedrule", when: ["ACTIVE"], title: "Retire this rule", service: "obligations", path: "/v1/register-feed/rules/{id}/retire", danger: true, done: "Feed rule retired.",
+    description: "New register events stop being matched to it. Clocks and outcomes it already produced stay as they are, and the rule stays listed as retired.",
+    fields: [reason("Why it is retired")] },
+  { key: "feed_reevaluate", kind: "entity", title: "Look again at the gaps of this entity", service: "obligations", path: "/v1/register-feed:reevaluate", withEntity: true, done: "Gaps looked at again. Reload the section to see what changed.",
+    description: "Run after a rule or jurisdiction content has been added: it asks the jurisdiction service again for this entity's register events that had no rule, no certified pack or a refused calculation. It starts a clock only where a certified due date now exists; the rest stay listed as gaps. A missing date or jurisdiction in the event itself does not change by looking again.",
+    fields: [optional("limit", "How many to look at", { kind: "number", hint: "1 to 200. Left blank, 100." })] },
 ];
 
 /**
@@ -108,6 +134,15 @@ export function explainConflict(message: string): string {
   }
   if (m.includes("another record in this series is already in force")) {
     return `A version is already in force. Supersede it with this record instead of making this one effective. ${message}`;
+  }
+  if (m.includes("register_feed_rule_retired")) {
+    return `That rule is already retired and cannot be changed. Map the event again with a new rule if it should become a deadline. ${message}`;
+  }
+  if (m.includes("obligation_definition_retired")) {
+    return `That obligation definition is retired. Choose an active one. ${message}`;
+  }
+  if (m.includes("register_feed_refused")) {
+    return `The service refused the rule. ${message}`;
   }
   return message;
 }

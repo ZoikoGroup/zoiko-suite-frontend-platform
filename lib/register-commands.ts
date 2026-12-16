@@ -31,7 +31,9 @@ export type RegisterKind =
   // contracts, clauses, counterparties, ownership and corporate actions (lib/legal-ops-commands.ts)
   | "contract" | "clause" | "template" | "deviation" | "relationship" | "opportunity" | "share_txn" | "caction" | "obligation"
   // board meetings and the corporate record (lib/legal-extra-commands.ts)
-  | "meeting" | "crecord";
+  | "meeting" | "crecord"
+  // LEG-12 register feed rules (obligations-svc)
+  | "feedrule";
 
 export type Command = {
   key: string;

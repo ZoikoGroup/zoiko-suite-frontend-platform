@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { BellRing, BookOpenCheck, CalendarClock, FileBadge2, Gavel, ShieldAlert, Users } from "lucide-react";
+import { BellRing, BookOpenCheck, CalendarClock, FileBadge2, Gavel, ListChecks, ShieldAlert, Users } from "lucide-react";
 import { PageHeader } from "@/components/admin/shared";
 import { ControlsFooter, KpiCard, KpiGrid, LifecycleStrip, RegisterCard } from "@/components/admin/console";
 import { SignInAgain } from "@/components/admin/authorization/kit";
@@ -18,8 +18,8 @@ import {
   PermitsTable,
 } from "@/components/admin/registers/tables";
 import { CommandPanel } from "@/components/admin/registers/CommandPanel";
-import { RegisterFeedGapsView } from "@/components/admin/registers/RegisterFeedGaps";
-import { listRegisterFeedGaps } from "@/lib/api/register-feed";
+import { FeedIntakeView, FeedReevaluate, FeedRulesView, RegisterFeedGapsView } from "@/components/admin/registers/RegisterFeedGaps";
+import { listFeedIntake, listFeedRules, listRegisterFeedGaps } from "@/lib/api/register-feed";
 import { IPEncumbranceRegister, OPS_TABS, OpsTab, isOpsTab } from "@/components/admin/registers/OpsTab";
 import { OfficerDrawer, RecordDrawer } from "@/components/admin/registers/RecordDrawer";
 import { COMMAND_BY_KEY } from "@/lib/register-commands";
@@ -72,7 +72,7 @@ const CREATE_ON: Partial<Record<TabKey, { label: string; keys: string[] }>> = {
   matters: { label: "Open a legal matter", keys: ["matter_open"] },
   ip: { label: "Add an IP asset", keys: ["ip_create"] },
   permits: { label: "Add a permit or licence", keys: ["permit_create"] },
-  calendar: { label: "Set how far ahead renewal and term notices are sent", keys: ["permit_set_lead", "ip_set_lead", "officer_set_lead"] },
+  calendar: { label: "Set notice lead times, or map a register event to a deadline rule", keys: ["permit_set_lead", "ip_set_lead", "officer_set_lead", "feed_rule_create"] },
 };
 
 type Params = Record<string, string | string[] | undefined>;
@@ -132,7 +132,7 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
   // so an ops tab does not pay for the ownership and calendar registers it never draws.
   const onOwnership = tab === "ownership";
   const onCalendar = tab === "calendar";
-  const [cap, owners, boReview, officers, board, matters, ip, permits, overdue, upcoming, matterDl, ipDl, ipFees, conditions, permitLeads, ipLeads, officerLeads, feedGaps] = await Promise.all([
+  const [cap, owners, boReview, officers, board, matters, ip, permits, overdue, upcoming, matterDl, ipDl, ipFees, conditions, permitLeads, ipLeads, officerLeads, feedGaps, feedRules, feedIntake] = await Promise.all([
     onOwnership ? getCapTable(identity, entity) : null,
     onOwnership ? listBeneficialOwners(identity, entity) : null,
     onOwnership ? reviewBeneficialOwners(identity, entity) : null,
@@ -151,6 +151,8 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
     onCalendar ? listIPLeadProfiles(identity, entity) : null,
     onCalendar ? listOfficerLeadProfiles(identity, entity) : null,
     onCalendar ? listRegisterFeedGaps(identity, entity) : null,
+    onCalendar ? listFeedRules(identity) : null,
+    onCalendar ? listFeedIntake(identity, entity) : null,
   ]);
   const legalCalendar = matterDl && ipDl && ipFees && conditions ? buildLegalCalendar({ matters: matterDl, ip: ipDl, fees: ipFees, conditions, permits, ipAssets: ip, officers, today: new Date().toISOString().slice(0, 10) }) : null;
 
@@ -318,6 +320,16 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
                 <ShieldAlert className="h-4 w-4" /> Register dates with no certified deadline
               </h3>
               <RegisterFeedGapsView gaps={feedGaps} />
+              <div className="mt-3 space-y-3">
+                <FeedReevaluate entityId={entity} correlationId={correlationId} />
+                <FeedIntakeView log={feedIntake} />
+              </div>
+            </div>
+            <div>
+              <h3 className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-navy-950 dark:text-slate-100">
+                <ListChecks className="h-4 w-4" /> Feed rules
+              </h3>
+              <FeedRulesView rules={feedRules} entityId={entity} correlationId={correlationId} />
             </div>
             <div>
               <h3 className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-navy-950 dark:text-slate-100">
