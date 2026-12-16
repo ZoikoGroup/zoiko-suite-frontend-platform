@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Search, X } from "lucide-react";
 import { Badge } from "@/components/ui";
 import {
@@ -103,12 +103,15 @@ export function HrActionRegister({
     [rows],
   );
   const counts = countByCategory(rows);
+  // Filter on a deferred copy: the box updates on every key, the list
+  // re-filters when React has time, so typing never stutters on a long list.
+  const deferredQ = useDeferredValue(q);
   const filtered = filterRegister(rows, {
     category,
     entityId,
     state,
     owner,
-    q,
+    q: deferredQ,
   });
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const current = Math.min(page, pageCount);

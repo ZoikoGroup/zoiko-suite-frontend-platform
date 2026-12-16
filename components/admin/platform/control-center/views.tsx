@@ -10,6 +10,7 @@ import {
   type RegisterSummary,
 } from "@/lib/api/service-register";
 import { BASE, STATUS_VIEW, TABS, carried, href, type CenterQuery } from "./state";
+import { LiveSearchInput } from "@/components/admin/console/LiveSearchInput";
 
 const H2 = "text-[16px] font-semibold tracking-tight text-navy-950 dark:text-slate-100";
 const SUB = "mt-0.5 text-[12px] text-slate-500 dark:text-slate-400";
@@ -355,14 +356,15 @@ export function ServiceRegister({ q, domains, services }: { q: CenterQuery; doma
           {carried(q, ["q", "domain", "status", "owner"]).map(([k, v]) => (
             <input key={k} type="hidden" name={k} value={v} />
           ))}
-          <input
-            type="search"
-            name="q"
-            defaultValue={q.q ?? ""}
-            placeholder="Search service, domain, owner, port"
-            aria-label="Search services"
-            className="h-9 w-64 rounded-lg border border-slate-300 bg-white px-3 text-[13px] outline-none focus:border-navy-500 focus:ring-2 focus:ring-navy-500/20 dark:border-slate-700 dark:bg-slate-900"
-          />
+          <span className="relative inline-flex">
+            <LiveSearchInput
+              name="q"
+              defaultValue={q.q ?? ""}
+              placeholder="Search service, domain, owner, port"
+              aria-label="Search services"
+              className="h-9 w-64 rounded-lg border border-slate-300 bg-white px-3 text-[13px] outline-none focus:border-navy-500 focus:ring-2 focus:ring-navy-500/20 dark:border-slate-700 dark:bg-slate-900"
+            />
+          </span>
           <FilterSelect name="domain" defaultValue={q.domain ?? ""} aria-label="Domain" options={[["", "All domains"], ...domains.map((d) => [d.key, `${d.number} · ${d.label}`] as const)]} />
           <FilterSelect
             name="status"

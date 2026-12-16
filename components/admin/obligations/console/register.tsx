@@ -14,6 +14,7 @@ import { SOURCE_LABEL, SOURCE_ORDER, STATE_LABEL, TABS, type Row, type State, ty
 import { BASE, PAGE_SIZES, href, isFiltered, type Query } from "./data";
 import { StateChip } from "./overview";
 import { SelectAll } from "./forms";
+import { LiveSearchInput } from "@/components/admin/console/LiveSearchInput";
 
 export const EXPORT_FORM = "ob-export";
 
@@ -64,13 +65,11 @@ export function RegisterToolbar({
         <label className="relative min-w-44 flex-1">
           <span className="sr-only">Search obligations</span>
           <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-          <input
-            type="search"
+          <LiveSearchInput
             name="q"
             defaultValue={query.q ?? ""}
             maxLength={200}
             placeholder="Search obligations by ID, title, or keyword..."
-            autoComplete="off"
             className={cn(INPUT, "bg-slate-50/60 pl-9 dark:bg-slate-900")}
           />
         </label>

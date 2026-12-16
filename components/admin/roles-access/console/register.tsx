@@ -43,6 +43,7 @@ import {
 } from "@/lib/roles-access";
 import { ClickRow, RowMenu } from "@/components/admin/delegations/console/client";
 import { CHIP, LINK, MUTED, type Tone } from "@/components/admin/delegations/console/palette";
+import { LiveSearchInput } from "@/components/admin/console/LiveSearchInput";
 
 const fmt = (v: string | null | undefined) =>
   v ? new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric" }).format(new Date(v)) : "—";
@@ -136,10 +137,8 @@ export function Toolbar({
           <input key={k} type="hidden" name={k} value={v} />
         ))}
         <Search aria-hidden className="pointer-events-none absolute left-[12px] top-1/2 h-[14px] w-[14px] -translate-y-1/2 text-[#8a93a0]" />
-        <input
-          type="search"
+        <LiveSearchInput
           name="q"
-          key={query.q ?? ""}
           defaultValue={query.q ?? ""}
           aria-label="Search the register"
           placeholder={placeholder}

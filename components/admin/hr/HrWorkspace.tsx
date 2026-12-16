@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useDeferredValue, useState, useTransition } from "react";
 import { Search } from "lucide-react";
 import { Badge } from "@/components/ui";
 import type {
@@ -79,7 +79,9 @@ export function HrWorkspace({
     startTransition(async () => setNotice(await fn()));
   const [tab, setTab] = useState<Tab>("actions");
   const [q, setQ] = useState("");
-  const needle = q.trim().toLowerCase();
+  // Filter on a deferred copy: the box updates on every key, the list
+  // re-filters when React has time, so typing never stutters on a long list.
+  const needle = useDeferredValue(q).trim().toLowerCase();
   const people = employees.filter(
     (e) =>
       !needle ||

@@ -6,6 +6,7 @@ import { ChevronLeft, ChevronRight, MoreHorizontal, Search, SlidersHorizontal, X
 import { Badge, Card } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import { FilterSelect } from "./FilterSelect";
+import { LiveSearchInput } from "./LiveSearchInput";
 import { RegisterRow } from "./RegisterRow";
 import { RowWindow } from "./RowWindow";
 
@@ -92,7 +93,9 @@ export function RegisterToolbar({
   action: string;
   /** Query params carried through a search (the open tab). */
   keep: Record<string, string>;
-  search: { name: string; value: string; placeholder: string };
+  /** Searches as the person types (LiveSearchInput); `announce` is read out
+   * when a search settles, e.g. "12 roles found". */
+  search: { name: string; value: string; placeholder: string; announce?: string };
   filters?: RegisterFilter[];
   /** Shown when anything is filtered. */
   clearHref?: string;
@@ -105,12 +108,11 @@ export function RegisterToolbar({
       <label className="relative min-w-50 flex-1">
         <span className="sr-only">Search</span>
         <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-        <input
-          type="search"
+        <LiveSearchInput
           name={search.name}
           defaultValue={search.value}
           placeholder={search.placeholder}
-          autoComplete="off"
+          announce={search.announce}
           className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-[12.5px] text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-navy-500 focus:ring-2 focus:ring-navy-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
         />
       </label>

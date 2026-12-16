@@ -24,6 +24,7 @@ import {
 } from "@/lib/notification-inbox";
 import { MarkReadButton } from "./client";
 import { CARD, CHIP, DIVIDE, FAINT, INK, LINK, MUTED, PRIORITY_TONE, TILE } from "./palette";
+import { LiveSearchInput } from "@/components/admin/console/LiveSearchInput";
 
 const ICON: Record<Category, LucideIcon> = {
   security: ShieldAlert,
@@ -82,14 +83,12 @@ export function InboxToolbar({ query, tab, entities, visibleUnread }: { query: Q
     ) as [string, string][];
   return (
     <div className="flex flex-col gap-[11px] px-[20px] pb-[15px] pt-[24px] @min-[64rem]:flex-row @min-[64rem]:items-center">
-      <Form action={BASE} scroll={false} role="search" className="min-w-0 flex-1">
+      <Form action={BASE} scroll={false} role="search" className="relative min-w-0 flex-1">
         {hidden(["q"]).map(([k, v]) => (
           <input key={k} type="hidden" name={k} value={v} />
         ))}
-        <input
-          type="search"
+        <LiveSearchInput
           name="q"
-          key={query.q ?? ""}
           defaultValue={query.q ?? ""}
           aria-label="Search notifications"
           placeholder="Search notifications, entities, reference IDs..."

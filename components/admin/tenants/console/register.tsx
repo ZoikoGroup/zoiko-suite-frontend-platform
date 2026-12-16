@@ -28,6 +28,7 @@ import {
 import { ClickRow, RowMenu, RowsPerPage } from "@/components/admin/delegations/console/client";
 import { CHIP, INK, LINK, MUTED } from "@/components/admin/delegations/console/palette";
 import { SelectAll } from "./client";
+import { LiveSearchInput } from "@/components/admin/console/LiveSearchInput";
 
 export const EXPORT_FORM = "te-export";
 
@@ -136,10 +137,8 @@ export function Toolbar({ query, tab, regions }: { query: Query; tab: TabKey; re
           <input key={k} type="hidden" name={k} value={v} />
         ))}
         <Search aria-hidden className="pointer-events-none absolute left-[13px] top-1/2 h-[14px] w-[14px] -translate-y-1/2 text-[#8a93a0]" />
-        <input
-          type="search"
+        <LiveSearchInput
           name="q"
-          key={query.q ?? ""}
           defaultValue={query.q ?? ""}
           aria-label="Search the register"
           placeholder={PLACEHOLDER[tab]}

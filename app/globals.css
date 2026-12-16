@@ -242,3 +242,10 @@ body {
     scrollbar-color: rgba(226, 232, 240, 0.2) transparent;
   }
 }
+
+/* Live search (components/admin/console/LiveSearchInput.tsx): while a search
+   box's results are loading, the page's register rows dim slightly. */
+main:has(input[data-live-search][data-pending]) table tbody {
+  opacity: 0.55;
+  transition: opacity 0.15s ease;
+}
