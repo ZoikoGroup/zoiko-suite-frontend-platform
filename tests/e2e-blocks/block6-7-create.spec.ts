@@ -435,40 +435,39 @@ test("withholding: record an obligation for a registered counterparty in its own
 
 // ── Block 7: compliance exception ───────────────────────────────────────────
 
-test("compliance: raise an exception for GB; it is listed, a blank type is refused by the service, another tenant sees nothing", async ({ page, browser, browserHealth }) => {
+// exception-escalation-svc on backend main (Doc 04 §13.1): the type and linked
+// record type are its own values, the case id is a UUID, the author is
+// created_by_principal_id, and no jurisdiction or description is kept.
+test("compliance: raise an exception; it is listed, a blank type is refused by the service, another tenant sees nothing", async ({ page, browser, browserHealth }) => {
   await open(page, "/admin/compliance");
   const form = formOf(page, "Raise exception");
-  const description = `ui exception ${TAG}`;
-  await pickGB(form.locator("#exc-jurisdiction"));
-  await form.locator("#exc-type").fill("FILING_LATE");
+  const linkedId = crypto.randomUUID();
+  await form.locator("#exc-type").selectOption("MISSED_DEADLINE");
   await form.locator("#exc-severity").selectOption("HIGH");
-  await form.locator("#exc-linked-type").fill("FILING");
-  await form.locator("#exc-linked-id").fill(`filing-${TAG}`);
-  await form.locator("#exc-description").fill(description);
+  await form.locator("#exc-linked-type").selectOption("FILING");
+  await form.locator("#exc-linked-id").fill(linkedId);
   await form.getByRole("button", { name: "Raise exception", exact: true }).click();
 
-  const ok = outcome(page, /Exception case excase-[0-9a-f-]+ opened as OPEN/);
+  const ok = outcome(page, /Exception case [0-9a-f-]{36} opened as OPEN/);
   await expect(ok).toBeVisible({ timeout: 15_000 });
-  await expect(ok.getByText("FILING_LATE")).toBeVisible();
-  await expect(ok.getByText("GB — United Kingdom")).toBeVisible();
-  const id = (await ok.textContent())!.match(/excase-[0-9a-f-]+/)![0];
+  await expect(ok.getByText("MISSED_DEADLINE")).toBeVisible();
+  await expect(ok.getByText(`FILING ${linkedId}`)).toBeVisible();
+  const id = (await ok.textContent())!.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/)![0];
 
   await reload(page);
-  await expect(page.getByText(id).first()).toBeVisible();
-  await expect(page.getByText(description).first()).toBeVisible();
+  await expect(page.getByText(linkedId).first()).toBeVisible();
   const row = list((await consoleApi(page.request, "GET", "exception-escalation/exceptions")).json, "exceptions").find((e) => e.exception_case_id === id);
-  expect(row?.created_by).toBe(ID.principal);
+  expect(row?.created_by_principal_id).toBe(ID.principal);
   expect(row?.legal_entity_id).toBe(ID.entity);
+  expect(row?.case_status).toBe("OPEN");
 
   const again = formOf(page, "Raise exception");
   await skipBrowserValidation(again);
-  await pickGB(again.locator("#exc-jurisdiction"));
   await again.locator("#exc-severity").selectOption("LOW");
-  await again.locator("#exc-linked-type").fill("FILING");
-  await again.locator("#exc-linked-id").fill(`filing-${TAG}`);
-  await again.locator("#exc-description").fill("no type");
+  await again.locator("#exc-linked-type").selectOption("FILING");
+  await again.locator("#exc-linked-id").fill(crypto.randomUUID());
   await again.getByRole("button", { name: "Raise exception", exact: true }).click();
-  await expect(outcome(page, "legal_entity_id, jurisdiction_id, exception_type, linked_object_type, and linked_object_id are required")).toBeVisible({ timeout: 15_000 });
+  await expect(outcome(page, "exception_type is required")).toBeVisible({ timeout: 15_000 });
 
-  await otherTenantSeesNone(browser, browserHealth, "/admin/compliance", [description, id], { endpoint: "exception-escalation/exceptions", key: "exceptions" });
+  await otherTenantSeesNone(browser, browserHealth, "/admin/compliance", [linkedId, id], { endpoint: "exception-escalation/exceptions", key: "exceptions" });
 });

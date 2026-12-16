@@ -678,19 +678,19 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
     return toJsonResponse(res);
   }
   if (endpoint === "exception-escalation/exceptions") {
+    // exception-escalation-svc on backend main keeps no jurisdiction or
+    // description (Doc 04 §13.1), so neither is required or sent.
     const missing = missingFields({
-      jurisdiction_id: body.jurisdiction_id, exception_type: body.exception_type, severity_level: body.severity_level,
-      linked_object_type: body.linked_object_type, linked_object_id: body.linked_object_id, description: body.description,
+      exception_type: body.exception_type, severity_level: body.severity_level,
+      linked_object_type: body.linked_object_type, linked_object_id: body.linked_object_id,
     });
     if (missing) return missing;
     const res = await createEscalatedException({
       identity,
-      jurisdictionId: String(body.jurisdiction_id ?? ""),
       exceptionType: String(body.exception_type ?? ""),
       severityLevel: body.severity_level,
       linkedObjectType: String(body.linked_object_type ?? ""),
       linkedObjectId: String(body.linked_object_id ?? ""),
-      description: String(body.description ?? ""),
       ...(body.assigned_to_role ? { assignedToRole: String(body.assigned_to_role) } : {}),
     });
     return toJsonResponse(res);

@@ -47,6 +47,11 @@ const PLATFORM_CLIENTS = new Set([
   // (DOCUMENT_VAULT_SERVICE_URL, default http://document-vault-svc:8094): a
   // platform service, not a bank.
   "internal/documentvault/client.go",
+  // banking-connector-svc reads a currency's ISO 4217 minor units from
+  // currency-registry-svc (CURRENCY_REGISTRY_URL, default
+  // http://currency-registry-svc:8172) to validate statements (BR-01b): a
+  // platform service, not a bank.
+  "internal/currency/client.go",
   "internal/tokenization/client.go",
 ]);
 const OUTBOUND = /http\.NewRequest|NewRequestWithContext|http\.(Get|Post)\(|\.Do\(req/;

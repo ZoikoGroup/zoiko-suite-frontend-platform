@@ -100,14 +100,13 @@ const DEFAULTS = {
   exceptionEscalation:        "http://127.0.0.1:8205",  // exception-escalation-svc
 
   // ── BLOCK 8 · Intelligence & Reporting ──────────────────────────────────
-  anomalyDetection:           "http://127.0.0.1:8153",  // anomaly-detection-svc
-  forecasting:                "http://127.0.0.1:8191",  // forecasting-svc (compose host 8191 -> container 8135; host 8135 is vendor-due-diligence-svc)
-  complianceRiskScoring:      "http://127.0.0.1:8177",  // compliance-risk-scoring-svc
-  // Host 8193 -> container 8137 in the backend compose; host 8137 is access-control-svc's.
-  reconciliationIntel:        "http://127.0.0.1:8193",  // reconciliation-intelligence-svc
-  reportingOrchestration:     "http://127.0.0.1:8194",  // reporting-orchestration-svc (compose host port; container 8138)
-  decisionSupport:            "http://127.0.0.1:8154",  // decision-support-svc
-  migrationIntegrity:         "http://127.0.0.1:8195",  // migration-integrity-svc (compose host port; container 8139, since 8139 is performance-review-svc)
+  anomalyDetection:           "http://127.0.0.1:8190",  // anomaly-detection-svc
+  forecasting:                "http://127.0.0.1:8191",  // forecasting-svc
+  complianceRiskScoring:      "http://127.0.0.1:8192",  // compliance-risk-scoring-svc
+  reconciliationIntel:        "http://127.0.0.1:8196",  // reconciliation-intelligence-svc
+  reportingOrchestration:     "http://127.0.0.1:8194",  // reporting-orchestration-svc
+  decisionSupport:            "http://127.0.0.1:8197",  // decision-support-svc
+  migrationIntegrity:         "http://127.0.0.1:8195",  // migration-integrity-svc
 
   // ── BLOCK 9 · Security & Trust ──────────────────────────────────────────
   mtlsManagement:             "http://127.0.0.1:8140",  // mtls-management-svc
@@ -133,7 +132,7 @@ const DEFAULTS = {
   // ── Integration & Intelligence Aliases ──────────────────────────────────
   connectivityApiBridge:      "http://127.0.0.1:8144",  // connectivity-api-bridge-svc
   esignatureIntegration:      "http://127.0.0.1:8200",  // esignature-integration-svc
-  reconciliationIntelligence: "http://127.0.0.1:8193",  // reconciliation-intelligence-svc
+  reconciliationIntelligence: "http://127.0.0.1:8196",  // reconciliation-intelligence-svc
 
   // ── Additional Domain Services ──────────────────────────────────────────
   // jurisdiction-rules-svc, notification-svc, search-indexer-svc and
