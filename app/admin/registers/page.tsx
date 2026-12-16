@@ -18,6 +18,8 @@ import {
   PermitsTable,
 } from "@/components/admin/registers/tables";
 import { CommandPanel } from "@/components/admin/registers/CommandPanel";
+import { RegisterFeedGapsView } from "@/components/admin/registers/RegisterFeedGaps";
+import { listRegisterFeedGaps } from "@/lib/api/register-feed";
 import { IPEncumbranceRegister, OPS_TABS, OpsTab, isOpsTab } from "@/components/admin/registers/OpsTab";
 import { OfficerDrawer, RecordDrawer } from "@/components/admin/registers/RecordDrawer";
 import { COMMAND_BY_KEY } from "@/lib/register-commands";
@@ -130,7 +132,7 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
   // so an ops tab does not pay for the ownership and calendar registers it never draws.
   const onOwnership = tab === "ownership";
   const onCalendar = tab === "calendar";
-  const [cap, owners, boReview, officers, board, matters, ip, permits, overdue, upcoming, matterDl, ipDl, ipFees, conditions, permitLeads, ipLeads, officerLeads] = await Promise.all([
+  const [cap, owners, boReview, officers, board, matters, ip, permits, overdue, upcoming, matterDl, ipDl, ipFees, conditions, permitLeads, ipLeads, officerLeads, feedGaps] = await Promise.all([
     onOwnership ? getCapTable(identity, entity) : null,
     onOwnership ? listBeneficialOwners(identity, entity) : null,
     onOwnership ? reviewBeneficialOwners(identity, entity) : null,
@@ -148,6 +150,7 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
     onCalendar ? listPermitLeadProfiles(identity, entity) : null,
     onCalendar ? listIPLeadProfiles(identity, entity) : null,
     onCalendar ? listOfficerLeadProfiles(identity, entity) : null,
+    onCalendar ? listRegisterFeedGaps(identity, entity) : null,
   ]);
   const legalCalendar = matterDl && ipDl && ipFees && conditions ? buildLegalCalendar({ matters: matterDl, ip: ipDl, fees: ipFees, conditions, permits, ipAssets: ip, officers, today: new Date().toISOString().slice(0, 10) }) : null;
 
@@ -309,6 +312,12 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
                 <Gavel className="h-4 w-4" /> Matter, IP, permit and officer dates
               </h3>
               <LegalDeadlinesView calendar={legalCalendar} hrefFor={(t, id) => href(entity, t, id)} />
+            </div>
+            <div>
+              <h3 className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-navy-950 dark:text-slate-100">
+                <ShieldAlert className="h-4 w-4" /> Register dates with no certified deadline
+              </h3>
+              <RegisterFeedGapsView gaps={feedGaps} />
             </div>
             <div>
               <h3 className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-navy-950 dark:text-slate-100">

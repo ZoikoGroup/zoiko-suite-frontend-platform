@@ -20,6 +20,7 @@ import type {
   OfficerAppointment,
   Permit,
 } from "@/lib/api/legal-registers";
+import { jurisdictionCheckText } from "@/lib/api/legal-registers";
 
 type Tone = "success" | "warning" | "danger" | "neutral" | "info";
 
@@ -362,7 +363,7 @@ function leadLine(r: ApiResult<LeadProfiles>, pick: (p: LeadProfile) => number |
   return (
     <span>
       {r.data.profiles
-        .map((p) => `${pick(p)} days${p.jurisdiction_id ? ` for ${p.jurisdiction_id === "*" ? "every jurisdiction" : p.jurisdiction_id}` : ""} (v${p.version}, set by ${p.set_by} on ${fmtDate(p.set_at.slice(0, 10))})`)
+        .map((p) => `${pick(p)} days${p.jurisdiction_id ? ` for ${p.jurisdiction_id === "*" ? "every jurisdiction" : `${p.jurisdiction_id} (${jurisdictionCheckText(p.jurisdiction_check).toLowerCase()})`}` : ""} (v${p.version}, set by ${p.set_by} on ${fmtDate(p.set_at.slice(0, 10))})`)
         .join("; ")}
     </span>
   );

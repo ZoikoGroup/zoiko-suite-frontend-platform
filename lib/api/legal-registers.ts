@@ -263,7 +263,7 @@ export function getPermitSummary(identity: Identity, entityId: string): Promise<
 export type LeadProfile = {
   profile_id: string;
   legal_entity_id: string;
-  /** Permits and IP only: a jurisdiction code, or "*" for the whole entity. Carried as given (jurisdiction_check NOT_CHECKED). */
+  /** Permits and IP only: a jurisdiction code, or "*" for the whole entity. Its jurisdiction_check says whether jurisdiction-rules-svc knows the code. */
   jurisdiction_id?: string;
   jurisdiction_check?: string;
   version: number;
@@ -348,6 +348,24 @@ const eventItem = (r: Rec): SubItem => ({ id: s(r.event_id), title: s(r.event_ty
 const words = (v: string): string => v.toLowerCase().replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 const day10 = (v: unknown): string => s(v).slice(0, 10);
 
+/** What jurisdiction-rules-svc said about a code the register stores. Only its own confirmation reads as known: an unknown, retired or ambiguous code is saved and shown as such, and a code nobody asked about stays "Not checked". */
+export function jurisdictionCheckText(v: unknown): string {
+  switch (s(v)) {
+    case "VERIFIED":
+      return "Known to the jurisdiction registry";
+    case "UNKNOWN_TO_RULES_SERVICE":
+      return "Not known to the jurisdiction registry";
+    case "RETIRED":
+      return "Retired in the jurisdiction registry";
+    case "AMBIGUOUS":
+      return "Ambiguous in the jurisdiction registry";
+    case "NOT_APPLICABLE":
+      return "Whole entity";
+    default:
+      return "Not checked";
+  }
+}
+
 /** What the office has not been asked. Every one of these is stated, never dropped, so a recorded fact is not read as a verified one. */
 const NOT_CHECKED = "Not checked";
 
@@ -363,7 +381,7 @@ export function ipFacts(a: Rec): [string, string][] {
     ["Expires", s(a.expires_on) || "—"],
     ["Expiry basis", basis === "DATE_ONLY" ? "Calculated from the expiry date; not the office's own finding" : basis === "" ? "—" : words(basis)],
     ["Owner", owner ? `${s(owner.owner_name)} (${s(owner.source) === "LEGAL_ENTITY_DEFAULT" ? "the owning legal entity; no change of owner recorded" : `recorded${owner.since ? ` since ${s(owner.since)}` : ""}`})` : "—"],
-    ["Priority", s(a.priority_date) ? `${s(a.priority_date)}, ${s(a.priority_country)}, application ${s(a.priority_application_no)}${s(a.priority_period_check) ? " (period not checked)" : ""}` : "None recorded"],
+    ["Priority", s(a.priority_date) ? `${s(a.priority_date)}, ${s(a.priority_country)}, application ${s(a.priority_application_no)}${s(a.priority_period_check) ? " (period not checked)" : ""} (country: ${jurisdictionCheckText(a.priority_country_check).toLowerCase()})` : "None recorded"],
     ["Ownership changes", s(a.ownership_changes) || "0"],
     ["Active classes", s(a.active_classes) || "0"],
     ["Territories", s(a.territories) || "0"],
@@ -394,7 +412,7 @@ const territoryItem = (r: Rec): SubItem => ({
   title: s(r.territory),
   status: s(r.status),
   actionable: !TERRITORY_FINAL.includes(s(r.status)),
-  lines: join(r.status_on && `since ${day10(r.status_on)}`, r.reference_no && `no. ${s(r.reference_no)}`, `Territory code: ${NOT_CHECKED}`),
+  lines: join(r.status_on && `since ${day10(r.status_on)}`, r.reference_no && `no. ${s(r.reference_no)}`, `Territory code: ${jurisdictionCheckText(r.code_check)}`),
 });
 
 const encumbranceItem = (r: Rec): SubItem => ({
@@ -466,7 +484,7 @@ export async function getRecordDetail(identity: Identity, kind: RecordKind, id: 
     ok: true,
     data: {
       kind, id, title: s(p.title), status: s(p.effective_status) || s(p.status),
-      facts: [["Type", s(p.permit_type)], ["Authority", s(p.authority)], ["Jurisdiction", s(p.jurisdiction_id)], ["Permit no.", s(p.permit_no) || "—"], ["Expires", s(p.expires_on) || "—"], ["Authority check", "Not verified"]],
+      facts: [["Type", s(p.permit_type)], ["Authority", s(p.authority)], ["Jurisdiction", `${s(p.jurisdiction_id)} (${jurisdictionCheckText(p.jurisdiction_check).toLowerCase()})`], ["Permit no.", s(p.permit_no) || "—"], ["Expires", s(p.expires_on) || "—"], ["Authority check", "Not verified"]],
       sections: [
         section("Scope", scope, (r) => ({ id: s(r.scope_id), title: `${s(r.kind).toLowerCase()}: ${s(r.value)}`, status: s(r.effective_status), actionable: !r.ended_on, lines: join(r.detail, r.ended_on && `ended ${s(r.ended_on)}: ${s(r.end_reason)}`, "As stated, not checked with the authority") }), "permit_scope_end"),
         section("Conditions", conditions, (r) => ({ id: s(r.condition_id), title: s(r.description), status: s(r.effective_status), actionable: s(r.status) !== "MET", lines: join(r.due_date ? `due ${s(r.due_date)}` : "standing", r.met_on && `met ${s(r.met_on)}`) }), "permit_condition_meet"),

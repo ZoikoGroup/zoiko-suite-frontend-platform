@@ -430,6 +430,7 @@ export async function getOpsDetail(identity: Identity, kind: OpsKind, id: string
       const c = (d.record ?? {}) as Rec;
       const events = Array.isArray(d.events) ? (d.events as Rec[]) : [];
       const filings = Array.isArray(d.filings) ? (d.filings as Rec[]) : [];
+      const checks = Array.isArray(d.checks) ? (d.checks as Rec[]) : [];
       return {
         ok: true,
         data: {
@@ -438,6 +439,7 @@ export async function getOpsDetail(identity: Identity, kind: OpsKind, id: string
           sections: [
             { label: "Particulars", items: particularItems(c.particulars) },
             { label: "Filing attempts (receipts, none verified)", items: filings.map(filingItem) },
+            { label: "Checks made (document vault and legal holds)", items: checks.map(checkItem) },
             { label: "History", items: events.map((x) => ({ id: s(x.event_id), title: words(s(x.event_type)), lines: join(`${day(x.occurred_at)} by ${s(x.actor_id)}`) })) },
           ],
         },
@@ -505,6 +507,25 @@ const filingItem = (f: Rec): OpsItem => ({
   lines: join(day(f.occurred_on), f.registry_ref && `registry reference ${s(f.registry_ref)}`, f.reason && `reason: ${s(f.reason)}`, `recorded by ${s(f.recorded_by)}`),
 });
 
+/** One check result as the record carries it: the answer, why it could not be had, and when. Nothing made up when none was run. */
+const checkLine = (result: unknown, reason: unknown, at: unknown): string =>
+  `${s(result) || "NOT_CHECKED"}${s(reason) ? ` (${words(s(reason)).toLowerCase()})` : ""}${s(at) ? `, ${day(at)}` : ""}`;
+
+/** A check that was run against a record: what it asked, what the owning service said, and who triggered it. */
+export const checkItem = (c: Rec): OpsItem => {
+  const d = (c.detail ?? {}) as Rec;
+  return {
+    id: s(c.check_id),
+    title: `${words(s(c.check_kind))}: ${s(c.result)}`,
+    lines: join(
+      s(c.reason) && `could not be checked: ${words(s(c.reason)).toLowerCase()}`,
+      s(d.legal_hold_id) && `hold ${s(d.legal_hold_id)}${s(d.authority) ? ` (${s(d.authority)})` : ""}`,
+      s(d.vault_content_hash) && `vault content hash ${s(d.vault_content_hash)}`,
+      `${day(c.checked_at)} on ${words(s(c.trigger_action)).toLowerCase()} by ${s(c.checked_by)}`,
+    ),
+  };
+};
+
 /** The facts of a corporate record, with what has not been checked stated as the service gave it. */
 export function recordFacts(c: Rec, registryAdapter: string): [string, string][] {
   return [
@@ -522,8 +543,8 @@ export function recordFacts(c: Rec, registryAdapter: string): [string, string][]
     ["Approved by", s(c.approved_by) || "Not approved"],
     ...(s(c.withdrawn_reason) ? ([["Withdrawn because", s(c.withdrawn_reason)]] as [string, string][]) : []),
     ["Entity identity", s(c.entity_identity) || "UNVERIFIED"],
-    ["Document check", s(c.document_check) || "NOT_CHECKED"],
-    ["Legal hold", s(c.legal_hold) || "NOT_CHECKED"],
+    ["Document check", checkLine(c.document_check, c.document_check_reason, c.document_checked_at)],
+    ["Legal hold", checkLine(c.legal_hold, c.legal_hold_reason, c.legal_hold_checked_at)],
     ["Registry adapter", registryAdapter || "NOT_CONNECTED"],
   ];
 }
@@ -557,13 +578,13 @@ export async function getRecordsAsOf(identity: Identity, entityId: string, asOf:
   };
 }
 
-export type DigestResult = { result: string; document_check: string; stored_digest: string };
+export type DigestResult = { result: string; document_check: string; document_check_reason: string; vault_content_hash: string; stored_digest: string };
 
-/** Compares a digest you computed with the stored one. The service never reads the document. */
+/** Compares a digest you computed with the stored one and, when the record cites a vault document, with the vault's own hash. The service never reads the document. */
 export async function verifyRecordDigest(identity: Identity, recordId: string, digest: string): Promise<ApiResult<DigestResult>> {
   const r = await apiGet<Rec>("corporateActions", `/v1/corporate-records/${enc(recordId)}/verify-digest`, { identity, query: { digest } });
   if (!r.ok) return r;
-  return { ok: true, data: { result: s(r.data.result), document_check: s(r.data.document_check) || "NOT_CHECKED", stored_digest: s(r.data.stored_digest) } };
+  return { ok: true, data: { result: s(r.data.result), document_check: s(r.data.document_check) || "NOT_CHECKED", document_check_reason: s(r.data.document_check_reason), vault_content_hash: s(r.data.vault_content_hash), stored_digest: s(r.data.stored_digest) } };
 }
 
 /** Encumbrances across the entity's IP assets. A row opens its asset. */

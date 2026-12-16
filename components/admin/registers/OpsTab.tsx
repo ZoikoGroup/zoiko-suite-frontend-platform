@@ -207,7 +207,11 @@ async function DigestCheck({ identity, entity, recordId, digest }: { identity: I
       {result && (result.ok ? (
         <p className={`mt-2 text-[12.5px] font-medium ${tone[result.data.result] ?? ""}`}>
           {result.data.result === "MATCH" ? "The digests match." : result.data.result === "MISMATCH" ? "The digests do not match." : "No digest is stored on this record, so there is nothing to compare."}
-          <span className="ml-1 font-normal text-slate-500">The document itself was not read (document check: {result.data.document_check}).</span>
+          <span className="ml-1 font-normal text-slate-500">
+            This service did not read the document. Vault comparison: {result.data.document_check}
+            {result.data.document_check_reason ? ` (${result.data.document_check_reason.toLowerCase().replace(/_/g, " ")})` : ""}
+            {result.data.vault_content_hash ? `, vault hash ${result.data.vault_content_hash}` : ""}.
+          </span>
         </p>
       ) : <p className="mt-2 text-[12.5px] text-amber-900 dark:text-amber-200">Could not be compared. {explainRegisterError(result.error.message)}</p>)}
     </section>
