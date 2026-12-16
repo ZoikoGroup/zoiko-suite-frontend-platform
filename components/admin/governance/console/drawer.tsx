@@ -30,7 +30,8 @@ import { person } from "@/lib/directory";
 import type { LegalEntity } from "@/lib/api/tenants";
 import { decisionTitle, splitRuleBasis, statusView, type GovernanceDecision } from "@/lib/api/governance";
 import { BASE, entityName, href, type DecisionDetail, type Query } from "./data";
-import { PriorityMark, StatusBadge } from "./register";
+import { jurisdictionName, whoOf, type DecisionWho } from "./who";
+import { PriorityMark } from "./register";
 import { EvaluationFacts } from "./EvaluationFacts";
 
 /** Label (with its icon) in the first column, the value left-aligned in the
@@ -45,23 +46,6 @@ function Fact({ icon, label, children }: { icon: ReactNode; label: string; child
       <dd className="min-w-0 wrap-break-word text-[12px] font-medium text-navy-950 dark:text-slate-100">{children}</dd>
     </div>
   );
-}
-
-const REGIONS = new Intl.DisplayNames(["en"], { type: "region" });
-
-/** "UK" → "United Kingdom", "EU" → "European Union"; anything that is not a
- *  two-letter region ("Global", "US-CA") is shown as recorded. */
-function jurisdictionName(code?: string | null): string {
-  const c = (code ?? "").trim();
-  if (!c) return "—";
-  const iso = c.toUpperCase() === "UK" ? "GB" : c.toUpperCase();
-  if (!/^[A-Z]{2}$/.test(iso)) return c;
-  try {
-    const name = REGIONS.of(iso);
-    return name && name !== iso ? name : c;
-  } catch {
-    return c;
-  }
 }
 
 /** Tag chips cycle through four tints, as in the mock; the tint carries no meaning. */
@@ -166,17 +150,29 @@ function Check({ ok, yes, no }: { ok: boolean; yes: string; no: string }) {
   );
 }
 
-function DecisionLink({ d, query }: { d: GovernanceDecision; query: Query }) {
+/** A related decision as one read-only line: only its reference is a link
+ *  (to open that record); the outcome is a word, not a badge, so nothing in
+ *  this pane looks like an action to take (walkthrough, 16 Dec 2026). */
+function RelatedLine({ d, query }: { d: GovernanceDecision; query: Query }) {
   return (
-    <Link href={href(query, { id: d.decision_id, pane: undefined, drawer: undefined })} scroll={false}
-      className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2 hover:border-navy-200 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800/40">
-      <span className="min-w-0">
-        <span className="block font-mono text-[11.5px] font-semibold text-navy-600 dark:text-navy-300">{d.display_ref}</span>
-        <span className="block truncate text-[12px] text-navy-950 dark:text-slate-200">{decisionTitle(d)}</span>
-        <span className="block text-[11px] text-slate-500">{formatDateTime(d.decided_at)} · {person(d.actor_id).name}</span>
-      </span>
-      <StatusBadge decision={d} />
-    </Link>
+    <p className="text-[12px] leading-relaxed text-slate-600 dark:text-slate-300">
+      <Link href={href(query, { id: d.decision_id, pane: undefined, drawer: undefined })} scroll={false}
+        title="Open this record" className="font-mono text-[11.5px] font-semibold text-navy-600 underline underline-offset-2 hover:text-navy-800 dark:text-navy-300">
+        {d.display_ref}
+      </Link>
+      {" · "}{decisionTitle(d)}{" · "}<span className="font-medium text-navy-950 dark:text-slate-100">{statusView(d).label}</span>
+      {" · "}{formatDateTime(d.decided_at)}{" · "}{whoOf(d).label}
+    </p>
+  );
+}
+
+/** The person first, then the service that recorded it, small. */
+export function WhoCell({ who, title }: { who: DecisionWho; title?: string }) {
+  return (
+    <span className="leading-tight" title={title}>
+      <span className="block">{who.person ? who.person.name : who.service}</span>
+      {who.person && who.service && <span className="block text-[10.5px] text-slate-500 dark:text-slate-400">via {who.service}</span>}
+    </span>
   );
 }
 
@@ -184,7 +180,7 @@ type TrailItem = { at: string; title: string; detail?: string; tone?: "ok" | "wa
 
 function trail(d: GovernanceDecision, detail: DecisionDetail): TrailItem[] {
   const items: TrailItem[] = [
-    { at: d.decided_at, title: `Decided: ${statusView(d).label}`, detail: `by ${person(d.actor_id).name} — basis ${d.rule_basis}` },
+    { at: d.decided_at, title: `Decided: ${statusView(d).label}`, detail: `by ${whoOf(d).label} — basis ${d.rule_basis}` },
     { at: d.recorded_at, title: `Recorded in the ledger as ${d.display_ref}`, detail: `chain position #${d.chain_seq}`, tone: "ok" },
   ];
   for (const e of detail.evidence.data?.events ?? []) {
@@ -236,15 +232,17 @@ export function DecisionDrawer({
   }
 
   const items = trail(d, detail);
-  const pane = ["details", "approvals", "evidence", "audit"].includes(query.pane ?? "") ? query.pane! : "details";
+  // "approvals" was this pane's name until 16 Dec 2026: old links still open it.
+  const asked = query.pane === "approvals" ? "related" : query.pane;
+  const pane = ["details", "related", "evidence", "audit"].includes(asked ?? "") ? asked! : "details";
   const panes = [
     { key: "details", label: "Details" },
-    { key: "approvals", label: "Approvals", count: d.follow_up_count || undefined },
+    { key: "related", label: "Related decisions", count: d.follow_up_count || undefined },
     { key: "evidence", label: "Evidence" },
     { key: "audit", label: "Audit Trail", count: items.length },
   ].map((p) => ({ ...p, href: href(query, { id: d.decision_id, drawer: undefined, pane: p.key === "details" ? undefined : p.key }) }));
   const status = statusView(d);
-  const owner = person(d.actor_id);
+  const who = whoOf(d);
   const basis = splitRuleBasis(d.rule_basis);
   const ev = detail.evidence.data;
   return (
@@ -284,7 +282,7 @@ export function DecisionDrawer({
           <Fact icon={<Signal className="h-3.5 w-3.5" />} label="Priority"><PriorityMark priority={d.priority} /></Fact>
           <Fact icon={<CalendarClock className="h-3.5 w-3.5" />} label="Decision Date">{formatDateTime(d.decided_at)}</Fact>
           <Fact icon={<UserRound className="h-3.5 w-3.5" />} label="Decision Owner">
-            <span title={d.actor_id}>{owner.known ? owner.name : d.actor_id}</span>
+            <WhoCell who={who} title={who.person ? `${who.person.principalId}${who.service ? ` (recorded by ${who.service})` : ""}` : d.actor_id} />
           </Fact>
           <Fact icon={<FileText className="h-3.5 w-3.5" />} label="Related Obligation">
             {d.related_obligation_id ? <span className="text-navy-600 dark:text-navy-300">{d.related_obligation_id}</span> : "—"}
@@ -308,12 +306,12 @@ export function DecisionDrawer({
         </dl>
       )}
 
-      {pane === "approvals" && (
+      {pane === "related" && (
         <div className="space-y-4 pt-1">
           <section>
             <h3 className="mb-2 text-[11.5px] font-semibold uppercase tracking-wide text-slate-500">Follows up</h3>
             {detail.causedBy ? (
-              <DecisionLink d={detail.causedBy} query={query} />
+              <RelatedLine d={detail.causedBy} query={query} />
             ) : d.causation_id ? (
               <p className="text-[12px] text-slate-500">Caused by <Mono>{d.causation_id}</Mono> (not a decision in this ledger).</p>
             ) : (
@@ -327,7 +325,7 @@ export function DecisionDrawer({
             ) : detail.followUps.data?.records.length ? (
               <div className="space-y-2">
                 {detail.followUps.data.records.map((f) => (
-                  <DecisionLink key={f.decision_id} d={f} query={query} />
+                  <RelatedLine key={f.decision_id} d={f} query={query} />
                 ))}
               </div>
             ) : (

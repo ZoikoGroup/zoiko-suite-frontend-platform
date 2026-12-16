@@ -12,6 +12,7 @@ import type { DecisionSummary, EvidencePackage, ReplayManifest } from "@/lib/api
 import { BASE, href, type Query } from "./data";
 import { VerifyChainDialog, VerifyPackageDialog } from "./forms";
 import { Pager, PastTheEnd } from "./register";
+import { DownloadButton } from "@/components/admin/console/DownloadButton";
 
 const TH = "whitespace-nowrap px-3 py-2.5 text-left text-[11.5px] font-semibold text-slate-500 first:pl-5 dark:text-slate-400";
 const TD = "px-3 py-3 text-slate-600 first:pl-5 dark:text-slate-300";
@@ -132,15 +133,16 @@ export function EvidenceTab({
           <p className="max-w-2xl text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300">
             Every decision is hash-linked to the one before it by the database the moment it is stored. A sealed package commits to
             the chain with an RFC 6962 Merkle root, so re-verifying it later proves no sealed decision was changed — even by
-            someone able to rewrite the database. The ledger seals itself every hour; nobody seals or edits it by hand.
+            someone able to rewrite the database. The ledger seals itself every hour, and an authorized person can also seal on demand through the service; nobody can edit a sealed decision.
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <VerifyChainDialog />
-            <a href={`${BASE}/evidence-bundle`}
+            <DownloadButton href={`${BASE}/evidence-bundle`}
+              refusedText="You do not hold the permission to export the evidence bundle. Ask an administrator for the governance role."
               className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-navy-900 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white">
               <Download className="h-4 w-4" />
               Export Evidence
-            </a>
+            </DownloadButton>
           </div>
         </div>
         <dl className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -155,7 +157,7 @@ export function EvidenceTab({
         </dl>
       </div>
       {packages.length === 0 ? (
-        <Empty>No package has been sealed yet. Seal one to anchor the chain as it stands.</Empty>
+        <Empty>No package has been sealed yet. The ledger seals itself within the hour once it holds a decision.</Empty>
       ) : (
         <div className="overflow-x-auto scrollbar-thin">
           <table className="min-w-full text-[12.5px]">

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Form from "next/form";
-import { CalendarDays, Upload } from "lucide-react";
+import { CalendarDays, Lock, Upload } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/admin/shared";
 import { ControlsFooter, RegisterBody, RegisterCard } from "@/components/admin/console";
@@ -25,6 +25,7 @@ import { GovernanceKpis, GovernancePanels } from "@/components/admin/governance/
 import { DecisionTable, DecisionToolbar, Pager, PastTheEnd } from "@/components/admin/governance/console/register";
 import { DecisionDrawer } from "@/components/admin/governance/console/drawer";
 import { EvidenceTab, PackageDrawer, ReplaysTab } from "@/components/admin/governance/console/ledger";
+import { DownloadButton } from "@/components/admin/console/DownloadButton";
 
 export const metadata: Metadata = { title: "Governance Log | Zoiko Suite" };
 
@@ -78,6 +79,25 @@ export default async function GovernancePage({
   const { page, size } = pageOf(query);
   const data = await loadGovernance(identity, query);
 
+  // Refused: one card, and no further ledger reads (each would be recorded as
+  // another refusal; walkthrough, 16 Dec 2026).
+  if (data.denied) {
+    return (
+      <div className="space-y-5">
+        <PageHeader title="Governance Log" description="The record of every governance decision made across the platform." />
+        <div className="flex items-start gap-3 rounded-xl border border-slate-200 bg-white px-5 py-4 dark:border-slate-800 dark:bg-slate-900">
+          <Lock aria-hidden className="mt-0.5 h-5 w-5 shrink-0 text-slate-400" />
+          <div>
+            <p className="text-[14px] font-semibold text-navy-950 dark:text-slate-100">You don&apos;t have access to the Governance Log</p>
+            <p className="mt-1 text-[13px] text-slate-600 dark:text-slate-300">
+              {explainDecisionError(data.summary.error!)} This attempt has been recorded.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // The v2.0 mock opens with the first row in the drawer. A reader who
   // closed it (?drawer=closed) keeps it closed until they pick a row.
   const firstRow = data.decisions?.data?.records[0];
@@ -112,13 +132,14 @@ export default async function GovernancePage({
         actions={
           <>
             <PeriodSelect query={query} />
-            <a
+            <DownloadButton
               href={`${BASE}/export?${exportParams.toString()}`}
+              refusedText="You do not hold the permission to export the Governance Log. Ask an administrator for the governance role."
               className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-navy-900 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <Upload className="h-4 w-4" />
               Export
-            </a>
+            </DownloadButton>
           </>
         }
       />
@@ -146,7 +167,7 @@ export default async function GovernancePage({
           href: href({ days: query.days }, { tab: t.key === "decisions" ? undefined : t.key }),
         }))}
       >
-        {tab === "decisions" && <DecisionToolbar query={query} summary={summary} entities={entityList} />}
+        {tab === "decisions" && <DecisionToolbar query={query} summary={summary} entities={entityList} total={data.decisions?.data?.total_count} />}
         {tab === "decisions" &&
           (data.decisions?.error ? (
             <div className="p-5">

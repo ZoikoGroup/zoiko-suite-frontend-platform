@@ -7,12 +7,14 @@ import type { ReactNode } from "react";
 import { ArrowDown, ArrowRight, ArrowUp, ChevronLeft, ChevronRight, ChevronsUp, Minus, MoreHorizontal, Search, SlidersHorizontal } from "lucide-react";
 import { Badge } from "@/components/ui";
 import { FilterSelect } from "@/components/admin/console/FilterSelect";
+import { LiveSearchInput } from "@/components/admin/console/LiveSearchInput";
 import { cn } from "@/lib/utils";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { directory, person } from "@/lib/directory";
 import type { LegalEntity } from "@/lib/api/tenants";
 import { decisionTitle, statusView, type DecisionSummary, type GovernanceDecision, type Priority } from "@/lib/api/governance";
 import { BASE, PAGE_SIZES, entityName, href, isFiltered, type Query } from "./data";
+import { whoOf } from "./who";
 import { DateRange } from "./DateRange";
 
 const INPUT =
@@ -27,10 +29,13 @@ export function DecisionToolbar({
   query,
   summary,
   entities,
+  total,
 }: {
   query: Query;
   summary: DecisionSummary | null;
   entities: LegalEntity[];
+  /** Decisions matching the current filters, read out after a live search. */
+  total?: number;
 }) {
   const domains = summary?.facets.domains ?? [];
   const jurisdictions = summary?.facets.jurisdictions ?? [];
@@ -39,8 +44,11 @@ export function DecisionToolbar({
   // the URL without a full reload (Clear filters, a KPI card, a panel bar)
   // keeps this form mounted, so every box would go on showing — and the next
   // change would resend — its old value. Keying the form on the URL's filters
-  // remounts it whenever they change, so the boxes always show the URL.
-  const formKey = [...TOOLBAR_KEYS].map((k) => query[k] ?? "").join("\u001f");
+  // remounts it whenever they change, so the boxes always show the URL. The
+  // search (q) is left out: it searches as the person types, and a remount on
+  // every result would take the cursor out of the box mid-word. The live box
+  // shows a q changed from outside on its own.
+  const formKey = TOOLBAR_KEYS.filter((k) => k !== "q").map((k) => query[k] ?? "").join("\u001f");
   // Suggestions for the Decision owner box: the people the console knows (by
   // name, which the box turns into their ID) and the services that recorded
   // the most decisions in the period.
@@ -57,14 +65,13 @@ export function DecisionToolbar({
         <label className="relative min-w-56 flex-1 lg:min-w-0">
           <span className="sr-only">Search decisions</span>
           <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            type="search"
+          <LiveSearchInput
             name="q"
             defaultValue={query.q ?? ""}
             maxLength={200}
             placeholder="Search decisions…"
             title="Search decisions, references, entities, or users"
-            autoComplete="off"
+            announce={total === undefined ? undefined : `${total.toLocaleString()} ${total === 1 ? "decision" : "decisions"} found`}
             className={cn(INPUT, "pl-9")}
           />
         </label>
@@ -219,7 +226,7 @@ export function DecisionTable({
           {rows.map((d) => {
             const open = href(query, { id: d.decision_id, pane: undefined, drawer: undefined });
             const selected = selectedId === d.decision_id;
-            const who = person(d.actor_id);
+            const who = whoOf(d);
             return (
               <tr key={d.decision_id} data-selected={selected || undefined}
                 className={cn("align-middle transition-colors", selected ? "bg-navy-50/60 dark:bg-navy-500/10" : "hover:bg-slate-50/70 dark:hover:bg-slate-800/30")}>
@@ -252,8 +259,10 @@ export function DecisionTable({
                   {formatDate(d.decided_at)}
                 </td>
                 <td className="whitespace-nowrap px-1.5 py-2.5 text-slate-600 dark:text-slate-300">{d.jurisdiction_context || "—"}</td>
-                <td className="max-w-24 truncate whitespace-nowrap px-1.5 py-2.5 text-slate-600 dark:text-slate-300" title={who.known ? who.name : d.actor_id}>
-                  {who.known ? shortName(who.name) : who.name === "System" ? d.actor_id : who.name}
+                {/* The person first (by name), then the service that recorded it. */}
+                <td className="max-w-28 px-1.5 py-2.5 text-slate-600 dark:text-slate-300" title={who.label}>
+                  <span className="block truncate whitespace-nowrap">{who.person ? (who.person.known ? shortName(who.person.name) : who.person.name) : who.service}</span>
+                  {who.person && who.service && <span className="block truncate whitespace-nowrap text-[10.5px] text-slate-500 dark:text-slate-400">via {who.service}</span>}
                 </td>
                 <td className="pr-2 text-right">
                   <Link href={open} scroll={false} aria-label={`Open ${d.display_ref}`}

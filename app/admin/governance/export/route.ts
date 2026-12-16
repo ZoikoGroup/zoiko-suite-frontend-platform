@@ -9,6 +9,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE, decodeSession, toIdentity } from "@/lib/auth";
 import { decisionTitle, listDecisionRecords, statusView, type DecisionFilters, type GovernanceDecision } from "@/lib/api/governance";
 import { filtersOf } from "@/components/admin/governance/console/data";
+import { whoOf } from "@/components/admin/governance/console/who";
 
 const EXPORT_CAP = 10_000;
 const PAGE = 200;
@@ -33,6 +34,10 @@ const COLUMNS: [string, (d: GovernanceDecision) => unknown][] = [
   ["Decided at", (d) => d.decided_at],
   ["Recorded at", (d) => d.recorded_at],
   ["Decision owner", (d) => d.actor_id],
+  // The person the decision was by or for (16 Dec 2026): a service writes as
+  // itself and names the person in its evaluation context.
+  ["Person", (d) => whoOf(d).person?.name],
+  ["Person ID", (d) => whoOf(d).person?.principalId],
   ["Action type", (d) => d.action_type],
   ["Rule basis", (d) => d.rule_basis],
   ["Policy version", (d) => d.policy_version_id],

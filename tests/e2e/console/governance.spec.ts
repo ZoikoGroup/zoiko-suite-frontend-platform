@@ -177,9 +177,12 @@ test.describe("Governance Log console (read-only, D-DL-2)", () => {
     await page.goto(`/admin/governance?q=${encodeURIComponent(approvalRef)}`);
     await expect(page.locator("table tbody tr").first()).toContainText("Approved");
 
-    await page.goto(`/admin/governance?id=${encodeURIComponent(String(path.policyDecision!.decision_id))}&pane=approvals`);
+    await page.goto(`/admin/governance?id=${encodeURIComponent(String(path.policyDecision!.decision_id))}&pane=related`);
     await expect(page.locator("aside").getByText("Follow-ups")).toBeVisible();
     await expect(page.locator("aside a", { hasText: approvalRef })).toBeVisible();
+    // Read-only record (16 Dec 2026): a related decision's outcome is a word,
+    // never part of a link, so nothing here reads as "approve".
+    await expect(page.locator("aside a", { hasText: "Approved" })).toHaveCount(0);
   });
 
   test("KPIs, the three panels and the register render from live data", async ({ authedPage: page }) => {
@@ -256,7 +259,7 @@ test.describe("Governance Log console (read-only, D-DL-2)", () => {
     await expect(tabs.locator("a")).toHaveCount(4);
     const { client, scroll } = await tabs.evaluate((n) => ({ client: n.clientWidth, scroll: n.scrollWidth }));
     expect(scroll, "no tab is cut off").toBeLessThanOrEqual(client);
-    await expect(tabs.locator("a", { hasText: "Approvals" })).toContainText("1");
+    await expect(tabs.locator("a", { hasText: "Related decisions" })).toContainText("1");
   });
 
   // How a decision was decided reads as facts, not as the raw JSON the
@@ -344,7 +347,7 @@ test.describe("Governance Log console (read-only, D-DL-2)", () => {
     await page.goto("/admin/governance");
     await expect(page.getByRole("button", { name: writes })).toHaveCount(0);
     await page.locator("table tbody tr td:first-child a").first().click();
-    for (const pane of ["Approvals", "Evidence"]) {
+    for (const pane of ["Related decisions", "Evidence"]) {
       await page.locator('nav[aria-label="Detail sections"] a', { hasText: pane }).click();
       await expect(page.getByRole("button", { name: writes })).toHaveCount(0);
     }

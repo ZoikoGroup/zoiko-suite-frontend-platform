@@ -161,14 +161,38 @@ export type GovernanceData = {
   packages: Read<{ records: EvidencePackage[]; total_count: number }>;
   entities: Map<string, LegalEntity>;
   detail: DecisionDetail | null;
+  /** The ledger refused this reader: the page shows one "no access" card. */
+  denied: boolean;
 };
 
-/** Every read one render needs, in parallel. */
+/** True for the ledger's "you may not read this" (not for an outage). */
+export function isDenied(error: ApiError | null | undefined): boolean {
+  const code = (error?.body as { code?: string } | undefined)?.code;
+  return error?.status === 403 && (code === undefined || code === "AUTHORIZATION_DENIED");
+}
+
+// Readers the ledger let in during the last 5 minutes (one server process).
+// Anyone else is asked once, by the summary read, before the rest: each
+// refused read is recorded as a refusal, and a page view should leave one,
+// not three (walkthrough, 16 Dec 2026).
+const ALLOWED_FOR_MS = 5 * 60_000;
+const allowedUntil = new Map<string, number>();
+
+/** Every read one render needs, in parallel once the reader is known. */
 export async function loadGovernance(identity: SessionIdentity, q: Query): Promise<GovernanceData> {
   const tab = tabOf(q);
   const { page, size } = pageOf(q);
+  const who = `${identity.tenantId}|${identity.principalId}`;
+  const summaryRead = getDecisionSummary({ days: daysOf(q) }, identity).then(settle);
+  if ((allowedUntil.get(who) ?? 0) <= Date.now()) {
+    const first = await summaryRead;
+    if (isDenied(first.error)) {
+      allowedUntil.delete(who);
+      return { summary: first, decisions: null, replays: null, packages: { data: null, error: first.error }, entities: new Map(), detail: null, denied: true };
+    }
+  }
   const [summary, decisions, replays, packages, entities, detail] = await Promise.all([
-    getDecisionSummary({ days: daysOf(q) }, identity).then(settle),
+    summaryRead,
     tab === "decisions" ? listDecisionRecords(filtersOf(q), identity).then(settle) : Promise.resolve(null),
     tab === "replays"
       ? listAllReplays({ limit: size, offset: (page - 1) * size, mismatches: q.mismatches === "true" }, identity).then(settle)
@@ -179,7 +203,8 @@ export async function loadGovernance(identity: SessionIdentity, q: Query): Promi
   ]);
   const byId = new Map<string, LegalEntity>();
   if (entities.ok) for (const e of entities.data) byId.set(e.legal_entity_id, e);
-  return { summary, decisions, replays, packages, entities: byId, detail };
+  if (summary.data) allowedUntil.set(who, Date.now() + ALLOWED_FOR_MS);
+  return { summary, decisions, replays, packages, entities: byId, detail, denied: false };
 }
 
 export async function loadDetail(id: string, identity: SessionIdentity): Promise<DecisionDetail> {
