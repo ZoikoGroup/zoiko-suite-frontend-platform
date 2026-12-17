@@ -346,6 +346,42 @@ function section(label: string, got: { rows: Rec[] } | { error: string }, map: (
 const evidenceItem = (r: Rec): SubItem => ({ id: s(r.evidence_id), title: s(r.document_ref), lines: join(r.description, "Link not verified against the vault") });
 const eventItem = (r: Rec): SubItem => ({ id: s(r.event_id), title: s(r.event_type).replace(/_/g, " ").toLowerCase(), lines: join(`${s(r.occurred_at).slice(0, 10)} by ${s(r.actor_id)}`) });
 
+// ── matter parties, workstreams and spend links ─────────────────────────────
+// The service's markers are shown as it gave them: a missing one is not read as checked.
+
+export const partyItem = (r: Rec): SubItem => ({
+  id: s(r.party_id),
+  title: s(r.display_name),
+  status: r.ended_on ? "ENDED" : undefined,
+  actionable: !r.ended_on,
+  lines: join(`${s(r.party_type)}, ${s(r.role)}`, r.party_ref && `ref ${s(r.party_ref)}`, `Identity: ${s(r.identity_verification) || "UNVERIFIED"}`, r.ended_on && `ended ${s(r.ended_on)}: ${s(r.end_reason)}`),
+});
+
+export const workstreamItem = (r: Rec): SubItem => {
+  const notes = Array.isArray(r.notes) ? (r.notes as Rec[]) : [];
+  const history = Array.isArray(r.history) ? (r.history as Rec[]) : [];
+  return {
+    id: s(r.workstream_id),
+    title: s(r.title),
+    status: s(r.status),
+    actionable: s(r.status) !== "COMPLETED" && s(r.status) !== "ABANDONED",
+    lines: join(
+      `owner ${s(r.owner_principal_id)}`,
+      r.strategy,
+      ...history.filter((h) => h.reason).map((h) => `${s(h.to_status)} on ${day10(h.changed_at)}: ${s(h.reason)}`),
+      ...notes.map((n) => `note ${day10(n.added_at)} by ${s(n.added_by)}: ${s(n.body)}`),
+    ),
+  };
+};
+
+export const spendItem = (r: Rec): SubItem => ({
+  id: s(r.link_id),
+  title: `${s(r.kind)} ${s(r.reference)}: ${s(r.amount)} ${s(r.currency)}`,
+  status: r.ended_at ? "ENDED" : undefined,
+  actionable: !r.ended_at,
+  lines: join(r.description, `Verification: ${s(r.verification) || "NOT_CHECKED"}`, r.ended_at && `ended ${day10(r.ended_at)}: ${s(r.end_reason)}`),
+});
+
 // ── IP model (priority, ownership, classes, territories, encumbrances) ─────────
 
 const words = (v: string): string => v.toLowerCase().replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
@@ -433,8 +469,8 @@ export async function getRecordDetail(identity: Identity, kind: RecordKind, id: 
     if (!head.ok) return head;
     const m = head.data;
     const base = `/v1/legal-matters/${e}`;
-    const [counsel, issues, deadlines, holds, evidence, events, access] = await Promise.all(
-      ["counsel", "issues", "deadlines", "hold-requests", "evidence", "events", "access"].map((p) => list("contracts", `${base}/${p}`, p.replace("-", "_"), identity)),
+    const [counsel, issues, deadlines, holds, evidence, events, access, parties, workstreams, spend] = await Promise.all(
+      ["counsel", "issues", "deadlines", "hold-requests", "evidence", "events", "access", "parties", "workstreams", "spend-links"].map((p) => list("contracts", `${base}/${p}`, p.replace("-", "_"), identity)),
     );
     return {
       ok: true,
@@ -442,9 +478,12 @@ export async function getRecordDetail(identity: Identity, kind: RecordKind, id: 
         kind, rowVersion: versionOf(head.data), id, title: s(m.title), status: s(m.status),
         facts: [["Type", s(m.matter_type)], ["Privilege", s(m.privilege_class)], ["Forum", s(m.forum) || "—"], ["Jurisdiction", s(m.jurisdiction) || "—"], ["Open deadlines", s(m.open_deadlines)], ["Overdue deadlines", s(m.overdue_deadlines)], ...(s(m.status) === "ON_HOLD" ? ([["Paused because", s(m.hold_reason)], ["Paused by", s(m.held_by)], ["Resumes to", s(m.resume_status)]] as [string, string][]) : []), ...(s(m.status) === "ARCHIVED" ? ([["Archived because", s(m.archive_reason)], ["Archived by", s(m.archived_by)]] as [string, string][]) : [])],
         sections: [
+          section("Parties", parties, partyItem, "matter_party_end"),
           section("Counsel", counsel, (r) => ({ id: s(r.counsel_id), title: s(r.display_name), lines: join(r.kind, r.scope, `access ${s(r.access_from)} → ${s(r.access_until) || "open"}`) })),
           section("Issues", issues, (r) => ({ id: s(r.issue_id), title: s(r.title), lines: join(r.description) })),
           section("Deadlines", deadlines, (r) => ({ id: s(r.deadline_id), title: s(r.title), status: s(r.effective_status), actionable: s(r.status) !== "COMPLETED", lines: join(`due ${s(r.due_date)}`, r.basis, r.completed_on && `completed ${s(r.completed_on)}`) }), "matter_deadline_complete"),
+          section("Strategy workstreams", workstreams, workstreamItem, ["matter_workstream_status", "matter_workstream_note"]),
+          section("Legal spend", spend, spendItem, "matter_spend_end"),
           section("Access list", access, (r) => ({ id: s(r.access_id), title: `${s(r.principal_id)} — ${s(r.role) === "EDIT" ? "view and change" : "view only"}`, status: s(r.effective_status), actionable: !r.revoked_at, lines: join(r.reason, `${s(r.access_from)} → ${s(r.access_until) || "open"}`, r.revoked_at && `revoked: ${s(r.revoke_reason)}`) }), "matter_access_revoke"),
           section("Hold requests", holds, (r) => ({ id: s(r.request_id), title: s(r.reason), status: s(r.hold_status) || s(r.status), lines: join(r.scope_description, r.authority, r.failure) })),
           section("Evidence", evidence, evidenceItem),
