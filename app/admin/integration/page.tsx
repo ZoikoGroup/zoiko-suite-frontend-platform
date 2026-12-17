@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { DomainServiceInputs } from "@/components/admin/service-inputs/DomainServiceInputs";
 import { Suspense } from "react";
 import { Network, Building2, Users2, FileSignature, Radio } from "lucide-react";
 import { DOMAINS } from "@/lib/constants";
@@ -162,6 +163,8 @@ export default async function IntegrationPage() {
           </Suspense>
         </SectionCard>
       </div>
+
+      <DomainServiceInputs domain="integration" />
     </div>
   );
 }

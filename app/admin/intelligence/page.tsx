@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { DomainServiceInputs } from "@/components/admin/service-inputs/DomainServiceInputs";
 import { Suspense } from "react";
 import {
   BrainCircuit,
@@ -178,6 +179,8 @@ export default async function IntelligencePage() {
           </Suspense>
         </SectionCard>
       </div>
+
+      <DomainServiceInputs domain="intelligence" />
     </div>
   );
 }
