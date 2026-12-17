@@ -1,12 +1,11 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import Link from "next/link";
-import { cookies } from "next/headers";
 import { ChevronLeft } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, Skeleton } from "@/components/ui";
 import { PageHeader } from "@/components/admin/shared";
 import { SendNotificationForm, NotificationPanel } from "@/components/admin/notifications";
-import { SESSION_COOKIE, decodeSession } from "@/lib/auth";
+import { currentSession } from "@/lib/authz-inbox";
 import {
   listNotificationTemplates,
   explainNotificationError,
@@ -33,15 +32,11 @@ async function loadTemplates(): Promise<{
   templates: NotificationTemplate[];
   templatesError?: string;
 }> {
-  const store = await cookies();
-  const session = decodeSession(store.get(SESSION_COOKIE)?.value);
-  if (!session?.principalId) return { templates: [] };
+  const current = await currentSession();
+  if (!current) return { templates: [] };
 
-  const result = await listNotificationTemplates({
-    principalId: session.principalId,
-    tenantId: session.tenantId,
-    legalEntityId: session.legalEntityId,
-  });
+  // The whole session identity, envelope included (17 Dec 2026).
+  const result = await listNotificationTemplates(current.identity);
 
   return result.ok
     ? { templates: result.data }

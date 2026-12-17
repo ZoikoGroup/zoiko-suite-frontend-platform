@@ -178,7 +178,7 @@ function PreferencesForm({ prefs, onClose }: { prefs: NotificationPreferences; o
 
       <fieldset>
         <legend className={LABEL}>Channels</legend>
-        <p className={cn("mt-1 text-[12.5px]", MUTED)}>Tick a channel to stop routine notices arriving there.</p>
+        <p className={cn("mt-1 text-[12.5px]", MUTED)}>Tick a channel to stop routine (operational) notices arriving there. A muted notice is kept on record as not delivered.</p>
         <div className="mt-3 space-y-2">
           {(
             [
@@ -202,7 +202,7 @@ function PreferencesForm({ prefs, onClose }: { prefs: NotificationPreferences; o
           <input type="checkbox" name="quiet" checked={quiet} onChange={(e) => setQuiet(e.target.checked)} className="h-4 w-4 accent-[#0b315e]" data-testid="nt-quiet" />
           <span className={LABEL}>Quiet hours</span>
         </label>
-        <p className={cn("mt-1 pl-7 text-[12.5px]", MUTED)}>Routine notices wait until quiet hours end.</p>
+        <p className={cn("mt-1 pl-7 text-[12.5px]", MUTED)}>Routine emails wait until quiet hours end. In-app notices still land in your inbox, since they never interrupt you.</p>
         <div className="mt-3 grid grid-cols-2 gap-3 pl-7">
           <label className="block">
             <span className={cn("mb-1 block text-[12px]", MUTED)}>From</span>

@@ -18,6 +18,9 @@ import {
   tabCounts,
   timeAgo,
   timelineOf,
+  exceptionsOf,
+  isUnreadCopy,
+  readStateOf,
 } from "./notification-inbox";
 import { storedStatusOf } from "./notification-status";
 
@@ -250,5 +253,63 @@ describe("exports and helpers", () => {
     expect(timeAgo(NOW - 2 * 3_600_000, NOW)).toBe("2 hrs ago");
     expect(timeAgo(NOW - 30_000, NOW)).toBe("just now");
     expect(plainText("no tags here")).toBe("no tags here");
+  });
+});
+
+// 17 Dec 2026 walk: a recipient's mute and a quiet-hours hold are preferences
+// working, not delivery faults; an in-app copy the mute refused is not unread;
+// the audit history keeps failed attempts after a retry succeeds.
+describe("preferences at work, and attempts", () => {
+  const MUTED = "NCD-010 CHANNEL_SUPPRESSED: the recipient muted IN_APP for routine messages";
+  const QUIET = "NCD-012 QUIET_HOUR_DEFERRED: routine message held until 2026-12-02T20:00:00Z (recipient quiet hours 08:00 to 20:00, UTC)";
+
+  it("a muted in-app copy is not unread, has nothing to mark, and reads as not delivered", () => {
+    const c = n({ status: "FAILED", communication_class: "A1", failure_reason: MUTED, sent_at: undefined });
+    expect(isUnreadCopy(c)).toBe(false);
+    const [m] = groupMessages([c]);
+    expect(m.unread).toBe(false);
+    expect(readStateOf(m)).toBe("not_delivered");
+    expect(deliveryOf(c, NOW)).toMatchObject({ key: "muted", tone: "slate" });
+    expect(guidanceOf(m, NOW).title).toMatch(/muted/i);
+    expect(stepsOf(m, NOW)[3]).toMatchObject({ state: "na", note: "Not delivered in-app" });
+  });
+
+  it("a quiet-hours hold is not a retry and not an exception; a policy suppression still is", () => {
+    const held = n({ channel: "EMAIL", status: "RETRY_SCHEDULED", stored_status: "PENDING", failure_reason: QUIET, next_attempt_at: "2026-12-02T20:00:00Z", sent_at: undefined });
+    const muted = n({ channel: "EMAIL", status: "FAILED", failure_reason: "NCD-010 CHANNEL_SUPPRESSED: the recipient muted EMAIL for routine messages", sent_at: undefined });
+    const bounced = n({ channel: "EMAIL", status: "FAILED", failure_reason: "NCD-010 CHANNEL_SUPPRESSED: refused by delivery policy (HARD_BOUNCE): bounced", sent_at: undefined });
+    expect(deliveryOf(held, NOW)).toMatchObject({ key: "held", tone: "blue" });
+    expect(exceptionsOf([held, muted, bounced], NOW)).toEqual({ total: 1, failed: 1, retrying: 0, unknown: 0 });
+    const email = channelHealth([held, muted], NOW).find((r) => r.channel === "EMAIL")!;
+    expect(email).toMatchObject({ text: "No deliveries yet", failed: 0, retrying: 0 });
+  });
+
+  it("health says unknown, not empty, when the deliveries could not be read", () => {
+    const rows = channelHealth([], NOW, false);
+    expect(rows.filter((r) => r.channel !== "SMS").every((r) => r.text === "Unknown · not readable")).toBe(true);
+  });
+
+  it("the audit history lists failed attempts from the attempts ledger after a retry succeeds", () => {
+    const e = n({ channel: "EMAIL", status: "PROVIDER_ACCEPTED", stored_status: "SENT", delivery_attempts: 3, last_attempt_at: "2026-12-02T11:05:00Z", sent_at: "2026-12-02T11:05:00Z", provider_response: "smtp accepted" });
+    const [m] = groupMessages([e]);
+    const plain = timelineOf(m).map((t) => t.what);
+    expect(plain.some((w) => /attempt/.test(w))).toBe(false);
+    const attempts = {
+      [e.notification_id]: [
+        { attempt_id: "a1", notification_id: e.notification_id, attempt_number: 1, origin: "request", channel: "EMAIL", outcome: "RETRYING", failure_reason: "smtp: dial tcp: no such host", attempted_at: "2026-12-02T11:00:01Z" },
+        { attempt_id: "a2", notification_id: e.notification_id, attempt_number: 2, origin: "retry", channel: "EMAIL", outcome: "RETRYING", failure_reason: "smtp: dial tcp: no such host", attempted_at: "2026-12-02T11:01:00Z" },
+        { attempt_id: "a3", notification_id: e.notification_id, attempt_number: 3, origin: "retry", channel: "EMAIL", outcome: "ACCEPTED", attempted_at: "2026-12-02T11:05:00Z" },
+      ],
+    };
+    const full = timelineOf(m, attempts).map((t) => t.what);
+    expect(full).toEqual(["Email copy recorded", "Email attempt 1 (first try): retrying", "Email attempt 2 (retry): retrying", "Email accepted by provider"]);
+    expect(receiptOf(m, names, NOW, attempts)).toContain("Email attempt 2 (retry): retrying");
+  });
+
+  it("the receipt does not call an in-app delivery a mere acceptance", () => {
+    const [m] = groupMessages([n({ provider_response: "in-app; readable from the recipient's notification register" })]);
+    const r = receiptOf(m, names, NOW);
+    expect(r).toContain("Delivery note: in-app;");
+    expect(r).not.toContain("acceptance only");
   });
 });

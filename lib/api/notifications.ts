@@ -42,7 +42,7 @@
 // on the bus — evidence of an attempt no provider ever saw.
 
 import { apiGet, apiPost, type ApiResult, type ApiWriteResult, type Identity } from "./client";
-import { storedStatusOf } from "@/lib/notification-status";
+import { isQuietHold, isRecipientMute, storedStatusOf } from "@/lib/notification-status";
 
 /**
  * Channels accepted for a NEW notification.
@@ -166,10 +166,10 @@ export type Notification = {
  * did not go out while the platform is still actively sending it.
  */
 export function isRetrying(n: Notification): boolean {
-  return storedStatusOf(n) === "PENDING" && Boolean(n.next_attempt_at);
+  return storedStatusOf(n) === "PENDING" && Boolean(n.next_attempt_at) && !isQuietHold(n);
 }
 
-export { storedStatusOf };
+export { isQuietHold, isRecipientMute, storedStatusOf };
 
 export type ListNotificationsInput = {
   identity: Identity & { tenantId: string };
@@ -266,6 +266,40 @@ export async function markNotificationRead(
   identity: Identity & { principalId: string; tenantId: string },
 ): Promise<ApiWriteResult<Notification>> {
   return apiPost<Notification>("notification", `/v1/notifications/${id}/read`, {}, { identity });
+}
+
+/** One delivery attempt, as GET /v1/notifications/{id}/attempts records it. */
+export type DeliveryAttempt = {
+  attempt_id: string;
+  notification_id: string;
+  attempt_number: number;
+  /** request (the first try), retry, resend or sweep. */
+  origin?: string;
+  channel: string;
+  provider_name?: string;
+  /** ACCEPTED (a provider took it), RETRYING, FAILED or UNKNOWN. */
+  outcome: string;
+  failure_reason?: string;
+  provider_response?: string;
+  attempted_at: string;
+};
+
+/**
+ * Every delivery attempt of one notification, oldest first.
+ *
+ * The notification row keeps only the LAST attempt, so once a retry succeeds the
+ * failures before it are gone from it; this is where they are kept. Authorized
+ * like the register (NOTIFICATION_VIEW on the notice's entity), so the inbox asks
+ * only when the reader holds that grant.
+ */
+export async function listAttempts(
+  id: string,
+  identity: Identity & { tenantId: string },
+): Promise<ApiResult<DeliveryAttempt[]>> {
+  const result = await apiGet<{ attempts: DeliveryAttempt[] | null } | null>("notification", `/v1/notifications/${id}/attempts`, { identity });
+  if (!result.ok) return result;
+  const list = result.data?.attempts ?? [];
+  return { ok: true, data: [...list].sort((a, b) => a.attempt_number - b.attempt_number) };
 }
 
 export type UnreadCount = {
@@ -423,6 +457,14 @@ export type SendNotificationInput = {
   correlationId: string;
 
   /**
+   * What kind of message this is, fixed at creation: S0 security, T0
+   * transactional (the service's default when absent), A1 operational. Only A1
+   * is subject to the recipient's preferences (mute, quiet hours); S0 and T0
+   * always go out. Marketing (M1) and lifecycle (L1) are refused on this path.
+   */
+  communicationClass?: "S0" | "T0" | "A1";
+
+  /**
    * Override recipient resolution for EMAIL. Left unset — the normal case —
    * the address is read from identity-context-svc's record for the recipient
    * principal, which is the authoritative contact fact and is recorded as
@@ -470,6 +512,7 @@ export async function sendNotification(
       ...(input.sourceEventType ? { source_event_type: input.sourceEventType } : {}),
       ...(input.sourceReference ? { source_reference: input.sourceReference } : {}),
       ...(input.recipientAddress ? { recipient_address: input.recipientAddress } : {}),
+      ...(input.communicationClass ? { communication_class: input.communicationClass } : {}),
     },
     { identity: input.identity },
   );
@@ -485,10 +528,13 @@ export async function sendNotification(
  * worth depends on the channel, and the module comment sets that out: for
  * IN_APP it means delivered, for EMAIL it means a provider accepted it.
  */
-export type NotificationReading = "sent" | "pending" | "retrying" | "failed";
+export type NotificationReading = "sent" | "pending" | "retrying" | "held" | "muted" | "failed";
 
 export function readNotification(n: Notification): NotificationReading {
   const stored = storedStatusOf(n);
+  // Before FAILED: the recipient's own mute stopped it, which is their choice
+  // working rather than a delivery fault (17 Dec 2026).
+  if (isRecipientMute(n)) return "muted";
   if (stored === "FAILED") return "failed";
   if (stored === "SENT") return "sent";
   // Checked before the plain PENDING fall-through: a scheduled retry is a
@@ -496,6 +542,8 @@ export function readNotification(n: Notification): NotificationReading {
   // as a failure would report a notice as undelivered while the platform is
   // still actively trying to deliver it.
   if (isRetrying(n)) return "retrying";
+  // Waiting on purpose until the recipient's quiet hours end (NCD-012).
+  if (isQuietHold(n)) return "held";
   return "pending";
 }
 
@@ -582,6 +630,12 @@ export function explainNotificationError(message: string): string {
   }
   if (message.includes("missing_template_variables")) {
     return "The template was not given every variable it requires, so the service refused to render it. Sending a partial message is worse than refusing: the recipient would get an email with a blank organization name or an empty login link.";
+  }
+  if (message.includes("invalid_communication_class") || message.includes("communication_class must be")) {
+    return "That message class is not allowed on a direct send. Use S0 (security), T0 (transactional) or A1 (operational); marketing and lifecycle mail go through the ledger pipeline.";
+  }
+  if (message.includes("envelope_incomplete") || message.includes("canonical input contract violated")) {
+    return "The request was missing part of your session context, so the service refused it. Sign out and sign in again.";
   }
   if (message.includes("missing_fields")) {
     return "A required field was empty or blank: recipient_principal_id, legal_entity_id, channel, subject, and correlation_id are all required.";

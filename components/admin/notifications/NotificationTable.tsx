@@ -16,8 +16,18 @@ const TONE = {
   // the register wearing the same colour as a notice that definitively did not
   // go out.
   retrying: "warning",
+  // Neither is a fault (17 Dec 2026): a routine notice held for the recipient's
+  // quiet hours, and one the recipient's own mute stopped.
+  held: "neutral",
+  muted: "neutral",
   failed: "danger",
 } as const;
+
+const LABEL: Partial<Record<keyof typeof TONE, string>> = {
+  retrying: "RETRYING",
+  held: "HELD · QUIET HOURS",
+  muted: "MUTED BY RECIPIENT",
+};
 
 /**
  * Raw delivery records.
@@ -83,11 +93,20 @@ export function NotificationTable({ notifications }: { notifications: Notificati
                         really is PENDING. Showing the raw status here would
                         put a plain "PENDING" next to an amber badge and a
                         failure reason, which reads as a contradiction. */}
-                    {reading === "retrying" ? "RETRYING" : notification.status}
+                    {LABEL[reading] ?? notification.status}
                   </Badge>
                   {reading === "failed" && (
                     <p className="mt-1 max-w-[14rem] text-[11px] leading-snug text-amber-600 dark:text-amber-400">
                       {notification.failure_reason ?? "delivery failed"}
+                    </p>
+                  )}
+                  {(reading === "held" || reading === "muted") && (
+                    <p className="mt-1 max-w-[14rem] text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                      {reading === "held"
+                        ? `Routine notice waiting for the recipient's quiet hours to end${
+                            notification.next_attempt_at ? ` (${formatDateTime(notification.next_attempt_at)})` : ""
+                          }. Nothing failed.`
+                        : "The recipient muted this channel for routine notices, so it was not sent. Not a delivery failure."}
                     </p>
                   )}
                   {reading === "retrying" && (

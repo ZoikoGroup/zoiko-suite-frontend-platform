@@ -24,6 +24,7 @@ import {
   channelHealth,
   href,
   isFiltered,
+  isUnreadCopy,
   kpisOf,
   pageOf,
   rowsFor,
@@ -31,7 +32,7 @@ import {
   tabOf,
   type Query,
 } from "@/lib/notification-inbox";
-import { loadInbox } from "@/components/admin/notifications/console/data";
+import { loadAttempts, loadInbox } from "@/components/admin/notifications/console/data";
 import { InboxKpis } from "@/components/admin/notifications/console/kpis";
 import { InboxCard, InboxPager, InboxRows, InboxTabs, InboxToolbar, ShowingStrip } from "@/components/admin/notifications/console/inbox";
 import { DetailsCard, EmptyDetails, HealthCard, paneOf } from "@/components/admin/notifications/console/details";
@@ -67,7 +68,8 @@ export default async function NotificationsPage({ searchParams }: { searchParams
 
   const deliveriesKnown = data.deliveryScope.kind !== "none";
   const kpis = kpisOf(messages, data.deliveries, now);
-  const health = channelHealth(data.deliveries, now);
+  const health = channelHealth(data.deliveries, now, deliveriesKnown);
+  const attempts = selected ? await loadAttempts(identity, selected, data) : {};
   const scope =
     data.deliveryScope.kind === "entity"
       ? `${entityName(data.deliveryScope.entityId)}’s deliveries`
@@ -78,7 +80,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
   const entityOptions = [...new Set(messages.map((m) => m.entityId))]
     .map((id) => [id, entityName(id)] as [string, string])
     .sort((a, b) => a[1].localeCompare(b[1]));
-  const visibleUnread = visible.flatMap((m) => m.copies.filter((c) => c.channel === "IN_APP" && !c.read_at).map((c) => c.notification_id));
+  const visibleUnread = visible.flatMap((m) => m.copies.filter(isUnreadCopy).map((c) => c.notification_id));
 
   const emptyBox = (body: ReactNode) => (
     <div className={cn("max-w-[460px] px-6 py-14 text-center text-[13.5px] leading-relaxed", MUTED)} data-testid="nt-empty">
@@ -196,6 +198,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
               entityName={entityName}
               closeHref={closeHref}
               receiptHref={receiptHref}
+              attempts={attempts}
               now={now}
             />
           ) : (

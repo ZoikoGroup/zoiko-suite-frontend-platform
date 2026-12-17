@@ -10,7 +10,7 @@
 import { cookies } from "next/headers";
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE, decodeSession, toIdentity } from "@/lib/auth";
-import { loadInbox } from "@/components/admin/notifications/console/data";
+import { loadAttempts, loadInbox } from "@/components/admin/notifications/console/data";
 import { inboxCsv, receiptOf } from "@/lib/notification-inbox";
 
 export async function GET(request: NextRequest) {
@@ -19,7 +19,8 @@ export async function GET(request: NextRequest) {
   if (!session?.principalId || !session.tenantId) {
     return NextResponse.json({ error: "sign in again" }, { status: 401 });
   }
-  const data = await loadInbox(toIdentity(session));
+  const identity = toIdentity(session);
+  const data = await loadInbox(identity);
   if (data.unread) {
     return NextResponse.json({ error: data.problems.join(" ") || "your notices could not be read" }, { status: 502 });
   }
@@ -30,7 +31,8 @@ export async function GET(request: NextRequest) {
   if (id) {
     const m = data.messages.find((x) => x.id === id || x.copies.some((c) => c.notification_id === id));
     if (!m) return NextResponse.json({ error: "that notice is not in your inbox" }, { status: 404 });
-    return new NextResponse(receiptOf(m, names, data.now), {
+    const attempts = await loadAttempts(identity, m, data);
+    return new NextResponse(receiptOf(m, names, data.now, attempts), {
       headers: {
         "Content-Type": "text/markdown; charset=utf-8",
         "Content-Disposition": `attachment; filename="notification-receipt-${m.ref}-${stamp}.md"`,

@@ -24,3 +24,28 @@ export function storedStatusOf(n: { status?: string; stored_status?: string }): 
   const s = String(n.status ?? "");
   return STORED_FOR[s] ?? s;
 }
+
+type Row = { status?: string; stored_status?: string; failure_reason?: string; next_attempt_at?: string };
+
+/**
+ * A routine (A1) notice the recipient's own preference stopped: they muted the
+ * channel, and the service recorded it FAILED with NCD-010. That is the
+ * person's choice working, not a delivery fault, so the console neither shows
+ * it as a failure nor counts it as a delivery exception. NCD-010 is also the
+ * code for a suppression-list or policy refusal (a hard bounce, a complaint),
+ * which IS worth an operator's attention, so only the recipient-mute wording
+ * matches here.
+ */
+export function isRecipientMute(n: Row): boolean {
+  return storedStatusOf(n) === "FAILED" && /^NCD-010 CHANNEL_SUPPRESSED: the recipient muted /.test(n.failure_reason ?? "");
+}
+
+/**
+ * A routine notice held until the recipient's quiet hours end (NCD-012). The
+ * service keeps it PENDING with next_attempt_at at the end of the window, the
+ * same shape as a transient-failure retry, but nothing failed: it is waiting on
+ * purpose.
+ */
+export function isQuietHold(n: Row): boolean {
+  return storedStatusOf(n) === "PENDING" && !!n.next_attempt_at && /^NCD-012 QUIET_HOUR_DEFERRED\b/.test(n.failure_reason ?? "");
+}

@@ -10,8 +10,8 @@
 // rules below, and the page says so where they appear. Nothing is invented:
 // every count is a count of rows this page lists.
 
-import type { Notification } from "@/lib/api/notifications";
-import { storedStatusOf } from "./notification-status";
+import type { DeliveryAttempt, Notification } from "@/lib/api/notifications";
+import { isQuietHold, isRecipientMute, storedStatusOf } from "./notification-status";
 
 export const BASE = "/admin/notifications";
 
@@ -165,13 +165,39 @@ export function groupMessages(rows: Notification[]): Message[] {
   return groups.map(toMessage);
 }
 
+/**
+ * An in-app copy that reached the inbox and has not been opened. A FAILED one
+ * never reached it (17 Dec 2026: the recipient muted in-app for routine
+ * notices), so it is not unread and there is nothing to mark.
+ */
+export function isUnreadCopy(c: Notification): boolean {
+  return c.channel === "IN_APP" && !c.read_at && storedStatusOf(c) !== "FAILED";
+}
+
+/** How the reader's read state of a message can be described. */
+export type ReadState = "read" | "unread" | "not_delivered" | "email_only";
+
+export function readStateOf(m: Pick<Message, "copies" | "readAt">): ReadState {
+  if (m.readAt) return "read";
+  const inApp = m.copies.filter((c) => c.channel === "IN_APP");
+  if (!inApp.length) return "email_only";
+  return inApp.some((c) => storedStatusOf(c) !== "FAILED") ? "unread" : "not_delivered";
+}
+
+export const READ_TEXT: Record<ReadState, string> = {
+  read: "Opened in-app",
+  unread: "Not opened yet",
+  not_delivered: "Not delivered in-app",
+  email_only: "Email reads are not tracked",
+};
+
 function toMessage(copies: Notification[]): Message {
   const inApp = copies.find((c) => c.channel === "IN_APP");
   const primary = inApp ?? copies[0];
   const ordered = [primary, ...copies.filter((c) => c !== primary)];
   const bodySource = inApp?.body ? inApp : (copies.find((c) => c.body) ?? primary);
   const readAt = ordered.find((c) => c.channel === "IN_APP" && c.read_at)?.read_at;
-  const unread = ordered.some((c) => c.channel === "IN_APP" && !c.read_at);
+  const unread = ordered.some(isUnreadCopy);
   const kind = kindOf(primary);
   return {
     id: primary.notification_id,
@@ -303,11 +329,15 @@ export function deliveryOf(n: Notification, now: number = Date.now()): Delivery 
       return { key: "accepted", label: "Email accepted", tone: "green", hint: "A mail provider accepted it. That is not proof it arrived or was read." };
     return { key: "sent", label: `${ch} sent`, tone: "green", hint: "Handed over for delivery." };
   }
+  if (isRecipientMute(n))
+    return { key: "muted", label: `${ch} muted`, tone: "slate", hint: "The recipient muted this channel for routine notices, so it was not sent. That is their choice working, not a delivery failure." };
   if (status === "FAILED") return { key: "failed", label: `${ch} failed`, tone: "red", hint: n.failure_reason || "Delivery did not succeed." };
   if (status === "PENDING_UNKNOWN")
     return { key: "unknown", label: "Outcome unknown", tone: "amber", hint: "It was handed to the provider but the answer was lost. An operator must settle it." };
   if (status === "CANCELLED") return { key: "cancelled", label: "Cancelled", tone: "slate", hint: n.cancel_reason || "Withdrawn before it was sent." };
   if (status === "EXPIRED") return { key: "expired", label: "Expired", tone: "slate", hint: "Its send window passed before it could go out." };
+  if (isQuietHold(n))
+    return { key: "held", label: "Held · quiet hours", tone: "blue", hint: `A routine notice waiting for the recipient's quiet hours to end (${utcTime(n.next_attempt_at)}). Nothing failed.` };
   if (status === "PENDING" && n.next_attempt_at)
     return { key: "retrying", label: "Retrying", tone: "amber", hint: `The last attempt failed (${n.failure_reason || "no reason given"}); another is scheduled.` };
   if (status === "PENDING" && n.not_before && ms(n.not_before) > now) return { key: "scheduled", label: "Scheduled", tone: "blue", hint: "Queued for a later time." };
@@ -338,6 +368,9 @@ export function exceptionsOf(deliveries: Notification[], now: number): Exception
   const out: Exceptions = { total: 0, failed: 0, retrying: 0, unknown: 0 };
   for (const n of deliveries) {
     if (!inWindow(n, now)) continue;
+    // A recipient's mute and a quiet-hours hold are not exceptions: nothing went
+    // wrong, the person's own preference is doing what they asked (17 Dec 2026).
+    if (isRecipientMute(n) || isQuietHold(n)) continue;
     const s = storedStatusOf(n);
     if (s === "FAILED") out.failed++;
     else if (s === "PENDING_UNKNOWN") out.unknown++;
@@ -385,9 +418,20 @@ const HEALTH_CHANNELS: [string, string][] = [
 
 const pct = (v: number) => `${v >= 99.95 ? "100" : v.toFixed(1)}%`;
 
-export function channelHealth(deliveries: Notification[], now: number): ChannelHealth[] {
+/**
+ * `known` false means the deliveries could not be read at all: every channel
+ * then says so rather than "No deliveries yet", which would be a claim about
+ * deliveries nobody could see (17 Dec 2026).
+ */
+export function channelHealth(deliveries: Notification[], now: number, known: boolean = true): ChannelHealth[] {
+  if (!known) {
+    const rows: ChannelHealth[] = HEALTH_CHANNELS.map(([channel, label]) => ({ channel, label, tone: "slate", text: "Unknown · not readable", rate: null, sent: 0, failed: 0, retrying: 0, unknown: 0 }));
+    rows.push({ channel: "SMS", label: "SMS", tone: "slate", text: "Withdrawn", rate: null, sent: 0, failed: 0, retrying: 0, unknown: 0 });
+    return rows;
+  }
   const rows: ChannelHealth[] = HEALTH_CHANNELS.map(([channel, label]) => {
-    const mine = deliveries.filter((n) => n.channel === channel && inWindow(n, now));
+    // Mutes and quiet-hours holds say nothing about the channel's health.
+    const mine = deliveries.filter((n) => n.channel === channel && inWindow(n, now) && !isRecipientMute(n) && !isQuietHold(n));
     const sent = mine.filter((n) => storedStatusOf(n) === "SENT").length;
     const failed = mine.filter((n) => storedStatusOf(n) === "FAILED").length;
     const retrying = mine.filter((n) => storedStatusOf(n) === "PENDING" && n.next_attempt_at).length;
@@ -431,9 +475,10 @@ export type Step = { label: string; state: "done" | "current" | "failed" | "na";
 export function stepsOf(m: Message, now: number = Date.now()): Step[] {
   const states = m.copies.map((c) => deliveryOf(c, now).key);
   const anyDelivered = states.some((k) => k === "delivered" || k === "accepted" || k === "sent");
-  const allFailed = states.every((k) => k === "failed" || k === "cancelled" || k === "expired");
+  const allFailed = states.every((k) => k === "failed" || k === "cancelled" || k === "expired" || k === "muted");
+  const allMuted = states.every((k) => k === "muted");
   const routed = m.copies.some((c) => c.channel === "IN_APP" || (c.delivery_attempts ?? 0) > 0 || !!c.sent_at || !!c.recipient_address);
-  const hasInApp = m.copies.some((c) => c.channel === "IN_APP");
+  const read = readStateOf(m);
   const channels = m.copies.map((c) => channelLabel(c.channel)).join(" + ");
   return [
     { label: "Received", state: "done", note: "Recorded by notification-svc" },
@@ -441,12 +486,12 @@ export function stepsOf(m: Message, now: number = Date.now()): Step[] {
     {
       label: "Delivered",
       state: anyDelivered ? "done" : allFailed ? "failed" : "current",
-      note: anyDelivered ? "At least one channel delivered" : allFailed ? "No channel delivered it" : "Not yet",
+      note: anyDelivered ? "At least one channel delivered" : allMuted ? "Muted by the recipient's preferences" : allFailed ? "No channel delivered it" : "Not yet",
     },
     {
       label: "Read",
-      state: !hasInApp ? "na" : m.readAt ? "done" : "current",
-      note: !hasInApp ? "Email reads are not tracked" : m.readAt ? "Opened in-app" : "Not opened yet",
+      state: read === "read" ? "done" : read === "unread" ? "current" : "na",
+      note: READ_TEXT[read],
     },
   ];
 }
@@ -456,6 +501,13 @@ export type Guidance = { title: string; text: string; tone: "blue" | "amber" | "
 /** What the reader should do, in one plain sentence. */
 export function guidanceOf(m: Message, now: number = Date.now()): Guidance {
   const states = m.copies.map((c) => deliveryOf(c, now).key);
+  if (states.every((k) => k === "muted")) {
+    return {
+      title: "Muted by your preferences",
+      text: "This routine notice was not delivered because you muted its channel. Change that under Preferences; security and transactional notices always arrive.",
+      tone: "blue",
+    };
+  }
   if (states.every((k) => k === "failed")) {
     return { title: "This notice was not delivered", text: m.primary.failure_reason || "Every channel failed. The delivery register shows why.", tone: "red" };
   }
@@ -491,13 +543,38 @@ export function linkOf(m: Message): { href: string; label: string } | null {
 
 export type TimelineEvent = { at: string; what: string; detail?: string; tone: Tone };
 
-/** The record's own history, oldest first, from every copy. */
-export function timelineOf(m: Message): TimelineEvent[] {
+/** Delivery attempts by copy id, when the reader may see them (see listAttempts). */
+export type AttemptsByCopy = Record<string, DeliveryAttempt[]>;
+
+const ATTEMPT_WORD: Record<string, string> = { request: "first try", retry: "retry", resend: "resend", sweep: "recovery sweep" };
+
+/**
+ * The record's own history, oldest first, from every copy.
+ *
+ * With `attempts` (17 Dec 2026), every failed or rescheduled attempt is listed
+ * from the attempts ledger. Without it only the row's LAST attempt is known, so
+ * once a retry succeeds the failures before it would vanish from the "Audit
+ * history" pane: a notice that failed twice and then went out would read as if
+ * it went out first time.
+ */
+export function timelineOf(m: Message, attempts: AttemptsByCopy = {}): TimelineEvent[] {
   const out: TimelineEvent[] = [];
   for (const c of m.copies) {
     const ch = channelLabel(c.channel);
     out.push({ at: c.created_at, what: `${ch} copy recorded`, detail: c.created_by_principal_id ? `by ${c.created_by_principal_id}` : undefined, tone: "blue" });
-    if (c.last_attempt_at && c.last_attempt_at !== c.sent_at)
+    const ledger = attempts[c.notification_id];
+    if (ledger?.length) {
+      // The successful attempt (ACCEPTED) is the "sent" line below; list the others.
+      for (const a of ledger) {
+        if (a.outcome === "ACCEPTED") continue;
+        out.push({
+          at: a.attempted_at,
+          what: `${ch} attempt ${a.attempt_number}${a.origin && ATTEMPT_WORD[a.origin] ? ` (${ATTEMPT_WORD[a.origin]})` : ""}: ${a.outcome.toLowerCase().replace(/_/g, " ")}`,
+          detail: a.failure_reason,
+          tone: a.outcome === "FAILED" ? "red" : "amber",
+        });
+      }
+    } else if (c.last_attempt_at && c.last_attempt_at !== c.sent_at)
       out.push({
         at: c.last_attempt_at,
         what: `${ch} attempt ${c.delivery_attempts ?? ""}`.trim(),
@@ -584,7 +661,7 @@ export function inboxCsv(messages: Message[], names: { entity: (id: string) => s
 // ── audit receipt ───────────────────────────────────────────────────────────
 
 /** A plain-text receipt of one notice: what it said, where it went, what happened. */
-export function receiptOf(m: Message, names: { entity: (id: string) => string }, now: number): string {
+export function receiptOf(m: Message, names: { entity: (id: string) => string }, now: number, attempts: AttemptsByCopy = {}): string {
   const lines: string[] = [];
   lines.push(`# Notification audit receipt — ${m.ref}`);
   lines.push("");
@@ -598,7 +675,8 @@ export function receiptOf(m: Message, names: { entity: (id: string) => string },
   lines.push(`Correlation ID: ${m.primary.correlation_id || "—"}`);
   lines.push(`Recipient: ${m.primary.recipient_principal_id}`);
   lines.push(`Received: ${utcTime(m.createdAt)}`);
-  lines.push(`Read: ${m.readAt ? utcTime(m.readAt) : m.copies.some((c) => c.channel === "IN_APP") ? "not yet" : "not tracked for email"}`);
+  const read = readStateOf(m);
+  lines.push(`Read: ${m.readAt ? utcTime(m.readAt) : read === "unread" ? "not yet" : read === "not_delivered" ? "not delivered in-app" : "not tracked for email"}`);
   lines.push("");
   lines.push("## Channels");
   for (const c of m.copies) {
@@ -610,12 +688,19 @@ export function receiptOf(m: Message, names: { entity: (id: string) => string },
     if (c.recipient_address_source)
       lines.push(`  - Address from: ${c.recipient_address_source === "IDENTITY_CONTEXT" ? "identity record" : "the sending request"}`);
     lines.push(`  - Attempts: ${c.delivery_attempts ?? 0}`);
-    if (c.provider_response) lines.push(`  - Provider evidence: ${c.provider_response} (acceptance only, not proof of receipt)`);
+    // In-app is delivered by being recorded, so its note is the delivery; only an
+    // outside provider's acceptance falls short of receipt (17 Dec 2026).
+    if (c.provider_response)
+      lines.push(
+        c.channel === "IN_APP"
+          ? `  - Delivery note: ${c.provider_response} (recorded in the inbox; not proof it was read)`
+          : `  - Provider evidence: ${c.provider_response} (acceptance only, not proof of receipt)`,
+      );
     if (c.failure_reason) lines.push(`  - Last failure: ${c.failure_reason}`);
   }
   lines.push("");
   lines.push("## History");
-  for (const e of timelineOf(m)) lines.push(`- ${utcTime(e.at)} — ${e.what}${e.detail ? ` — ${e.detail}` : ""}`);
+  for (const e of timelineOf(m, attempts)) lines.push(`- ${utcTime(e.at)} — ${e.what}${e.detail ? ` — ${e.detail}` : ""}`);
   lines.push("");
   lines.push("## Message");
   lines.push("");

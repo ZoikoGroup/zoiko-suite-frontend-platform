@@ -6,34 +6,35 @@
 // session is verified inside every action rather than relying on the proxy's
 // /admin matcher.
 
-import { cookies } from "next/headers";
 import { refresh } from "next/cache";
-import { SESSION_COOKIE, decodeSession } from "@/lib/auth";
+import { currentSession } from "@/lib/authz-inbox";
+import type { SessionIdentity } from "@/lib/auth";
 import {
   sendNotification,
   explainNotificationError,
+  isQuietHold,
+  isRecipientMute,
   isRetrying,
+  storedStatusOf,
   type NotificationChannel,
 } from "@/lib/api/notifications";
 import type { SendNotificationState } from "./state";
 
-/** The principal a send is attributed to. */
-async function requirePrincipal(): Promise<{
-  principalId: string;
-  tenantId: string;
-  legalEntityId: string;
-}> {
-  const store = await cookies();
-  const session = decodeSession(store.get(SESSION_COOKIE)?.value);
-  if (!session?.email || !session.principalId) throw new Error("Unauthorized");
-  return {
-    principalId: session.principalId,
-    tenantId: session.tenantId ?? "",
-    legalEntityId: session.legalEntityId ?? "",
-  };
+/**
+ * The principal a send is attributed to: the whole session identity, envelope
+ * included. 17 Dec 2026: this used to rebuild the identity from the cookie by
+ * hand and leave the envelope out, so every console send reached
+ * notification-svc as an unverified claim (admitted only because the local
+ * stack runs IDENTITY_VERIFY=warn; refused under require).
+ */
+async function requirePrincipal(): Promise<SessionIdentity> {
+  const current = await currentSession();
+  if (!current?.session.email) throw new Error("Unauthorized");
+  return current.identity;
 }
 
 const CHANNELS = new Set<NotificationChannel>(["EMAIL", "IN_APP", "WEBHOOK"]);
+const CLASSES = new Set(["S0", "T0", "A1"] as const);
 
 /**
  * Send a governed notification.
@@ -47,7 +48,7 @@ export async function submitNotification(
   _previous: SendNotificationState,
   formData: FormData,
 ): Promise<SendNotificationState> {
-  let identity: { principalId: string; tenantId: string; legalEntityId: string };
+  let identity: SessionIdentity;
   try {
     identity = await requirePrincipal();
   } catch {
@@ -62,6 +63,7 @@ export async function submitNotification(
   const sourceReference = String(formData.get("source_reference") ?? "").trim();
   const recipientAddress = String(formData.get("recipient_address") ?? "").trim();
   const template = String(formData.get("template") ?? "").trim();
+  const communicationClass = String(formData.get("communication_class") ?? "").trim().toUpperCase();
 
   // Template variables arrive as var_<name> fields, so the form can render one
   // input per required variable without the action needing to know the
@@ -84,6 +86,10 @@ export async function submitNotification(
       message:
         "Channel must be one of EMAIL, IN_APP, or WEBHOOK. SMS was withdrawn — it was accepted and then failed every time, which is worse than refusing it up front.",
     };
+  }
+
+  if (communicationClass && !CLASSES.has(communicationClass as "S0" | "T0" | "A1")) {
+    return { status: "error", message: "Message class must be S0 (security), T0 (transactional) or A1 (operational)." };
   }
 
   // The two content forms are mutually exclusive at the service, so the form
@@ -113,6 +119,7 @@ export async function submitNotification(
     ...(sourceEventType ? { sourceEventType } : {}),
     ...(sourceReference ? { sourceReference } : {}),
     ...(recipientAddress ? { recipientAddress } : {}),
+    ...(communicationClass ? { communicationClass: communicationClass as "S0" | "T0" | "A1" } : {}),
     // Idempotency key: a retry of the same form submission replays the stored
     // notification instead of sending a second notice.
     correlationId: `console-${identity.principalId}-${recipientPrincipalId}-${Date.now()}`,
@@ -125,6 +132,26 @@ export async function submitNotification(
   refresh();
 
   const n = result.data;
+
+  // A routine (A1) notice the recipient's own preferences stopped or are
+  // holding. Neither is a failure, and the retry/failed wording below would say
+  // it was (17 Dec 2026).
+  if (isQuietHold(n)) {
+    return {
+      status: "held",
+      notification: n,
+      message: `Recorded and held: the recipient's quiet hours are on, so this routine notice waits until ${
+        n.next_attempt_at ? new Date(n.next_attempt_at).toLocaleString() : "they end"
+      } and then goes out by itself. Nothing failed. Security and transactional notices are never held.`,
+    };
+  }
+  if (isRecipientMute(n)) {
+    return {
+      status: "muted",
+      notification: n,
+      message: `Recorded but not delivered: the recipient muted ${n.channel === "IN_APP" ? "in-app delivery" : "email"} for routine notices. That is their preference working, not a delivery fault; send it as T0 or S0 if it must reach them.`,
+    };
+  }
 
   // Checked before FAILED and before the success branch. A transient failure
   // comes back 201 with status PENDING and a schedule on it — neither of the
@@ -142,7 +169,7 @@ export async function submitNotification(
     };
   }
 
-  if (n.status === "FAILED") {
+  if (storedStatusOf(n) === "FAILED") {
     return {
       status: "failed",
       notification: n,
