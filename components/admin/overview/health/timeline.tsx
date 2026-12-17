@@ -59,6 +59,7 @@ function bucketTitle(s: ServiceHistory, i: number, history: AvailabilityHistory,
 function nowOf(s: ServiceHistory, p: Probe | undefined): { cell: Cell; title: string } {
   if (p) {
     if (p.state === "ready") return { cell: "up", title: `Now · ready${p.latencyMs !== undefined ? ` in ${p.latencyMs} ms` : ""} (live probe)` };
+    if (p.state === "not-deployed") return { cell: "none", title: `Now · not deployed · ${p.reason ?? ""}` };
     const why = p.state === "unreachable" ? `unreachable · ${p.reason ?? "no answer"}` : `not ready${p.httpStatus ? ` · HTTP ${p.httpStatus}` : ""}${p.reason ? ` · ${p.reason}` : ""}`;
     return { cell: "down", title: `Now · ${why} (live probe)` };
   }
@@ -101,7 +102,7 @@ export function AvailabilityTimeline({
   // Every service the page probes gets a row, scraped or not, so the panel
   // holds the whole estate. Not running now on top, whatever the domain; then
   // the running ones. Running = the live probe the registry reads.
-  const probes = domains.flatMap((d) => d.probes).filter((p) => p.state !== "unconfigured");
+  const probes = domains.flatMap((d) => d.probes).filter((p) => p.state !== "unconfigured" && p.state !== "not-deployed");
   const live = new Map(probes.map((p) => [p.service, p]));
   const ready = new Set(probes.filter((p) => p.state === "ready").map((p) => p.service));
   const rows = history.ok

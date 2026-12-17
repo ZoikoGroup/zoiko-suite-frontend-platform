@@ -10,7 +10,9 @@ import { href, utcTime, type HealthQuery } from "./state";
 export const STATE_VIEW: Record<DomainState, { label: string; tone: "success" | "warning" | "danger" | "neutral" }> = {
   operational: { label: "Operational", tone: "success" },
   degraded: { label: "Degraded", tone: "warning" },
+  "config-required": { label: "Config required", tone: "warning" },
   unavailable: { label: "Unavailable", tone: "danger" },
+  "not-deployed": { label: "Not deployed", tone: "neutral" },
   unmonitored: { label: "Not monitored", tone: "neutral" },
 };
 
@@ -90,10 +92,14 @@ function HealthKpi({
 
 export function HealthKpis({ q, domains }: { q: HealthQuery; domains: DomainReading[] }) {
   const count = (s: DomainState) => domains.filter((d) => d.state === s).length;
-  const monitored = domains.length - count("unmonitored");
+  const monitored = domains.length - count("unmonitored") - count("not-deployed");
   const probes = domains.flatMap((d) => d.probes);
   const services = new Set(probes.map((p) => p.service)).size;
-  const probed = new Set(probes.filter((p) => p.state !== "unconfigured").map((p) => p.service)).size;
+  // Probed = deployed: a service the deployment profile leaves out and that
+  // did not answer is "not deployed", not down.
+  const probed = new Set(probes.filter((p) => p.state !== "unconfigured" && p.state !== "not-deployed").map((p) => p.service)).size;
+  const notDeployed = new Set(probes.filter((p) => p.state === "not-deployed").map((p) => p.service)).size;
+  const outOfScope = new Set(probes.filter((p) => p.state === "unconfigured").map((p) => p.service)).size;
   // Running = the live probe answered ready, the same test as the registry.
   const running = new Set(probes.filter((p) => p.state === "ready").map((p) => p.service)).size;
   const operational = count("operational");
@@ -109,7 +115,7 @@ export function HealthKpis({ q, domains }: { q: HealthQuery; domains: DomainRead
         icon={Layers}
         tone="navy"
         helper={
-          <span title={`${probed} of ${services} services have a probe address; ${services - probed} are not connected`}>
+          <span title={`${probed} of ${services} services deployed and probed; ${notDeployed} not deployed; ${outOfScope} out of scope`}>
             <span className="font-semibold text-navy-950 dark:text-slate-200">Running:</span> {running}/{probed} services
           </span>
         }
@@ -131,7 +137,10 @@ export function HealthKpis({ q, domains }: { q: HealthQuery; domains: DomainRead
         }
         icon={down > 0 ? ServerCrash : Check}
         tone={down > 0 ? "red" : "green"}
-        helper={down > 0 ? "Immediate action" : `${probed}/${probed} services ready`}
+        helper={
+          (down > 0 ? "Immediate action" : `${probed}/${probed} deployed services ready`) +
+          (notDeployed > 0 ? ` · ${notDeployed} not deployed` : "")
+        }
       />
     </div>
   );

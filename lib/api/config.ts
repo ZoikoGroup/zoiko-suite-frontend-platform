@@ -157,6 +157,17 @@ const DEFAULTS = {
   // 8097, not 8173 (fiscal-calendar-svc's port).
   workflowHistory:            "http://127.0.0.1:8097",  // workflow-history-svc
 
+  // ── Evidence & Audit registries and the Commercial Plane ─────────────────
+  // The backend compose publishes these on host 8149, 8147, 8144 and 8145,
+  // which this console gives to Block 10 (external-data-feed, tax-authority,
+  // connectivity-bridge, banking-connector). They take free host ports here; a
+  // deployment reaching them directly must publish "8207:8149", "8208:8147",
+  // "8209:8144" and "8210:8145". Through the gateway only the prefix counts.
+  metricRegistry:             "http://127.0.0.1:8207",  // metric-registry-svc
+  killSwitchRegistry:         "http://127.0.0.1:8208",  // kill-switch-registry-svc
+  commercialAccount:          "http://127.0.0.1:8209",  // commercial-account-svc
+  capabilityRegistry:         "http://127.0.0.1:8210",  // capability-registry-svc
+
   // ── Gateway ──────────────────────────────────────────────────────────────
   gateway:                    "http://127.0.0.1:8000",
 } as const;
@@ -283,6 +294,10 @@ const GATEWAY_PREFIX: Record<ServiceName, string> = {
   sourceAuthority:            "/source-authority-svc",
   workflow:                   "/workflow-svc",
   workflowHistory:            "/workflow-history-svc",
+  metricRegistry:             "/metric-registry-svc",
+  killSwitchRegistry:         "/kill-switch-registry-svc",
+  commercialAccount:          "/commercial-account-svc",
+  capabilityRegistry:         "/capability-registry-svc",
 };
 
 const useGateway = process.env.ZOIKO_USE_GATEWAY === "true";

@@ -1,6 +1,6 @@
 import { Skeleton } from "@/components/ui";
 
-// Probes take up to 1.5 s and Prometheus up to 2.5 s; hold the page's shape meanwhile.
+// Probes take up to 5 s (PROBE_TIMEOUT_MS) and Prometheus up to 2.5 s; hold the page's shape meanwhile.
 export default function Loading() {
   return (
     <div className="space-y-4">

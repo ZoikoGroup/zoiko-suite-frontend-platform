@@ -25,7 +25,7 @@ export type CenterQuery = {
   owner?: Owner | "unassigned" | "split";
 };
 
-const STATES: readonly ProbeState[] = ["ready", "not-ready", "unreachable", "unconfigured"];
+const STATES: readonly ProbeState[] = ["ready", "not-ready", "unreachable", "config-required", "not-deployed", "unconfigured"];
 const OWNERS = ["Shashi", "Rohit", "Vasu", "unassigned", "split"] as const;
 
 export function queryOf(sp: Record<string, string | string[] | undefined>): CenterQuery {
@@ -66,5 +66,7 @@ export const STATUS_VIEW: Record<ProbeState, { label: string; tone: "success" | 
   ready: { label: "Live", tone: "success" },
   "not-ready": { label: "Not ready", tone: "warning" },
   unreachable: { label: "Unreachable", tone: "danger" },
+  "config-required": { label: "Config required", tone: "warning" },
+  "not-deployed": { label: "Not deployed", tone: "neutral" },
   unconfigured: { label: "Not connected", tone: "neutral" },
 };

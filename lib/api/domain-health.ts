@@ -5,13 +5,19 @@
 // service with a registry entry in ./config.ts is probed on /readyz (or its own
 // readiness route, `readyPath`) each time
 // the page loads; one without an entry (the brief names it, the console has no
-// address for it) is shown as "Not connected", never as up or down.
+// address for it) is shown as "Out of scope", never as up or down.
+//
+// A service outside the deployment profile (./deployment-profile.ts) that does
+// not answer at all is "Not deployed", not a failure: this deployment never ran
+// it. One inside the profile, or one that answers with an error of its own, is
+// a failure whatever the profile says.
 //
 // lib/api/health.ts keeps the older per-page DOMAINS probes behind the
 // Executive Dashboard's domain cards; this module does not change them.
 
 import { BUSINESS_DOMAINS } from "@/lib/constants";
 import { serviceUrl, type ServiceName } from "./config";
+import { deploymentScope, type DeploymentScope } from "./deployment-profile";
 
 export type Dependency = {
   /** The backend's own name (`obligations-svc`). */
@@ -58,13 +64,13 @@ export const DOMAIN_DEPENDENCIES: Record<string, Dependency[]> = {
   "evidence-audit": [
     d("audit-event-store-svc", "Audit Event Store", "auditEventStore"),
     d("document-vault-svc", "Document Vault", "documentVault"),
-    d("evidence-manifest-svc", "Evidence Manifests", null),
+    d("evidence-manifest-svc", "Evidence Manifests", "evidenceManifest"),
     d("workflow-history-svc", "Workflow History", "workflowHistory"),
     d("schema-registry-svc", "Schema Registry", "schemaRegistry"),
     d("retention-registry-svc", "Retention Registry", "retentionRegistry"),
-    d("metric-registry-svc", "Metric Registry", null),
+    d("metric-registry-svc", "Metric Registry", "metricRegistry"),
     d("source-authority-svc", "Source Authority", "sourceAuthority"),
-    d("kill-switch-registry-svc", "Kill Switch Registry", null),
+    d("kill-switch-registry-svc", "Kill Switch Registry", "killSwitchRegistry"),
   ],
   finance: [
     d("general-ledger-svc", "General Ledger", "generalLedger"),
@@ -140,8 +146,8 @@ export const DOMAIN_DEPENDENCIES: Record<string, Dependency[]> = {
     d("external-data-feed-svc", "External Data Feed", "externalDataFeed"),
   ],
   "commercial-plane": [
-    d("commercial-account-svc", "Commercial Accounts", null),
-    d("capability-registry-svc", "Capability Registry", null),
+    d("commercial-account-svc", "Commercial Accounts", "commercialAccount"),
+    d("capability-registry-svc", "Capability Registry", "capabilityRegistry"),
     d("ai-governance-svc", "AI Governance", "aiGovernance"),
   ],
 };
@@ -172,7 +178,16 @@ export function serviceDisplayName(service: string): string {
 
 // ── probes ───────────────────────────────────────────────────────────────────
 
-export type ProbeState = "ready" | "not-ready" | "unreachable" | "unconfigured";
+export type ProbeState =
+  | "ready"
+  | "not-ready"
+  | "unreachable"
+  /** Answered, and its own reason says configuration or credentials are missing. */
+  | "config-required"
+  /** Outside the deployment profile, and nothing answered for it: never deployed here. */
+  | "not-deployed"
+  /** No console address: outside this console's scope. */
+  | "unconfigured";
 
 export type Probe = Dependency & {
   state: ProbeState;
@@ -190,36 +205,78 @@ export type Probe = Dependency & {
   sharedWith: string[];
 };
 
-/** A status widget, not a data read: a service slower than this is not ready to serve. */
-export const PROBE_TIMEOUT_MS = 1500;
+/**
+ * A status widget, not a data read: a service slower than this is not ready to serve.
+ *
+ * The clock starts when the probe is sent, but the answer is only read once the
+ * server's event loop is free. Under `next dev` a page render can hold the loop
+ * for well over 1.5 s, so a 1.5 s limit expired before answers that had already
+ * arrived were read, and every domain showed "Down". 5 s clears a dev render;
+ * ZOIKO_PROBE_TIMEOUT_MS overrides it.
+ */
+export const PROBE_TIMEOUT_MS = Number(process.env.ZOIKO_PROBE_TIMEOUT_MS) || 5000;
 
-type Answer = Pick<Probe, "state" | "httpStatus" | "reason" | "latencyMs">;
+/**
+ * What one probe saw. `answered` is false when nothing behind the address
+ * replied: no connection, no reply in time, or the gateway's own 502/504 (or a
+ * non-JSON 503) for a route with no live upstream. A service's own refusal —
+ * any other status, or a JSON body — is an answer: something is deployed there.
+ */
+export type Answer = Pick<Probe, "state" | "httpStatus" | "reason" | "latencyMs"> & { answered: boolean };
 
-async function probe(target: string): Promise<Answer> {
+/** A readiness reason that names missing configuration or credentials. */
+export const CONFIG_REASON = /not[\s_-]?configured|configuration[\s_-]?required|missing[\s_-]?(?:config|configuration|credentials?)|credentials?[\s_-]?(?:missing|required)/i;
+
+export async function probe(target: string): Promise<Answer> {
   const started = Date.now();
   try {
     const res = await fetch(target, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS), cache: "no-store" });
     const latencyMs = Date.now() - started;
-    if (res.ok) return { state: "ready", latencyMs };
+    if (res.ok) return { state: "ready", latencyMs, answered: true };
     let reason: string | undefined;
+    let json = false;
     try {
-      const body = (await res.json()) as { reason?: unknown; status?: unknown };
+      const body = (await res.json()) as { reason?: unknown; status?: unknown; error?: unknown };
+      json = true;
       if (typeof body.reason === "string") reason = body.reason;
+      else if (typeof body.error === "string") reason = body.error;
       else if (typeof body.status === "string") reason = body.status;
     } catch {
       // A non-JSON refusal: the status code says enough.
     }
-    return { state: "not-ready", httpStatus: res.status, reason, latencyMs };
+    const noUpstream = !json && (res.status === 502 || res.status === 503 || res.status === 504);
+    if (noUpstream) {
+      return { state: "unreachable", httpStatus: res.status, reason: `Gateway has no live upstream (HTTP ${res.status})`, latencyMs, answered: false };
+    }
+    if (reason && CONFIG_REASON.test(reason)) {
+      return { state: "config-required", httpStatus: res.status, reason, latencyMs, answered: true };
+    }
+    return { state: "not-ready", httpStatus: res.status, reason, latencyMs, answered: true };
   } catch (err) {
     const timedOut = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
     return {
       state: "unreachable",
       reason: timedOut ? `No answer within ${PROBE_TIMEOUT_MS / 1000} s` : "Connection refused",
+      answered: false,
     };
   }
 }
 
-export type DomainState = "operational" | "degraded" | "unavailable" | "unmonitored";
+/**
+ * A probe's state under the deployment scope. Only a service the scope leaves
+ * out, and for which nothing answered, becomes "not-deployed"; everything else
+ * keeps what the probe saw. With no scope every service is expected.
+ */
+export function classify(service: string, answer: Answer, scope: DeploymentScope | null): Pick<Probe, "state" | "httpStatus" | "reason" | "latencyMs"> {
+  const { answered, ...seen } = answer;
+  if (seen.state === "ready" || answered || !scope || scope.services.has(service)) return seen;
+  return {
+    state: "not-deployed",
+    reason: `Not in the ${scope.profile} deployment profile, and nothing answered (${seen.reason ?? "no answer"})`,
+  };
+}
+
+export type DomainState = "operational" | "degraded" | "config-required" | "unavailable" | "not-deployed" | "unmonitored";
 
 export type DomainReading = {
   key: string;
@@ -229,31 +286,61 @@ export type DomainReading = {
   href: string | null;
   state: DomainState;
   probes: Probe[];
+  /** Services deployed here (every probed one but "not-deployed"). */
   monitored: number;
   ready: number;
+  /** Services the deployment profile leaves out and that did not answer. */
+  notDeployed: number;
   /** One line on what the probes saw. */
   condition: string;
 };
 
+/** A domain's state from its probes: only deployed services count toward health. */
+export function domainStateOf(probes: Probe[]): DomainState {
+  const deployed = probes.filter((p) => p.state !== "unconfigured" && p.state !== "not-deployed");
+  const ready = deployed.filter((p) => p.state === "ready").length;
+  if (deployed.length === 0) return probes.some((p) => p.state === "not-deployed") ? "not-deployed" : "unmonitored";
+  if (ready === deployed.length) return "operational";
+  const failing = deployed.filter((p) => p.state !== "ready");
+  if (failing.every((p) => p.state === "config-required")) return "config-required";
+  return ready === 0 ? "unavailable" : "degraded";
+}
+
 function describe(state: DomainState, probes: Probe[]): string {
-  const monitored = probes.filter((p) => p.state !== "unconfigured");
+  const monitored = probes.filter((p) => p.state !== "unconfigured" && p.state !== "not-deployed");
   const failing = monitored.filter((p) => p.state !== "ready");
-  const unconnected = probes.length - monitored.length;
+  const notDeployed = probes.filter((p) => p.state === "not-deployed").length;
+  const unconnected = probes.filter((p) => p.state === "unconfigured").length;
+  const tail = [notDeployed && `${notDeployed} not deployed`, unconnected && `${unconnected} out of scope`].filter(Boolean).join(" · ");
+  const withTail = (s: string) => (tail ? `${s} · ${tail}` : s);
   switch (state) {
     case "unmonitored":
       return "No service in this domain has a probe address";
+    case "not-deployed":
+      return withTail("No service in this domain is deployed here");
     case "operational":
-      return unconnected > 0
-        ? `All ${monitored.length} monitored services ready · ${unconnected} not connected`
-        : `All ${monitored.length} monitored services ready`;
+      return withTail(`All ${monitored.length} ${notDeployed ? "deployed" : "monitored"} services ready`);
+    case "config-required":
+      return withTail(
+        failing.length > 1
+          ? `${failing[0].label} needs configuration · ${failing.length - 1} more`
+          : `${failing[0].label} needs configuration`,
+      );
     case "unavailable":
-      return monitored.every((p) => p.state === "unreachable")
-        ? `None of ${monitored.length} services answered`
-        : `None of ${monitored.length} services ready`;
+      return withTail(
+        monitored.every((p) => p.state === "unreachable")
+          ? `None of ${monitored.length} services answered`
+          : `None of ${monitored.length} services ready`,
+      );
     case "degraded": {
-      const first = failing[0];
-      const what = first.state === "unreachable" ? "unreachable" : `not ready${first.httpStatus ? ` (HTTP ${first.httpStatus})` : ""}`;
-      return failing.length > 1 ? `${first.label} ${what} · ${failing.length - 1} more` : `${first.label} ${what}`;
+      const first = failing.find((p) => p.state !== "config-required") ?? failing[0];
+      const what =
+        first.state === "unreachable"
+          ? "unreachable"
+          : first.state === "config-required"
+            ? "needs configuration"
+            : `not ready${first.httpStatus ? ` (HTTP ${first.httpStatus})` : ""}`;
+      return withTail(failing.length > 1 ? `${first.label} ${what} · ${failing.length - 1} more` : `${first.label} ${what}`);
     }
   }
 }
@@ -262,8 +349,10 @@ function describe(state: DomainState, probes: Probe[]): string {
  * Probe every connected service once (services sharing an address share one
  * probe) and read each domain off the results.
  *
- * All monitored services ready → operational; some → degraded; none →
- * unavailable; no probe address at all → unmonitored.
+ * Only deployed services count (see domainStateOf): all ready → operational;
+ * the only failures need configuration → config-required; some ready →
+ * degraded; none → unavailable; nothing deployed → not-deployed; no probe
+ * address at all → unmonitored.
  */
 export async function readDomainHealth(): Promise<{ domains: DomainReading[]; checkedAt: string }> {
   // Services on each base address (for the shared-address warning), and each
@@ -282,6 +371,7 @@ export async function readDomainHealth(): Promise<{ domains: DomainReading[]; ch
   }
   const answers = new Map(await Promise.all([...targets].map(async (t) => [t, await probe(t)] as const)));
   const checkedAt = new Date().toISOString();
+  const scope = deploymentScope();
 
   const domains = BUSINESS_DOMAINS.map((domain): DomainReading => {
     const probes = (DOMAIN_DEPENDENCIES[domain.key] ?? []).map((dep): Probe => {
@@ -291,20 +381,13 @@ export async function readDomainHealth(): Promise<{ domains: DomainReading[]; ch
       return {
         ...dep,
         url: target,
-        ...answers.get(target)!,
+        ...classify(dep.service, answers.get(target)!, scope),
         sharedWith: [...(urls.get(url) ?? [])].filter((s) => s !== dep.service),
       };
     });
-    const monitored = probes.filter((p) => p.state !== "unconfigured");
+    const monitored = probes.filter((p) => p.state !== "unconfigured" && p.state !== "not-deployed");
     const ready = monitored.filter((p) => p.state === "ready").length;
-    const state: DomainState =
-      monitored.length === 0
-        ? "unmonitored"
-        : ready === monitored.length
-          ? "operational"
-          : ready === 0
-            ? "unavailable"
-            : "degraded";
+    const state = domainStateOf(probes);
     return {
       key: domain.key,
       label: domain.label,
@@ -314,6 +397,7 @@ export async function readDomainHealth(): Promise<{ domains: DomainReading[]; ch
       probes,
       monitored: monitored.length,
       ready,
+      notDeployed: probes.filter((p) => p.state === "not-deployed").length,
       condition: describe(state, probes),
     };
   });
@@ -340,13 +424,14 @@ export async function probeDependencies(deps: Dependency[]): Promise<{ probes: P
     targets.add(targetOf(dep));
   }
   const answers = new Map(await Promise.all([...targets].map(async (t) => [t, await probe(t)] as const)));
+  const scope = deploymentScope();
   const probes = deps.map((dep): Probe => {
     if (!dep.key) return { ...dep, state: "unconfigured", sharedWith: [] };
     const target = targetOf(dep);
     return {
       ...dep,
       url: target,
-      ...answers.get(target)!,
+      ...classify(dep.service, answers.get(target)!, scope),
       sharedWith: [...(urls.get(serviceUrl(dep.key)) ?? [])].filter((s) => s !== dep.service),
     };
   });

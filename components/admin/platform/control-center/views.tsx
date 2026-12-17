@@ -176,7 +176,7 @@ export function DomainGrid({ q, domains, selected }: { q: CenterQuery; domains: 
 
 export function DomainInspector({ q, domain, services }: { q: CenterQuery; domain: RegisterDomain; services: RegisterService[] }) {
   const own = services.filter((s) => s.domainKey === domain.key);
-  const monitored = own.filter((s) => s.state !== "unconfigured");
+  const monitored = own.filter((s) => s.state !== "unconfigured" && s.state !== "not-deployed");
   const ready = monitored.filter((s) => s.state === "ready").length;
   const assigned = domain.owners.length ? own.length : 0;
   const mismatch = ownerCountMismatch(domain);
@@ -290,7 +290,7 @@ function ServiceRows({ services, compact = false }: { services: RegisterService[
           {services.map((s) => {
             const o = ownerText(s);
             const st = STATUS_VIEW[s.state];
-            const detail = s.state === "not-ready" ? `HTTP ${s.httpStatus ?? "?"}${s.reason ? ` · ${s.reason}` : ""}` : s.state === "unreachable" ? s.reason : s.state === "unconfigured" ? "The console has no address for this service" : s.latencyMs != null ? `${s.latencyMs} ms` : undefined;
+            const detail = s.state === "not-ready" ? `HTTP ${s.httpStatus ?? "?"}${s.reason ? ` · ${s.reason}` : ""}` : s.state === "unreachable" ? s.reason : s.state === "unconfigured" ? "The console has no address for this service" : s.state === "not-deployed" || s.state === "config-required" ? s.reason : s.latencyMs != null ? `${s.latencyMs} ms` : undefined;
             return (
               <tr key={s.service} className="border-b border-slate-100 last:border-0 dark:border-slate-800/60">
                 <td className="py-2 pr-3">
