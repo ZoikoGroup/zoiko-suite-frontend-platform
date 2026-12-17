@@ -11,8 +11,10 @@
 //                              GET  /v1/trial-balance/{id}/export (CSV)
 //
 // Money arrives as exact decimal strings on everything in this module. It is
-// kept as a string all the way to the screen and summed with lib/decimal, never
-// with Number.
+// kept as a string all the way to the screen and formatted with lib/decimal,
+// never passed through Number. Nothing here adds amounts up: totals and
+// whether a dataset balances are the service's to state (ZS-API-001 §13,
+// ZS-FIN-FE-DEC-001 §04), so a total the service did not return is not shown.
 //
 // Every route here is authorized inside the service against authorization-svc,
 // failing closed. The ledger and trial-balance routes check the legal entity
@@ -22,7 +24,6 @@
 import { apiGet, apiPost, type ApiError, type ApiResult, type Identity } from "./client";
 import { REQUEST_TIMEOUT_MS, serviceUrl } from "./config";
 import { envelopeHeaders } from "./envelope";
-import { sumDecimals, subtractDecimal, isZeroDecimal } from "@/lib/decimal";
 
 type Scoped = Identity & { tenantId: string };
 
@@ -209,24 +210,6 @@ export async function queryLedger(input: LedgerQuery): Promise<ApiResult<LedgerP
   return { ok: true, data: { entries: body.entries ?? [], nextCursor: body.next_cursor ?? undefined } };
 }
 
-/**
- * Debit and credit totals per currency.
- *
- * Never one figure across currencies: a ledger page can hold more than one,
- * and adding pounds to dollars gives a number with no meaning.
- */
-export function ledgerTotals(entries: LedgerEntry[]): { currency: string; debit: string; credit: string; net: string; lines: number }[] {
-  const groups = new Map<string, LedgerEntry[]>();
-  for (const e of entries) groups.set(e.currency_code, [...(groups.get(e.currency_code) ?? []), e]);
-  return [...groups.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([currency, rows]) => {
-      const debit = sumDecimals(rows.map((r) => r.debit_amount)).total;
-      const credit = sumDecimals(rows.map((r) => r.credit_amount)).total;
-      return { currency, debit, credit, net: subtractDecimal(debit, credit) ?? "—", lines: rows.length };
-    });
-}
-
 /** The derived balance projection for one account in one period. */
 export type LedgerBalance = {
   tenant_id: string;
@@ -371,30 +354,54 @@ export async function fetchTrialBalanceExport(
   return { ok: true, response };
 }
 
-export type TrialBalanceTotals = {
-  debit: string | null;
-  credit: string | null;
-  net: string;
-  /** Sum of every net balance is zero: debits equal credits. */
-  balanced: boolean;
-  lines: number;
-  /** The figures came from the dataset's own recorded totals rather than
-   *  being summed here. */
-  recorded: boolean;
+/**
+ * What the page may say about a dataset's totals and standing: only what the
+ * service recorded, never anything worked out here.
+ *
+ * ZS-FIN-FE-DEC-001 §04: "Exact decimal arithmetic alone does not make a
+ * frontend sum authoritative … No client trial balance validation." So:
+ * - the totals are the dataset's recorded `total_debit` / `total_credit`, or
+ *   absent. A dataset compiled before the service recorded them shows none;
+ *   its lines are not summed to fill the gap;
+ * - whether it agrees with the ledger comes only from the service's own
+ *   validation (`validation.matched`). Comparing debit to credit here would be
+ *   a client-side validation, so an unvalidated dataset says "not validated".
+ */
+export type TrialBalanceStanding =
+  | { kind: "agreed"; validation: TrialBalanceValidation }
+  | { kind: "disagreed"; validation: TrialBalanceValidation; differences: number }
+  | { kind: "not-validated" };
+
+export type TrialBalanceFigures = {
+  /** As recorded by the service; null on a dataset compiled before it recorded totals. */
+  totalDebit: string | null;
+  totalCredit: string | null;
+  /** The service's recorded line count; null when it recorded none. */
+  recordedLines: number | null;
+  /** Lines the service actually returned. */
+  returnedLines: number;
+  /** The service recorded a line count that is not the number of lines it returned. */
+  lineCountDiffers: boolean;
+  standing: TrialBalanceStanding;
 };
 
-/**
- * Totals for a dataset. Prefers the totals the service recorded with it; an
- * older dataset has none, and they are summed from its lines instead. The
- * balance check is on the sum of net balances, which every dataset carries.
- */
-export function trialBalanceTotals(tb: TrialBalance): TrialBalanceTotals {
-  const lines = tb.lines ?? [];
-  const net = sumDecimals(lines.map((l) => l.net_balance)).total;
-  const haveSides = lines.length > 0 && lines.every((l) => l.debit_total != null && l.credit_total != null);
-  const debit = tb.total_debit ?? (haveSides ? sumDecimals(lines.map((l) => l.debit_total)).total : null);
-  const credit = tb.total_credit ?? (haveSides ? sumDecimals(lines.map((l) => l.credit_total)).total : null);
-  return { debit, credit, net, balanced: isZeroDecimal(net), lines: tb.line_count ?? lines.length, recorded: tb.total_debit != null };
+export function trialBalanceFigures(tb: TrialBalance): TrialBalanceFigures {
+  const returnedLines = tb.lines?.length ?? 0;
+  const recordedLines = tb.line_count ?? null;
+  const v = tb.validation ?? null;
+  const standing: TrialBalanceStanding = !v
+    ? { kind: "not-validated" }
+    : v.matched
+      ? { kind: "agreed", validation: v }
+      : { kind: "disagreed", validation: v, differences: v.differences?.length ?? 0 };
+  return {
+    totalDebit: tb.total_debit ?? null,
+    totalCredit: tb.total_credit ?? null,
+    recordedLines,
+    returnedLines,
+    lineCountDiffers: recordedLines != null && recordedLines !== returnedLines,
+    standing,
+  };
 }
 
 /** Plain words for the refusals this module's routes can bring. */

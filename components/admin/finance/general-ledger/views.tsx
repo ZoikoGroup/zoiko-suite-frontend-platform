@@ -31,10 +31,9 @@ import {
   explainBooksError,
   getAccountBalance,
   getTrialBalance,
-  ledgerTotals,
   queryLedger,
   summariseAccounts,
-  trialBalanceTotals,
+  trialBalanceFigures,
   type Account,
   type TrialBalance,
 } from "@/lib/api/general-ledger-books";
@@ -504,25 +503,17 @@ async function LedgerEntries({ q, identity, entity, accounts }: { q: GlQuery; id
       />
     );
   }
-  const totals = ledgerTotals(entries);
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className={H2}>Entries</h2>
-          <p className={SUB}>
-            {entries.length} {entries.length === 1 ? "entry" : "entries"} on this page{q.after ? `, after ledger position ${q.after}` : ""}. Totals
-            below are for this page only, per currency.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {totals.map((t) => (
-            <div key={t.currency} className="rounded-lg border border-slate-200 px-3 py-1.5 text-[12px] dark:border-slate-800">
-              <span className="font-semibold">{t.currency}</span> · Dr {formatDecimal(t.debit)} · Cr {formatDecimal(t.credit)} ·{" "}
-              <span className={cn("font-semibold", isZeroDecimal(t.net) ? "text-emerald-700" : "text-navy-900 dark:text-slate-100")}>Net {formatDecimal(t.net)}</span>
-            </div>
-          ))}
-        </div>
+      <div>
+        <h2 className={H2}>Entries</h2>
+        <p className={SUB}>
+          {entries.length} {entries.length === 1 ? "entry" : "entries"} on this page{q.after ? `, after ledger position ${q.after}` : ""}
+          {nextCursor != null ? "; more follow" : ""}.{" "}
+          {q.account && q.period
+            ? "The account's totals for the period are the service's balance, shown above."
+            : "The ledger returns entries, not totals. For an account's debits, credits and net balance, choose an account and a period: the service's balance is shown above the entries."}
+        </p>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full">
@@ -640,7 +631,8 @@ async function TrialBalanceDataset({ id, identity, accounts }: { id: string; ide
     );
   }
   const tb: TrialBalance = result.data;
-  const totals = trialBalanceTotals(tb);
+  const figures = trialBalanceFigures(tb);
+  const { standing } = figures;
   const status = TB_STATUS[tb.status] ?? { label: tb.status, tone: "neutral" as const };
   const byCode = new Map(accounts.ok ? accounts.data.map((a) => [a.account_code, a]) : []);
   const lines = [...(tb.lines ?? [])].sort((a, b) => a.account_code.localeCompare(b.account_code, "en", { numeric: true }));
@@ -652,11 +644,16 @@ async function TrialBalanceDataset({ id, identity, accounts }: { id: string; ide
           <div className="flex flex-wrap items-center gap-2">
             <h2 className={H2}>Trial balance · {tb.fiscal_period}</h2>
             <Badge tone={status.tone} dot>{status.label}</Badge>
-            {totals.balanced ? (
-              <Badge tone="success"><CheckCircle2 className="h-3 w-3" /> Debits equal credits</Badge>
-            ) : (
-              <Badge tone="danger"><AlertTriangle className="h-3 w-3" /> Out of balance by {formatDecimal(totals.net)}</Badge>
+            {standing.kind === "agreed" && (
+              <Badge tone="success"><CheckCircle2 className="h-3 w-3" /> Agreed with the ledger</Badge>
             )}
+            {standing.kind === "disagreed" && (
+              <Badge tone="danger">
+                <AlertTriangle className="h-3 w-3" /> Did not agree with the ledger
+                {standing.differences > 0 ? ` · ${standing.differences} ${standing.differences === 1 ? "account differs" : "accounts differ"}` : ""}
+              </Badge>
+            )}
+            {standing.kind === "not-validated" && <Badge tone="neutral">Not validated</Badge>}
           </div>
           <dl className="mt-2 grid gap-x-6 gap-y-1 text-[12px] text-slate-600 sm:grid-cols-2 dark:text-slate-400">
             <div>Dataset <CopyableId value={tb.trial_balance_snapshot_id} /></div>
@@ -689,16 +686,34 @@ async function TrialBalanceDataset({ id, identity, accounts }: { id: string; ide
         </div>
       </div>
 
-      {tb.validation && (
-        <p className={cn("mt-3 rounded-lg px-3 py-2 text-[12px]", tb.validation.matched ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300" : "bg-amber-50 text-amber-800")}>
-          {tb.validation.matched ? "Agreed with the ledger" : "Did not agree with the ledger"} when validated {formatDateTime(tb.validation.validated_at)}. Ledger
-          totals then: Dr {formatDecimal(tb.validation.ledger_total_debit)} · Cr {formatDecimal(tb.validation.ledger_total_credit)}.
+      {standing.kind === "not-validated" ? (
+        <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-[12px] text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
+          {tb.status === "GENERATED"
+            ? "The service has not checked this dataset against the ledger yet. Validate it to have the service compare every account to the ledger at this dataset's position; this page does not judge whether it balances."
+            : "The service holds no validation result for this dataset."}
+        </p>
+      ) : (
+        <p
+          className={cn(
+            "mt-3 rounded-lg px-3 py-2 text-[12px]",
+            standing.kind === "agreed" ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300" : "bg-rose-50 text-rose-800 dark:bg-rose-500/10 dark:text-rose-300",
+          )}
+        >
+          {standing.kind === "agreed" ? "Agreed with the ledger" : "Did not agree with the ledger"} when the service validated it{" "}
+          {formatDateTime(standing.validation.validated_at)}, by <span className="font-mono">{standing.validation.validated_by.slice(0, 8)}</span>. Ledger
+          totals the service recorded then: Dr {formatDecimal(standing.validation.ledger_total_debit)} · Cr {formatDecimal(standing.validation.ledger_total_credit)}.
         </p>
       )}
 
       {lines.length === 0 ? (
         <div className="mt-4">
-          <PanelEmptyState icon={Landmark} label="No balances in this period" hint="No posted journal touched this entity in this period when the dataset was compiled." />
+          {figures.lineCountDiffers ? (
+            <p className="rounded-lg bg-amber-50 px-3 py-2 text-[12px] text-amber-800">
+              The service recorded {figures.recordedLines} lines for this dataset but returned none. Use the CSV export or compile again.
+            </p>
+          ) : (
+            <PanelEmptyState icon={Landmark} label="No balances in this period" hint="No posted journal touched this entity in this period when the dataset was compiled." />
+          )}
         </div>
       ) : (
         <div className="mt-4 overflow-x-auto">
@@ -739,17 +754,29 @@ async function TrialBalanceDataset({ id, identity, accounts }: { id: string; ide
             <tfoot className="border-t-2 border-slate-200 dark:border-slate-700">
               <tr>
                 <td className={cn(TD, "font-semibold")} colSpan={3}>
-                  Total · {totals.lines} {totals.lines === 1 ? "account" : "accounts"}
+                  Totals recorded by the service
+                  <span className="block text-[11px] font-normal text-slate-500">
+                    {figures.recordedLines != null
+                      ? `${figures.recordedLines} ${figures.recordedLines === 1 ? "account" : "accounts"}`
+                      : `${figures.returnedLines} ${figures.returnedLines === 1 ? "row" : "rows"} shown; no line count recorded`}
+                  </span>
                 </td>
-                <td className={cn(NUM, "font-semibold")}>{totals.debit != null ? formatDecimal(totals.debit) : "—"}</td>
-                <td className={cn(NUM, "font-semibold")}>{totals.credit != null ? formatDecimal(totals.credit) : "—"}</td>
-                <td className={cn(NUM, "font-bold", totals.balanced ? "text-emerald-700" : "text-rose-600")}>{formatDecimal(totals.net)}</td>
+                <td className={cn(NUM, "font-semibold")}>{figures.totalDebit != null ? formatDecimal(figures.totalDebit) : "—"}</td>
+                <td className={cn(NUM, "font-semibold")}>{figures.totalCredit != null ? formatDecimal(figures.totalCredit) : "—"}</td>
+                <td className={cn(NUM, "text-slate-400")} title="The service records no net total for a dataset">—</td>
               </tr>
             </tfoot>
           </table>
-          {totals.debit == null && (
+          {figures.totalDebit == null && (
             <p className="mt-2 text-[11px] text-slate-500">
-              This dataset was compiled before the service recorded debit and credit totals, so only net balances are shown.
+              This dataset was compiled before the service recorded debit and credit totals, so none are shown: the page does not add the lines up
+              to fill the gap. Compile a fresh dataset for totals the service records.
+            </p>
+          )}
+          {figures.lineCountDiffers && (
+            <p className="mt-2 text-[11px] text-amber-700">
+              The service recorded {figures.recordedLines} lines for this dataset but returned {figures.returnedLines}. Rely on the CSV export or
+              compile again before using these figures.
             </p>
           )}
         </div>

@@ -1,11 +1,16 @@
-// Exact decimal arithmetic for money that arrives as a string.
+// Reading and displaying money that arrives as an exact decimal string.
 //
 // general-ledger-svc returns ledger amounts, trial-balance lines and balances
 // as exact decimal strings (ZS-DATA-001 D06: binary floating point is
-// prohibited for monetary values). Summing them with Number would bring the
-// float error back at the last step: 0.1 + 0.2 is not 0.3, and the sum is what
-// decides whether a page says the books balance. These helpers work on scaled
-// BigInts instead, so a total is exactly what the service would compute.
+// prohibited for monetary values). Passing them through Number would round
+// them; these helpers work on scaled BigInts so a figure is shown exactly as
+// the service sent it.
+//
+// There is deliberately no sum or subtract here. Totals, balances and whether
+// books agree are the service's to state, not the browser's (ZS-API-001 §13:
+// "clients do not recalculate … ledger results"; ZS-FIN-FE-DEC-001 §04:
+// "exact decimal arithmetic alone does not make a frontend sum
+// authoritative"). Show the total the service returned, or none.
 
 // BigInt() calls rather than 0n literals: the project targets below ES2020.
 const ZERO = BigInt(0);
@@ -38,35 +43,7 @@ function render(units: bigint, scale: number): string {
   return `${negative ? "-" : ""}${whole}${frac}`;
 }
 
-/**
- * Sum exact decimal strings. Values that are not decimals are skipped and
- * counted, so a caller can say "n values could not be read" rather than
- * presenting a total that silently left them out.
- */
-export function sumDecimals(values: (string | null | undefined)[]): { total: string; skipped: number } {
-  const parsed: Scaled[] = [];
-  let skipped = 0;
-  for (const v of values) {
-    if (v == null || v === "") continue;
-    const p = parseDecimal(v);
-    if (p) parsed.push(p);
-    else skipped += 1;
-  }
-  const scale = Math.max(2, ...parsed.map((p) => p.scale));
-  const units = parsed.reduce((acc, p) => acc + rescale(p, scale), ZERO);
-  return { total: render(units, scale), skipped };
-}
-
-/** a - b, exactly. Null when either side is not a decimal. */
-export function subtractDecimal(a: string, b: string): string | null {
-  const pa = parseDecimal(a);
-  const pb = parseDecimal(b);
-  if (!pa || !pb) return null;
-  const scale = Math.max(2, pa.scale, pb.scale);
-  return render(rescale(pa, scale) - rescale(pb, scale), scale);
-}
-
-/** -1, 0 or 1. Null when either side is not a decimal. */
+/** -1, 0 or 1. Null when either side is not a decimal. For ordering, not for judging balances. */
 export function compareDecimal(a: string, b: string): -1 | 0 | 1 | null {
   const pa = parseDecimal(a);
   const pb = parseDecimal(b);

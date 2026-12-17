@@ -1,14 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   accountTree,
-  ledgerTotals,
   queryLedger,
   summariseAccounts,
-  trialBalanceTotals,
+  trialBalanceFigures,
   validateTrialBalance,
   type Account,
-  type LedgerEntry,
   type TrialBalance,
+  type TrialBalanceValidation,
 } from "./general-ledger-books";
 
 const identity = { principalId: "p-1", tenantId: "t-1", legalEntityId: "e-1" };
@@ -72,30 +71,44 @@ describe("summariseAccounts", () => {
   });
 });
 
-describe("ledgerTotals", () => {
-  const e = (ccy: string, dr: string, cr: string) => ({ currency_code: ccy, debit_amount: dr, credit_amount: cr }) as LedgerEntry;
-  it("never adds across currencies, and sums exactly", () => {
-    expect(ledgerTotals([e("USD", "0.1", "0"), e("GBP", "5", "0"), e("USD", "0.2", "0"), e("USD", "0", "0.3")])).toEqual([
-      { currency: "GBP", debit: "5.00", credit: "0.00", net: "5.00", lines: 1 },
-      { currency: "USD", debit: "0.30", credit: "0.30", net: "0.00", lines: 3 },
-    ]);
-  });
-});
-
-describe("trialBalanceTotals", () => {
-  const base = { lines: [], total_debit: null, total_credit: null, line_count: null } as unknown as TrialBalance;
-  it("prefers the recorded totals", () => {
-    const t = trialBalanceTotals({ ...base, total_debit: "10.00", total_credit: "10.00", line_count: 2, lines: [{ account_code: "1", net_balance: "10" }, { account_code: "2", net_balance: "-10" }] });
-    expect(t).toMatchObject({ debit: "10.00", credit: "10.00", balanced: true, lines: 2, recorded: true });
+describe("trialBalanceFigures", () => {
+  const base = { status: "GENERATED", lines: [], total_debit: null, total_credit: null, line_count: null } as unknown as TrialBalance;
+  const validation = (matched: boolean, differences: TrialBalanceValidation["differences"] = []): TrialBalanceValidation => ({
+    matched,
+    ledger_total_debit: "10.00",
+    ledger_total_credit: "10.00",
+    differences,
+    validated_at: "2026-12-17T10:00:00Z",
+    validated_by: "p-9",
   });
 
-  it("sums the sides from lines on a dataset with no recorded totals", () => {
-    const t = trialBalanceTotals({ ...base, lines: [{ account_code: "1", net_balance: "5", debit_total: "5", credit_total: "0" }, { account_code: "2", net_balance: "-4.99", debit_total: "0", credit_total: "4.99" }] });
-    expect(t).toMatchObject({ debit: "5.00", credit: "4.99", net: "0.01", balanced: false, recorded: false });
+  it("passes the recorded totals through untouched", () => {
+    const f = trialBalanceFigures({ ...base, total_debit: "10.00", total_credit: "10.00", line_count: 2, lines: [{ account_code: "1", net_balance: "10" }, { account_code: "2", net_balance: "-10" }] });
+    expect(f).toMatchObject({ totalDebit: "10.00", totalCredit: "10.00", recordedLines: 2, returnedLines: 2, lineCountDiffers: false });
   });
 
-  it("shows no sides when an older dataset carries only net balances", () => {
-    expect(trialBalanceTotals({ ...base, lines: [{ account_code: "1", net_balance: "0" }] })).toMatchObject({ debit: null, credit: null, balanced: true });
+  it("never sums the lines when the service recorded no totals", () => {
+    const f = trialBalanceFigures({ ...base, lines: [{ account_code: "1", net_balance: "5", debit_total: "5", credit_total: "0" }, { account_code: "2", net_balance: "-4.99", debit_total: "0", credit_total: "4.99" }] });
+    expect(f).toMatchObject({ totalDebit: null, totalCredit: null, recordedLines: null, returnedLines: 2, lineCountDiffers: false });
+  });
+
+  it("does not judge balance itself: an unvalidated dataset is 'not validated', even when its nets sum to zero or its sides are equal", () => {
+    const f = trialBalanceFigures({ ...base, total_debit: "10.00", total_credit: "10.00", lines: [{ account_code: "1", net_balance: "10" }, { account_code: "2", net_balance: "-10" }] });
+    expect(f.standing).toEqual({ kind: "not-validated" });
+    const lopsided = trialBalanceFigures({ ...base, total_debit: "10.00", total_credit: "9.99" });
+    expect(lopsided.standing).toEqual({ kind: "not-validated" });
+  });
+
+  it("takes agreement only from the service's validation", () => {
+    expect(trialBalanceFigures({ ...base, status: "VALIDATED", validation: validation(true) }).standing).toMatchObject({ kind: "agreed" });
+    const d = { account_code: "1000", dataset_net: "5", ledger_net: "6", difference_net: "-1" };
+    expect(trialBalanceFigures({ ...base, validation: validation(false, [d, { ...d, account_code: "2000" }]) }).standing).toMatchObject({ kind: "disagreed", differences: 2 });
+    expect(trialBalanceFigures({ ...base, validation: validation(false, null) }).standing).toMatchObject({ kind: "disagreed", differences: 0 });
+  });
+
+  it("flags a recorded line count that is not what was returned", () => {
+    expect(trialBalanceFigures({ ...base, line_count: 3, lines: [{ account_code: "1", net_balance: "0" }] })).toMatchObject({ recordedLines: 3, returnedLines: 1, lineCountDiffers: true });
+    expect(trialBalanceFigures({ ...base, line_count: 2, lines: null })).toMatchObject({ returnedLines: 0, lineCountDiffers: true });
   });
 });
 
