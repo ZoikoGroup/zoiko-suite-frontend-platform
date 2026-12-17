@@ -332,7 +332,7 @@ export function MoveStatusForm({
         </div>
       )}
       {lifecycle === "EXTENDED" && target === "FULFILLED" && (
-        <input name="fulfillment_evidence_ref" placeholder="Evidence reference (filing receipt, document id…)" aria-label="Evidence" className={FIELD} />
+        <input name="fulfillment_evidence_ref" required placeholder="Evidence reference (filing receipt, document id…)" aria-label="Evidence" className={FIELD} />
       )}
       {lifecycle === "EXTENDED" && target === "WAIVED" && (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
