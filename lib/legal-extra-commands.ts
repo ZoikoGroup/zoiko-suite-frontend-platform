@@ -8,6 +8,8 @@
 // Pure data. The type import is erased, so there is no import cycle with register-commands.ts.
 
 import type { Command, Field } from "@/lib/register-commands";
+import { explainResolutionRefusal } from "@/lib/legal-resolution-commands";
+import { explainGovernanceRefusal } from "@/lib/legal-governance-commands";
 
 const TXT = "textarea" as const;
 const DATE = "date" as const;
@@ -129,6 +131,10 @@ export const LEGAL_EXTRA_COMMANDS: readonly Command[] = [
  * message is always kept after it: this only adds, and never replaces what the service said.
  */
 export function explainConflict(message: string): string {
+  const resolution = explainResolutionRefusal(message);
+  if (resolution) return resolution;
+  const governance = explainGovernanceRefusal(message);
+  if (governance) return governance;
   const m = message.toLowerCase();
   if (m.includes("active encumbrance")) {
     return `Blocked by an active encumbrance. Release it in the Encumbrances section of this asset, then try again. ${message}`;

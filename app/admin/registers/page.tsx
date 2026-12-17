@@ -23,6 +23,7 @@ import { listFeedIntake, listFeedRules, listRegisterFeedGaps } from "@/lib/api/r
 import { IPEncumbranceRegister, OPS_TABS, OpsTab, isOpsTab } from "@/components/admin/registers/OpsTab";
 import { OfficerDrawer, RecordDrawer } from "@/components/admin/registers/RecordDrawer";
 import { COMMAND_BY_KEY } from "@/lib/register-commands";
+import { governanceParams } from "@/lib/legal-governance-commands";
 import { buildLegalCalendar } from "@/lib/legal-calendar";
 import { currentSession } from "@/lib/authz-inbox";
 import type { ApiError } from "@/lib/api/client";
@@ -291,7 +292,7 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
             tab={tab}
             identity={identity}
             entity={entity}
-            params={{ open: first(params.open), kind: first(params.kind), holder: first(params.holder), as_of: first(params.as_of), basis: first(params.basis), rtype: first(params.rtype), digest: first(params.digest) }}
+            params={{ open: first(params.open), kind: first(params.kind), holder: first(params.holder), as_of: first(params.as_of), basis: first(params.basis), rtype: first(params.rtype), digest: first(params.digest), gov: governanceParams(params) }}
             correlationId={correlationId}
           />
         )}

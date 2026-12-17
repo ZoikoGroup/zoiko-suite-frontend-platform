@@ -9,6 +9,8 @@
 import { apiGet, type ApiResult, type Identity } from "./client";
 import type { ServiceName } from "./config";
 import { explainRegisterError } from "./legal-registers";
+import { getEnvelopeOpsDetail } from "./signatures";
+import { resolutionDetail } from "./resolutions";
 import { listCorporateActions, listClauses, listTemplates, listObligationsPage, listBoardMeetings, listBoardResolutions } from "./legal";
 
 type Rec = Record<string, unknown>;
@@ -44,7 +46,7 @@ export type OpsDetail = {
 
 export type OpsKind =
   | "contract" | "clause" | "template" | "deviation" | "relationship" | "opportunity" | "share_txn" | "caction" | "obligation"
-  | "snapshot" | "meeting" | "resolution" | "crecord";
+  | "snapshot" | "meeting" | "resolution" | "crecord" | "envelope";
 
 // ── helpers ─────────────────────────────────────────────────────────────────
 
@@ -253,6 +255,7 @@ const VARIATION_ACTIONS: Record<string, string[]> = {
 const VARIATION_KEYS = ["variation_approve", "variation_reject", "variation_withdraw", "variation_apply"];
 
 export async function getOpsDetail(identity: Identity, kind: OpsKind, id: string): Promise<ApiResult<OpsDetail>> {
+  if (kind === "envelope") return getEnvelopeOpsDetail(identity, id);
   const e = enc(id);
   switch (kind) {
     case "contract": {
@@ -466,27 +469,7 @@ export async function getOpsDetail(identity: Identity, kind: OpsKind, id: string
       };
     }
     case "resolution": {
-      const head = await apiGet<Rec>("boardResolutions", `/v1/resolutions/${e}`, { identity });
-      if (!head.ok) return head;
-      const r = head.data;
-      const [roster, votes, quorum] = await Promise.all([
-        rowsOf("boardResolutions", `/v1/resolutions/${e}/roster`, "roster", identity),
-        rowsOf("boardResolutions", `/v1/resolutions/${e}/votes`, "votes", identity),
-        apiGet<Rec>("boardResolutions", `/v1/resolutions/${e}/quorum`, { identity }),
-      ]);
-      const q = quorum.ok ? quorum.data : null;
-      return {
-        ok: true,
-        data: {
-          kind, id, title: `${s(r.resolution_number)} ${s(r.title)}`, status: s(r.status),
-          facts: [["Category", s(r.category)], ["Meeting", s(r.meeting_id)], ["Votes for", s(r.votes_for)], ["Votes against", s(r.votes_against)], ["Abstentions", s(r.abstentions)], ["Quorum", q ? `${s(q.votes_cast)} of ${s(q.quorum_threshold)} needed, roster ${s(q.roster_size)}: ${q.quorum_met ? "met" : "not met"}` : "Could not be read"], ["Passed", r.passed_at ? `${day(r.passed_at)} by ${s(r.passed_by)}` : "—"], ["Document", s(r.document_vault_id) || "—"]],
-          sections: [
-            { label: "Text", items: [{ id: "content", title: s(r.content) || "No text recorded", lines: [] }] },
-            section("Voter roster", roster, (v) => ({ id: s(v.voter_principal_id), title: s(v.voter_principal_id), lines: join(`frozen ${day(v.frozen_at)}`) })),
-            section("Votes", votes, (v) => ({ id: s(v.voter_principal_id), title: s(v.voter_principal_id), status: s(v.vote), lines: join(`cast ${day(v.cast_at)} by ${s(v.cast_by)}`) })),
-          ],
-        },
-      };
+      return resolutionDetail(identity, id);
     }
   }
 }

@@ -10,6 +10,9 @@
 import type { ServiceName } from "@/lib/api/config";
 import { LEGAL_OPS_COMMANDS } from "@/lib/legal-ops-commands";
 import { LEGAL_EXTRA_COMMANDS } from "@/lib/legal-extra-commands";
+import { GOVERNANCE_COMMANDS } from "@/lib/legal-governance-commands";
+import { LEGAL_RESOLUTION_COMMANDS } from "@/lib/legal-resolution-commands";
+import { SIGNATURE_COMMANDS } from "@/lib/legal-signature-commands";
 
 /** "list" is a comma- or line-separated list, sent as an array of strings. */
 export type FieldKind = "text" | "textarea" | "date" | "number" | "select" | "checkbox" | "list";
@@ -24,6 +27,8 @@ export type Field = {
   placeholder?: string;
   /** Sent inside this object of the body (`particulars`), not at its top level. */
   group?: string;
+  /** A date field the service reads as a timestamp (RFC 3339): sent as midnight UTC of the chosen day. */
+  timestamp?: boolean;
 };
 
 export type RegisterKind =
@@ -32,8 +37,14 @@ export type RegisterKind =
   | "contract" | "clause" | "template" | "deviation" | "relationship" | "opportunity" | "share_txn" | "caction" | "obligation"
   // board meetings and the corporate record (lib/legal-extra-commands.ts)
   | "meeting" | "crecord"
+  // board and shareholder resolutions (lib/legal-resolution-commands.ts)
+  | "resolution"
+  // signature envelopes of esignature-integration-svc (lib/legal-signature-commands.ts)
+  | "envelope"
   // LEG-12 register feed rules (obligations-svc)
   | "feedrule"
+  // contract review policies (lib/legal-governance-commands.ts)
+  | "review_policy"
   // parked outbox events of corporate-actions-svc
   | "outbox";
 
@@ -49,6 +60,8 @@ export type Command = {
   fields: readonly Field[];
   /** Adds legal_entity_id to the body (creation commands). */
   withEntity?: boolean;
+  /** Body fields the command always sends with a fixed value (a draft flag), so a form cannot change them. */
+  fixed?: Readonly<Record<string, unknown>>;
   /**
    * The statuses of the open record in which the command is offered, as the drawer shows them. Left out, the command is
    * always offered. This only keeps the list to what can apply: the service still decides, and refuses a step that is
@@ -65,6 +78,8 @@ export type Command = {
    * that is not the calling principal, so the console sets it from the session and never from the form.
    */
   actor?: string;
+  /** Sends the selected legal entity as ?legal_entity_id= on the path, for routes that authorize on the entity named there. */
+  entityQuery?: boolean;
   /** X-Purpose-Context, for the services that require one on writes. */
   purpose?: string;
   /** A short success sentence. */
@@ -183,7 +198,7 @@ export const COMMANDS: readonly Command[] = [
   { key: "permit_evidence", kind: "permit", title: "Link evidence", description: "A supporting document.", service: "filingTracker", path: "/v1/permits/{id}/evidence", done: "Evidence linked.", fields: [{ name: "document_ref", label: "Document reference", required: true }, { name: "description", label: "Description" }] },
 ];
 
-const ALL_COMMANDS: readonly Command[] = [...COMMANDS, ...LEGAL_OPS_COMMANDS, ...LEGAL_EXTRA_COMMANDS];
+const ALL_COMMANDS: readonly Command[] = [...COMMANDS, ...LEGAL_OPS_COMMANDS, ...LEGAL_EXTRA_COMMANDS, ...GOVERNANCE_COMMANDS, ...LEGAL_RESOLUTION_COMMANDS, ...SIGNATURE_COMMANDS];
 
 export const COMMAND_BY_KEY: ReadonlyMap<string, Command> = new Map(ALL_COMMANDS.map((c) => [c.key, c]));
 
@@ -210,6 +225,7 @@ export function buildBody(cmd: Command, values: Record<string, string>, entityId
     if (!entityId) return { ok: false, message: "No legal entity is selected." };
     body.legal_entity_id = entityId;
   }
+  if (cmd.fixed) Object.assign(body, cmd.fixed);
   const put = (f: Field, v: unknown) => {
     if (!f.group) {
       body[f.name] = v;
@@ -238,7 +254,7 @@ export function buildBody(cmd: Command, values: Record<string, string>, entityId
       if (!Number.isFinite(n)) return { ok: false, message: `${f.label} must be a number.` };
       put(f, n);
     } else {
-      put(f, raw);
+      put(f, f.timestamp && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00:00Z` : raw);
     }
   }
   return { ok: true, body };

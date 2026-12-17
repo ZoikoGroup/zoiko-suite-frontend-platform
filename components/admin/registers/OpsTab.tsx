@@ -11,10 +11,13 @@ import { COMMAND_BY_KEY, commandsFor, type RegisterKind } from "@/lib/register-c
 import type { ApiError, ApiResult, Identity } from "@/lib/api/client";
 import { explainRegisterError } from "@/lib/api/legal-registers";
 import { listParkedEvents } from "@/lib/api/outbox";
+import { listEnvelopeRegister } from "@/lib/api/signatures";
 import { ParkedEventsView } from "./ParkedEvents";
+import { ClauseLookups, DrawerLookups, ObligationViews, ReviewPolicies } from "./GovernanceViews";
+import { getGovernedDetail, type GovKind } from "@/lib/api/contract-governance";
+import type { GovParams } from "@/lib/legal-governance-commands";
 import {
   getHolderPosition,
-  getOpsDetail,
   getRecordsAsOf,
   listCorporateRecords,
   listIPEncumbrances,
@@ -31,7 +34,6 @@ import {
   listSnapshots,
   listTemplateRegister,
   type OpsDetail,
-  type OpsKind,
   type OpsList,
 } from "@/lib/api/legal-ops";
 
@@ -44,19 +46,20 @@ export const OPS_TABS = [
   { key: "obligations", label: "Contract obligations" },
   { key: "board", label: "Board" },
   { key: "records", label: "Corporate record" },
+  { key: "signatures", label: "Signatures" },
 ] as const;
 export type OpsTabKey = (typeof OPS_TABS)[number]["key"];
 export const isOpsTab = (v: string): v is OpsTabKey => OPS_TABS.some((t) => t.key === v);
 
-type Params = { open?: string; kind?: string; holder?: string; as_of?: string; basis?: string; rtype?: string; digest?: string };
+type Params = { open?: string; kind?: string; holder?: string; as_of?: string; basis?: string; rtype?: string; digest?: string; gov?: GovParams };
 
 const words = (s: string): string => s.toLowerCase().replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 const RECORD_TYPES = [["REGISTRY_PARTICULARS", "Registry particulars"], ["CONSTITUTIONAL_DOCUMENT", "Constitutional document"], ["CERTIFICATE", "Certificate"], ["FILING_ARTIFACT", "Filing artifact"], ["RECORD_BOOK_ENTRY", "Record book entry"]] as const;
-const KINDS: readonly OpsKind[] = ["contract", "clause", "template", "deviation", "relationship", "opportunity", "share_txn", "caction", "obligation", "snapshot", "meeting", "resolution", "crecord"];
+const KINDS: readonly GovKind[] = ["review_policy", "contract", "clause", "template", "deviation", "relationship", "opportunity", "share_txn", "caction", "obligation", "snapshot", "meeting", "resolution", "crecord", "envelope"];
 
 /** Which kinds of record each tab can open, so a crafted ?kind= cannot open a record of another tab. */
-const KINDS_OF: Record<OpsTabKey, readonly OpsKind[]> = {
-  contracts: ["contract"],
+const KINDS_OF: Record<OpsTabKey, readonly GovKind[]> = {
+  contracts: ["contract", "review_policy"],
   clauses: ["clause", "template", "deviation"],
   relationships: ["relationship", "opportunity"],
   shares: ["share_txn", "snapshot"],
@@ -64,14 +67,18 @@ const KINDS_OF: Record<OpsTabKey, readonly OpsKind[]> = {
   obligations: ["obligation"],
   board: ["meeting", "resolution"],
   records: ["crecord"],
+  signatures: ["envelope"],
 };
 
 /** The commands that create a record, offered on the tab of the register they add to. */
 const CREATE_ON: Partial<Record<OpsTabKey, { label: string; keys: string[] }>> = {
+  contracts: { label: "Add a contract review policy", keys: ["review_policy_create"] },
   clauses: { label: "Create a template or propose a deviation rule", keys: ["template_create", "deviation_create"] },
   relationships: { label: "Open a relationship", keys: ["relationship_create"] },
   shares: { label: "Certify an ownership snapshot", keys: ["snapshot_certify"] },
   records: { label: "Record a corporate record", keys: ["crecord_create"] },
+  signatures: { label: "Create a draft signature envelope", keys: ["envelope_create_draft"] },
+  board: { label: "Schedule a meeting or raise a resolution", keys: ["meeting_create", "resolution_create"] },
 };
 
 function Unavailable({ what, error }: { what: string; error: Pick<ApiError, "message"> }) {
@@ -130,7 +137,7 @@ function Drawer({ detail, closeHref, entityId, correlationId }: { detail: OpsDet
     }
   }
   const commands = commandsFor(detail.kind as RegisterKind, detail.status).filter((c) => !c.needsSub || unreadable.has(c.key) || (subOptions[c.key]?.length ?? 0) > 0);
-  const readOnly = ["snapshot", "resolution"].includes(detail.kind);
+  const readOnly = ["snapshot"].includes(detail.kind);
   return (
     <section aria-label={detail.title} className="m-5 rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
       <header className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-3.5 dark:border-slate-800">
@@ -236,7 +243,12 @@ async function body(tab: OpsTabKey, identity: Identity, entity: string, params: 
   switch (tab) {
     case "contracts": {
       const r = await listCommercialRegister(identity, entity);
-      return r.ok ? <Table list={r.data} hrefFor={mk("contract")} empty="No contract is on the commercial register for this entity." /> : <Unavailable what="The commercial register" error={r.error} />;
+      return (
+        <>
+          {r.ok ? <Table list={r.data} hrefFor={mk("contract")} empty="No contract is on the commercial register for this entity." /> : <Unavailable what="The commercial register" error={r.error} />}
+          <ReviewPolicies identity={identity} hrefFor={mk("review_policy")} />
+        </>
+      );
     }
     case "clauses": {
       const [c, t, d] = await Promise.all([listClauseRegister(identity, entity), listTemplateRegister(identity, entity), listDeviationRules(identity, entity)]);
@@ -248,6 +260,7 @@ async function body(tab: OpsTabKey, identity: Identity, entity: string, params: 
           {t.ok ? <Table list={t.data} hrefFor={mk("template")} empty="No template is recorded for this entity." /> : <Unavailable what="The templates" error={t.error} />}
           <div className="border-t border-slate-100 dark:border-slate-800"><Heading>Deviation rules</Heading></div>
           {d.ok ? <Table list={d.data} hrefFor={mk("deviation")} empty="No deviation rule is recorded for this entity." /> : <Unavailable what="The deviation rules" error={d.error} />}
+          <ClauseLookups identity={identity} entity={entity} gp={params.gov ?? {}} />
         </>
       );
     }
@@ -315,7 +328,12 @@ async function body(tab: OpsTabKey, identity: Identity, entity: string, params: 
     }
     case "obligations": {
       const r = await listObligationRegister(identity, entity);
-      return r.ok ? <Table list={r.data} hrefFor={mk("obligation")} empty="No contract obligation is recorded for this entity." /> : <Unavailable what="The contract obligations" error={r.error} />;
+      return (
+        <>
+          {r.ok ? <Table list={r.data} hrefFor={mk("obligation")} empty="No contract obligation is recorded for this entity." /> : <Unavailable what="The contract obligations" error={r.error} />}
+          <ObligationViews identity={identity} entity={entity} gp={params.gov ?? {}} hrefFor={mk("obligation")} />
+        </>
+      );
     }
     case "records": {
       const basis: RecordBasis = params.basis === "recorded" ? "recorded" : "effective";
@@ -354,6 +372,10 @@ async function body(tab: OpsTabKey, identity: Identity, entity: string, params: 
         </>
       );
     }
+    case "signatures": {
+      const r = await listEnvelopeRegister(identity, entity);
+      return r.ok ? <Table list={r.data} hrefFor={mk("envelope")} empty="No signature envelope is recorded for this entity." /> : <Unavailable what="The signature envelopes" error={r.error} />;
+    }
     case "board": {
       const r = await listBoard(identity, entity);
       if (!r.ok) return <Unavailable what="The board register" error={r.error} />;
@@ -384,11 +406,12 @@ export async function OpsTab({ tab, identity, entity, params, correlationId }: {
     if (!kind || !KINDS_OF[tab].includes(kind)) {
       drawer = <Unavailable what="That record" error={{ message: "It is not a record of this tab." }} />;
     } else {
-      const detail: ApiResult<OpsDetail> = await getOpsDetail(identity, kind, params.open);
+      const detail: ApiResult<OpsDetail> = await getGovernedDetail(identity, kind, params.open, params.gov ?? {});
       drawer = detail.ok ? (
         <>
           <Drawer detail={detail.data} closeHref={closeHref} entityId={entity} correlationId={correlationId} />
           {kind === "crecord" && <DigestCheck identity={identity} entity={entity} recordId={params.open} digest={params.digest} />}
+          <DrawerLookups kind={kind} tab={tab} entity={entity} openId={params.open} gp={params.gov ?? {}} />
         </>
       ) : <Unavailable what="That record" error={detail.error} />;
     }

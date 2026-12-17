@@ -12,6 +12,8 @@ import { SESSION_COOKIE, decodeSession } from "@/lib/auth";
 import { apiPost, apiPut } from "@/lib/api/client";
 import { COMMAND_BY_KEY, buildBody, resolvePath } from "@/lib/register-commands";
 import { explainConflict } from "@/lib/legal-extra-commands";
+import { withEntityQuery } from "@/lib/legal-governance-commands";
+import { describeSignatureResult, explainProviderRefusal } from "@/lib/legal-signature-commands";
 import type { CommandState } from "./state";
 
 const EXPIRED = "Your session has expired — sign in again.";
@@ -41,8 +43,9 @@ export async function runCommandAction(_prev: CommandState, formData: FormData):
   const key = String(formData.get("correlation_id") ?? "").trim();
   if (!key) return { status: "error", message: "A correlation id is required; it is the idempotency key." };
 
+  if (cmd.entityQuery && !entityId) return { status: "error", message: "No legal entity is selected." };
   const send = cmd.method === "PUT" ? apiPut : apiPost;
-  const result = await send<unknown>(cmd.service, resolvePath(cmd, id, sub), built.body, {
+  const result = await send<unknown>(cmd.service, withEntityQuery(cmd, resolvePath(cmd, id, sub), entityId), built.body, {
     identity: { principalId: session.principalId, tenantId: session.tenantId, legalEntityId: entityId || session.legalEntityId },
     correlationId: key,
     idempotencyKey: key,
@@ -55,9 +58,12 @@ export async function runCommandAction(_prev: CommandState, formData: FormData):
     if (status === 403) return { status: "refused", message: message || "You do not hold the permission this needs." };
     if (status === 404) return { status: "error", message: "The service does not show this record to you." };
     if (status === 409 || status === 422) return { status: "conflict", message: explainConflict(message) };
+    const provider = explainProviderRefusal(status, message || "");
+    if (provider) return { status: "error", message: provider };
     return { status: "error", message: message || "The service could not complete this." };
   }
 
   refresh();
-  return { status: "ok", message: cmd.done };
+  const note = describeSignatureResult(cmd.key, result.data);
+  return note ? note : { status: "ok", message: cmd.done };
 }

@@ -1,0 +1,342 @@
+// Reads for the LEG-05 / LEG-06 / LEG-07 completion routes: a contract's approval trail, reviews, parties, novations,
+// clause links, version changes and executed artifact; a clause's evidence, as-of standing and version comparison;
+// the approved-clause lookup and the playbook; an obligation's evidence, the due schedule, the overdue critical list
+// and the contract-to-obligation map; and the contract review policies.
+//
+// The same rules as lib/api/legal-ops.ts: a read that failed is an error the page shows and never an empty list, a
+// section of a drawer that could not be read says so, and values a service marks UNVERIFIED or NOT_CHECKED are carried
+// into the text. A refusal that is an answer (no clause in force, more than one in force) is shown as the service gave it.
+
+import { apiGet, type ApiResult, type Identity } from "./client";
+import type { ServiceName } from "./config";
+import { explainRegisterError } from "./legal-registers";
+import { getOpsDetail, type OpsDetail, type OpsItem, type OpsKind, type OpsList, type OpsSection } from "./legal-ops";
+import { clauseCheckText, dateParam, reviewStanding, versionParam, windowParam, type GovParams } from "@/lib/legal-governance-commands";
+
+type Rec = Record<string, unknown>;
+const s = (v: unknown): string => (typeof v === "string" ? v : v == null ? "" : String(v));
+const join = (...p: unknown[]): string[] => p.map(s).filter(Boolean);
+const day = (v: unknown): string => s(v).slice(0, 10);
+const words = (v: string): string => v.toLowerCase().replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+const enc = encodeURIComponent;
+const list = (v: unknown): Rec[] => (Array.isArray(v) ? (v as Rec[]) : []);
+const strings = (v: unknown): string[] => (Array.isArray(v) ? (v as unknown[]).map(s).filter(Boolean) : []);
+
+/** The kinds of record this module opens in the drawer, on top of the ones legal-ops.ts opens. */
+export type GovKind = OpsKind | "review_policy";
+
+type Read = { ok: true; data: Rec } | { ok: false; error: string };
+
+async function read(service: ServiceName, path: string, identity: Identity, query?: Record<string, string | number | undefined>): Promise<Read> {
+  const r = await apiGet<Rec>(service, path, { identity, query });
+  return r.ok ? { ok: true, data: r.data ?? {} } : { ok: false, error: explainRegisterError(r.error.message) };
+}
+
+/** A section built from one read: the service's failure becomes the section's error. */
+function sectionOf(label: string, got: Read, items: (d: Rec) => OpsItem[], subCommand?: string[]): OpsSection {
+  return got.ok ? { label, items: items(got.data), subCommand } : { label, items: [], error: got.error };
+}
+
+// ── item shapes (pure) ──────────────────────────────────────────────────────
+
+export const trailItem = (t: Rec): OpsItem => ({
+  id: s(t.trail_id),
+  title: words(s(t.event)),
+  lines: join(
+    `${day(t.created_at)} by ${s(t.actor_id)}`,
+    t.contract_version != null && `version ${s(t.contract_version)}`,
+    t.governance_decision_id && `governance decision ${s(t.governance_decision_id)}`,
+    t.document_hash && `document ${s(t.document_hash)}`,
+    t.reason && `reason: ${s(t.reason)}`,
+  ),
+});
+
+export const reviewItem = (r: Rec): OpsItem => ({
+  id: s(r.review_id),
+  title: `${words(s(r.review_kind))} review of version ${s(r.contract_version)}`,
+  status: s(r.status),
+  actionFor: s(r.status) === "REQUESTED" ? ["contract_review_decide"] : undefined,
+  lines: join(`requested ${day(r.requested_at)} by ${s(r.requested_by)}`, r.decided_by && `decided ${day(r.decided_at)} by ${s(r.decided_by)}`, r.decision_note && `note: ${s(r.decision_note)}`),
+});
+
+export const partyItem = (p: Rec): OpsItem => ({
+  id: s(p.party_id),
+  title: `${s(p.name)} (${words(s(p.role))})`,
+  status: p.ended_on ? "ENDED" : "ACTIVE",
+  actionFor: p.ended_on ? undefined : ["contract_party_end"],
+  lines: join(
+    `identity: ${s(p.identity_check) || "NOT_CHECKED"}`,
+    s(p.source) === "PARTY_REGISTER" ? `party register ${s(p.party_ref)}` : "named on the contract only",
+    p.notes && s(p.notes),
+    p.ended_on && `ended ${day(p.ended_on)}: ${s(p.ended_reason)}`,
+  ),
+});
+
+export const novationItem = (n: Rec): OpsItem => ({
+  id: s(n.novation_id),
+  title: `${words(s(n.kind))}: ${s(n.from_counterparty_name)} → ${s(n.to_counterparty_name)}`,
+  lines: join(`effective ${day(n.effective_on)}, recorded ${day(n.recorded_at)} by ${s(n.recorded_by)}`, `reason: ${s(n.reason)}`, `consent evidence: ${s(n.consent_evidence_ref)}`, n.document_vault_id && `agreement ${s(n.document_vault_id)}`),
+});
+
+export const clauseLinkItem = (l: Rec): OpsItem => ({
+  id: s(l.link_id),
+  title: s(l.clause_id),
+  status: l.removed_at ? "REMOVED" : "LINKED",
+  actionFor: l.removed_at ? undefined : ["contract_clause_remove"],
+  lines: join(
+    clauseCheckText(s(l.clause_check)),
+    l.clause_version != null && `version ${s(l.clause_version)}`,
+    l.clause_status && `status ${s(l.clause_status)} when linked`,
+    l.clause_text_hash && `text ${s(l.clause_text_hash)}`,
+    `position ${s(l.position)}`,
+    l.removed_at && `removed ${day(l.removed_at)} by ${s(l.removed_by)}: ${s(l.removal_reason)}`,
+  ),
+});
+
+export const evidenceItem = (e: Rec): OpsItem => ({
+  id: s(e.evidence_id),
+  title: `${words(s(e.kind))}: ${s(e.reference)}`,
+  lines: join(e.description && s(e.description), `${day(e.recorded_at)} by ${s(e.recorded_by)}`),
+});
+
+const changeItem = (c: Rec, i: number): OpsItem => ({ id: `${s(c.field)}-${i}`, title: words(s(c.field)), lines: [`from ${show(c.from)}`, `to ${show(c.to)}`] });
+const show = (v: unknown): string => (v == null || v === "" ? "—" : typeof v === "object" ? JSON.stringify(v) : s(v));
+
+const clauseSummaryLines = (c: Rec): string[] =>
+  join(
+    `version ${s(c.version)}, ${s(c.status)}`,
+    `effective ${day(c.effective_from)}${c.effective_to ? ` to ${day(c.effective_to)}` : ""}`,
+    c.body_hash && `text hash ${s(c.body_hash)}`,
+    c.risk_classification && `risk ${s(c.risk_classification)}`,
+    c.language && `language ${s(c.language)}`,
+    strings(c.policy_tags).length > 0 && `policy tags: ${strings(c.policy_tags).join(", ")}`,
+    strings(c.contract_types).length > 0 && `contract types: ${strings(c.contract_types).join(", ")}`,
+    c.approval_owner && `approval owner ${s(c.approval_owner)}`,
+    c.authored_by_ai && (c.human_review_confirmed_by ? `AI-authored; a person confirmed review: ${s(c.human_review_confirmed_by)}` : "AI-authored; no human review confirmed"),
+  );
+
+// ── contract drawer ─────────────────────────────────────────────────────────
+
+const EXECUTED = ["EXECUTED", "EFFECTIVE", "TERMINATED", "EXPIRED", "ARCHIVED"];
+
+async function contractSections(identity: Identity, id: string, detail: OpsDetail, gp: GovParams): Promise<OpsSection[]> {
+  const e = enc(id);
+  const version = Number(detail.facts.find(([k]) => k === "Version")?.[1] ?? 0);
+  const asked = versionParam(gp.g_from) && versionParam(gp.g_to) ? { from: versionParam(gp.g_from)!, to: versionParam(gp.g_to)! } : null;
+  const pair = asked ?? (version > 1 ? { from: version - 1, to: version } : null);
+  const [trail, reviews, parties, novations, clauses, compare, artifact] = await Promise.all([
+    read("contracts", `/v1/contracts/${e}/approval-trail`, identity),
+    read("contracts", `/v1/contracts/${e}/reviews`, identity),
+    read("contracts", `/v1/contracts/${e}/parties`, identity),
+    read("contracts", `/v1/contracts/${e}/novations`, identity),
+    read("contracts", `/v1/contracts/${e}/clauses`, identity, { include_removed: "true" }),
+    pair ? read("contracts", `/v1/contracts/${e}/versions/compare`, identity, { from: pair.from, to: pair.to }) : Promise.resolve(null),
+    EXECUTED.includes(detail.status) ? read("contracts", `/v1/contracts/${e}/executed-artifact`, identity) : Promise.resolve(null),
+  ]);
+  const out: OpsSection[] = [
+    sectionOf("Approval trail", trail, (d) => list(d.trail).map(trailItem)),
+    sectionOf("Reviews", reviews, (d) => [
+      { id: "standing", title: reviewStanding({ required: strings(d.required), satisfied: strings(d.satisfied), outstanding: strings(d.outstanding) }), lines: join(`version ${s(d.contract_version)}`, list(d.policies).length > 0 && `${list(d.policies).length} active polic${list(d.policies).length === 1 ? "y" : "ies"} apply across contracts`) },
+      ...list(d.reviews).map(reviewItem),
+    ], ["contract_review_decide"]),
+    sectionOf("Parties", parties, (d) => list(d.parties).map(partyItem), ["contract_party_end"]),
+    sectionOf("Assignments and novations", novations, (d) => list(d.novations).map(novationItem)),
+    sectionOf("Clauses used", clauses, (d) => list(d.clauses).map(clauseLinkItem), ["contract_clause_remove"]),
+  ];
+  if (compare && pair) {
+    out.push(sectionOf(`Changes from version ${pair.from} to ${pair.to}`, compare, (d) => (d.identical ? [{ id: "same", title: "The two versions are identical.", lines: [] }] : list(d.changes).map(changeItem))));
+  }
+  if (artifact) {
+    out.push(sectionOf("Executed artifact", artifact, (d) => [{
+      id: "artifact",
+      title: `Executed ${day(d.executed_at)} as version ${s(d.contract_version)}`,
+      lines: join(
+        d.signed_by && `signed by ${s(d.signed_by)}`,
+        d.execution_recorded_by && `recorded by ${s(d.execution_recorded_by)}`,
+        d.document_vault_id && `document ${s(d.document_vault_id)}`,
+        d.document_hash && `executed hash ${s(d.document_hash)}`,
+        d.approved_document_hash && `approved hash ${s(d.approved_document_hash)}`,
+        d.digest_match != null && (d.digest_match ? "executed and approved digests match" : "executed and approved digests DIFFER"),
+        `integrity: ${s(d.integrity) || "UNVERIFIED"}`,
+        `signature evidence: ${s(d.signature_evidence_status) || "NOT_CHECKED"}`,
+      ),
+    }]));
+  }
+  return out;
+}
+
+// ── clause drawer ───────────────────────────────────────────────────────────
+
+async function clauseSections(identity: Identity, id: string, gp: GovParams): Promise<OpsSection[]> {
+  const e = enc(id);
+  const asOf = dateParam(gp.g_as_of);
+  const from = versionParam(gp.g_from);
+  const to = versionParam(gp.g_to);
+  const [evidence, asOfRead, compare] = await Promise.all([
+    read("clauseTemplate", `/v1/clauses/${e}/evidence`, identity),
+    asOf ? read("clauseTemplate", `/v1/clauses/${e}/as-of`, identity, { date: asOf }) : Promise.resolve(null),
+    from && to ? read("clauseTemplate", `/v1/clauses/${e}/versions/compare`, identity, { from, to }) : Promise.resolve(null),
+  ]);
+  const out: OpsSection[] = [
+    sectionOf("Evidence", evidence, (d) => {
+      const c = (d.clause ?? {}) as Rec;
+      return [
+        { id: "applicability", title: "Applicability and text hash", lines: clauseSummaryLines(c) },
+        ...strings(d.approval_trail).map((t, i) => ({ id: `trail-${i}`, title: t, lines: [] as string[] })),
+        ...list(d.history).map((h, i) => ({ id: `h-${i}`, title: `Version ${s(h.version_number)}: ${words(s(h.status))}`, lines: join(s(h.change_summary), h.body_hash && `text ${s(h.body_hash)}`, `${day(h.created_at)}${h.actor_id ? ` by ${s(h.actor_id)}` : ""}`) })),
+      ];
+    }),
+  ];
+  if (asOfRead && asOf) {
+    out.push(sectionOf(`Standing on ${asOf}`, asOfRead, (d) => [
+      { id: "standing", title: words(s(d.standing)), lines: clauseSummaryLines((d.clause ?? {}) as Rec) },
+      ...(d.in_force ? [{ id: "in-force", title: "The version in force on that date", lines: clauseSummaryLines(d.in_force as Rec) }] : []),
+    ]));
+  }
+  if (compare && from && to) {
+    out.push(sectionOf(`Version ${from} compared with version ${to}`, compare, (d) => (d.identical
+      ? [{ id: "same", title: "The two versions are identical.", lines: join(d.from_body_hash && `text ${s(d.from_body_hash)}`) }]
+      : [
+        ...list(d.changes).map(changeItem),
+        ...strings(d.lines_removed).map((l, i) => ({ id: `rm-${i}`, title: `− ${l}`, lines: [] as string[] })),
+        ...strings(d.lines_added).map((l, i) => ({ id: `add-${i}`, title: `+ ${l}`, lines: [] as string[] })),
+      ])));
+  }
+  return out;
+}
+
+// ── obligation drawer ───────────────────────────────────────────────────────
+
+async function obligationSections(identity: Identity, id: string): Promise<OpsSection[]> {
+  const ev = await read("obligationTracking", `/v1/obligations/${enc(id)}/evidence`, identity);
+  return [
+    sectionOf("Evidence", ev, (d) => {
+      const byKind = (d.by_kind ?? {}) as Record<string, number>;
+      return [
+        { id: "summary", title: `Completion evidence: ${s(d.completion_evidence) || "NOT_CHECKED"}`, lines: join(Object.keys(byKind).length > 0 ? Object.entries(byKind).map(([k, n]) => `${words(k)} ${n}`).join(", ") : "No evidence recorded yet") },
+        ...list(d.evidence).map(evidenceItem),
+      ];
+    }),
+  ];
+}
+
+// ── review policy drawer ────────────────────────────────────────────────────
+
+const policyTitle = (p: Rec): string => `${words(s(p.review_kind))} review for ${p.contract_type ? `${s(p.contract_type)} contracts` : "every contract type"}${p.min_value != null ? ` of ${Number(p.min_value).toLocaleString("en-GB")} or more` : ""}`;
+
+async function policyDetail(identity: Identity, id: string): Promise<ApiResult<OpsDetail>> {
+  const r = await apiGet<Rec>("contracts", "/v1/contract-review-policies", { identity, query: { include_retired: "true" } });
+  if (!r.ok) return r;
+  const p = list(r.data.policies).find((x) => s(x.policy_id) === id);
+  if (!p) return { ok: false, error: { kind: "http", status: 404, message: "That review policy is not on the register." } };
+  return {
+    ok: true,
+    data: {
+      kind: "review_policy", id, title: policyTitle(p), status: p.retired_at ? "RETIRED" : "ACTIVE",
+      facts: [["Review", words(s(p.review_kind))], ["Contract type", s(p.contract_type) || "Any"], ["Minimum value", p.min_value != null ? Number(p.min_value).toLocaleString("en-GB") : "None"], ["Created", `${day(p.created_at)} by ${s(p.created_by)}`], ["Retired", p.retired_at ? `${day(p.retired_at)} by ${s(p.retired_by)}` : "—"]],
+      sections: [],
+    },
+  };
+}
+
+/**
+ * The drawer of a record, with the LEG-05 / LEG-06 / LEG-07 sections added to the ones legal-ops.ts reads. A section
+ * that could not be read says so; the rest of the record still shows.
+ */
+export async function getGovernedDetail(identity: Identity, kind: GovKind, id: string, gp: GovParams = {}): Promise<ApiResult<OpsDetail>> {
+  if (kind === "review_policy") return policyDetail(identity, id);
+  const base = await getOpsDetail(identity, kind, id);
+  if (!base.ok) return base;
+  const d = base.data;
+  if (kind === "contract") return { ok: true, data: { ...d, sections: [...d.sections, ...(await contractSections(identity, id, d, gp))] } };
+  if (kind === "clause") return { ok: true, data: { ...d, sections: [...d.sections, ...(await clauseSections(identity, id, gp))] } };
+  if (kind === "obligation") return { ok: true, data: { ...d, sections: [...d.sections, ...(await obligationSections(identity, id))] } };
+  return base;
+}
+
+// ── tab-level reads ─────────────────────────────────────────────────────────
+
+/** The contract review policies, for the contracts tab. Each opens in the drawer to be retired. */
+export async function listReviewPolicies(identity: Identity): Promise<ApiResult<OpsList>> {
+  const r = await apiGet<Rec>("contracts", "/v1/contract-review-policies", { identity, query: { include_retired: "true" } });
+  if (!r.ok) return r;
+  return {
+    ok: true,
+    data: {
+      columns: ["Policy", "Contract type", "Minimum value", "Created", "Status"],
+      rows: list(r.data.policies).map((p) => ({ id: s(p.policy_id), status: p.retired_at ? "RETIRED" : "ACTIVE", cells: [policyTitle(p), s(p.contract_type) || "Any", p.min_value != null ? Number(p.min_value).toLocaleString("en-GB") : "None", day(p.created_at), p.retired_at ? `Retired ${day(p.retired_at)}` : "Active"] })),
+    },
+  };
+}
+
+export type ApprovedClauseAnswer =
+  | { result: "FOUND"; asOf: string; clause: Rec }
+  | { result: "NONE"; code: string; message: string }
+  | { result: "CONFLICT"; code: string; message: string; asOf: string; candidates: Rec[] }
+  | { result: "ERROR"; message: string };
+
+/**
+ * FindApprovedClause. "No clause" (404) and "more than one clause" (409) are answers, not failures: each is returned
+ * with the service's code and words, and none is picked for the reader.
+ */
+export async function findApprovedClause(identity: Identity, q: { category: string; jurisdiction: string; contractType?: string; asOf?: string; entityId?: string }): Promise<ApprovedClauseAnswer> {
+  const r = await apiGet<Rec>("clauseTemplate", "/v1/clauses/approved", {
+    identity,
+    query: { category: q.category, jurisdiction_id: q.jurisdiction, contract_type: q.contractType, as_of: q.asOf, legal_entity_id: q.entityId },
+  });
+  if (r.ok) return { result: "FOUND", asOf: s(r.data.as_of), clause: (r.data.clause ?? {}) as Rec };
+  const body = (r.error.body ?? {}) as Rec;
+  if (r.error.status === 404 && s(body.code) === "no_applicable_clause") return { result: "NONE", code: s(body.code), message: s(body.error) || r.error.message };
+  if (r.error.status === 409 && s(body.code) === "conflicting_clauses") return { result: "CONFLICT", code: s(body.code), message: s(body.error) || r.error.message, asOf: s(body.as_of), candidates: list(body.candidates) };
+  return { result: "ERROR", message: explainRegisterError(r.error.message) };
+}
+
+export type PlaybookView = { asOf: string; jurisdiction: string; entries: { clause: Rec; rules: Rec[] }[]; general: Rec[]; conflicts: string[]; note: string };
+
+export async function getPlaybook(identity: Identity, jurisdiction: string, asOf?: string, entityId?: string): Promise<ApiResult<PlaybookView>> {
+  const r = await apiGet<Rec>("clauseTemplate", "/v1/playbooks", { identity, query: { jurisdiction_id: jurisdiction, as_of: asOf, legal_entity_id: entityId } });
+  if (!r.ok) return r;
+  const d = r.data;
+  return { ok: true, data: { asOf: s(d.as_of), jurisdiction: s(d.jurisdiction_id), entries: list(d.entries).map((x) => ({ clause: (x.clause ?? {}) as Rec, rules: list(x.deviation_rules) })), general: list(d.general_deviation_rules), conflicts: strings(d.conflicts), note: s(d.note) } };
+}
+
+export const clauseLine = (c: Rec): string => `${s(c.title)} (version ${s(c.version)}, ${s(c.status)}, ${s(c.category)}, ${s(c.jurisdiction_id)})`;
+export const ruleLine = (r: Rec): string => join(`${s(r.risk_classification)}: ${s(r.description)}`, r.fallback_text && `fallback: ${s(r.fallback_text)}`, r.approval_requirement && `needs: ${s(r.approval_requirement)}`).join(" · ");
+
+export type DueView = { asOf: string; windowDays: number; overdue: OpsList; dueSoon: OpsList; later: number };
+
+const obligationRows = (rows: Rec[]): OpsList => ({
+  columns: ["Obligation", "Risk", "Due", "Status", "Assigned to"],
+  rows: rows.map((o) => ({ id: s(o.obligation_id), status: s(o.status), cells: [s(o.title), s(o.risk_level), day(o.due_date), words(s(o.status)), s(o.assigned_to) || "—"] })),
+});
+
+export async function getDueSchedule(identity: Identity, entityId: string, windowDays?: string): Promise<ApiResult<DueView>> {
+  const w = windowParam(windowDays);
+  const r = await apiGet<Rec>("obligationTracking", "/v1/obligations/due-schedule", { identity, query: { legal_entity_id: entityId, window_days: w ?? undefined } });
+  if (!r.ok) return r;
+  const d = r.data;
+  return { ok: true, data: { asOf: s(d.as_of), windowDays: Number(d.window_days ?? 0), overdue: obligationRows(list(d.overdue)), dueSoon: obligationRows(list(d.due_soon)), later: Number(d.later ?? 0) } };
+}
+
+export async function getOverdueCritical(identity: Identity, entityId: string): Promise<ApiResult<OpsList>> {
+  const r = await apiGet<Rec>("obligationTracking", "/v1/obligations/overdue-critical", { identity, query: { legal_entity_id: entityId } });
+  if (!r.ok) return r;
+  return { ok: true, data: obligationRows(list(r.data.obligations)) };
+}
+
+export type ContractMap = { contractId: string; total: number; byStatus: [string, number][]; list: OpsList };
+
+export async function getContractObligationMap(identity: Identity, contractId: string): Promise<ApiResult<ContractMap>> {
+  const r = await apiGet<Rec>("obligationTracking", `/v1/obligations/by-contract/${enc(contractId)}`, { identity });
+  if (!r.ok) return r;
+  const d = r.data;
+  const rows = list(d.obligations);
+  return {
+    ok: true,
+    data: {
+      contractId: s(d.contract_id), total: Number(d.total ?? rows.length),
+      byStatus: Object.entries((d.by_status ?? {}) as Record<string, number>).map(([k, n]): [string, number] => [k, Number(n)]),
+      list: { columns: ["Obligation", "Risk", "Due", "Status", "Evidence"], rows: rows.map((o) => ({ id: s(o.obligation_id), status: s(o.status), cells: [s(o.title), s(o.risk_level), day(o.due_date), words(s(o.status)), `${s(o.evidence_count)} recorded`] })) },
+    },
+  };
+}

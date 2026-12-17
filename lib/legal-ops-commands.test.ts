@@ -7,7 +7,7 @@ const get = (k: string) => COMMAND_BY_KEY.get(k)!;
 
 describe("legal operations commands", () => {
   it("share no key with the register commands, and paths match what each acts on", () => {
-    expect(COMMAND_BY_KEY.size).toBe(COMMANDS.length + LEGAL_OPS_COMMANDS.length + LEGAL_EXTRA_COMMANDS.length);
+    expect(new Set([...COMMANDS, ...LEGAL_OPS_COMMANDS, ...LEGAL_EXTRA_COMMANDS].map((c) => c.key)).size).toBe(COMMANDS.length + LEGAL_OPS_COMMANDS.length + LEGAL_EXTRA_COMMANDS.length);
     for (const c of LEGAL_OPS_COMMANDS) {
       expect(c.path.includes("{id}")).toBe(c.kind !== "entity");
       expect(c.path.includes("{sub}")).toBe(!!c.needsSub);
@@ -47,8 +47,9 @@ describe("legal operations commands", () => {
 
   it("require a change summary on a clause edit and offer it only while the clause is editable", () => {
     expect(buildBody(get("clause_update"), { title: "New" }, "E1", "P1").ok).toBe(false);
-    expect(commandsFor("clause", "DRAFT").map((c) => c.key)).toEqual(["clause_update"]);
-    expect(commandsFor("clause", "ACTIVE")).toHaveLength(0);
+    expect(commandsFor("clause", "DRAFT").map((c) => c.key)).toContain("clause_update");
+    expect(commandsFor("clause", "LEGAL_REVIEW").map((c) => c.key)).toContain("clause_update");
+    expect(commandsFor("clause", "ACTIVE").map((c) => c.key)).not.toContain("clause_update");
   });
 
   it("offer variation steps by the contract's status, and resolve a variation's path", () => {
