@@ -14,6 +14,7 @@ import { COMMAND_BY_KEY, buildBody, resolvePath } from "@/lib/register-commands"
 import { explainConflict } from "@/lib/legal-extra-commands";
 import { withEntityQuery } from "@/lib/legal-governance-commands";
 import { describeSignatureResult, explainProviderRefusal } from "@/lib/legal-signature-commands";
+import { VERSION_CONFLICT_MESSAGE, isVersionConflict, withExpectedVersion } from "@/lib/versioned-commands";
 import type { CommandState } from "./state";
 
 const EXPIRED = "Your session has expired — sign in again.";
@@ -45,7 +46,7 @@ export async function runCommandAction(_prev: CommandState, formData: FormData):
 
   if (cmd.entityQuery && !entityId) return { status: "error", message: "No legal entity is selected." };
   const send = cmd.method === "PUT" ? apiPut : apiPost;
-  const result = await send<unknown>(cmd.service, withEntityQuery(cmd, resolvePath(cmd, id, sub), entityId), built.body, {
+  const result = await send<unknown>(cmd.service, withEntityQuery(cmd, resolvePath(cmd, id, sub), entityId), withExpectedVersion(cmd.key, built.body, String(formData.get("expected_version") ?? "")), {
     identity: { principalId: session.principalId, tenantId: session.tenantId, legalEntityId: entityId || session.legalEntityId },
     correlationId: key,
     idempotencyKey: key,
@@ -57,6 +58,7 @@ export async function runCommandAction(_prev: CommandState, formData: FormData):
     if (status === 401) return { status: "unauthorized", message: EXPIRED };
     if (status === 403) return { status: "refused", message: message || "You do not hold the permission this needs." };
     if (status === 404) return { status: "error", message: "The service does not show this record to you." };
+    if (isVersionConflict(status ?? 0, message || "")) return { status: "conflict", message: VERSION_CONFLICT_MESSAGE };
     if (status === 409 || status === 422) return { status: "conflict", message: explainConflict(message) };
     const provider = explainProviderRefusal(status, message || "");
     if (provider) return { status: "error", message: provider };

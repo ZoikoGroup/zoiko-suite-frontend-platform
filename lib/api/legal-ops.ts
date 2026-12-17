@@ -7,6 +7,7 @@
 // into the text, not dropped. Nothing here defaults a missing value.
 
 import { apiGet, type ApiResult, type Identity } from "./client";
+import { versionOf } from "@/lib/versioned-commands";
 import type { ServiceName } from "./config";
 import { explainRegisterError } from "./legal-registers";
 import { getEnvelopeOpsDetail } from "./signatures";
@@ -36,6 +37,8 @@ export type OpsItem = {
 };
 export type OpsSection = { label: string; items: OpsItem[]; error?: string; subCommand?: string[] };
 export type OpsDetail = {
+  /** The record's row_version when it was read; sent back as expected_version by commands that support it. */
+  rowVersion?: number;
   kind: string;
   id: string;
   title: string;
@@ -266,7 +269,7 @@ export async function getOpsDetail(identity: Identity, kind: OpsKind, id: string
       return {
         ok: true,
         data: {
-          kind, id, title: s(c.title), status: s(c.status),
+          kind, rowVersion: versionOf(head.data), id, title: s(c.title), status: s(c.status),
           facts: [["Counterparty", s(c.counterparty_name) || "—"], ["Type", s(c.contract_type)], ["Version", s(c.version)], ["Value", money(c.total_value, c.currency)], ["Effective from", day(c.effective_from) || "—"], ["Effective to", day(c.effective_to) || "open"], ["Signature", s(c.signature_status)], ["Jurisdiction", s(c.jurisdiction) || "—"]],
           sections: [
             section("Variations", variations, (v) => ({
@@ -297,7 +300,7 @@ export async function getOpsDetail(identity: Identity, kind: OpsKind, id: string
       return {
         ok: true,
         data: {
-          kind, id, title: s(c.title), status: s(c.status),
+          kind, rowVersion: versionOf(head.data), id, title: s(c.title), status: s(c.status),
           facts: [["Category", s(c.category)], ["Version", s(c.version)], ["Jurisdiction", s(c.jurisdiction_id) || "—"], ["Effective from", day(c.effective_from)], ["Effective to", day(c.effective_to) || "open"], ["Authored by AI", c.authored_by_ai ? "Yes, needs a person's review" : "No"], ["Approved by", s(c.approved_by) || "—"], ["Created by", s(c.created_by)]],
           sections: [
             { label: "Text", items: [{ id: "body", title: s(c.body) || "No text recorded", lines: [] }] },
@@ -314,7 +317,7 @@ export async function getOpsDetail(identity: Identity, kind: OpsKind, id: string
       return {
         ok: true,
         data: {
-          kind, id, title: s(t.title), status: s(t.status),
+          kind, rowVersion: versionOf(head.data), id, title: s(t.title), status: s(t.status),
           facts: [["Contract type", s(t.contract_type)], ["Version", s(t.version)], ["Jurisdiction", s(t.jurisdiction_id) || "—"], ["Effective from", day(t.effective_from)], ["Effective to", day(t.effective_to) || "open"], ["Approved by", s(t.approved_by) || "Not approved"], ["Description", s(t.description) || "—"]],
           sections: [{ label: "Clauses", items: ids.map((cid) => ({ id: cid, title: cid, lines: [] })) }],
         },
@@ -327,7 +330,7 @@ export async function getOpsDetail(identity: Identity, kind: OpsKind, id: string
       return {
         ok: true,
         data: {
-          kind, id, title: s(d.description), status: s(d.status),
+          kind, rowVersion: versionOf(head.data), id, title: s(d.description), status: s(d.status),
           facts: [["Risk", s(d.risk_classification)], ["Jurisdiction", s(d.jurisdiction_id)], ["Clause", s(d.clause_id) || "Any clause"], ["Proposed by", `${s(d.proposed_by)} on ${day(d.proposed_at)}`], ["Approved by", d.approved_by ? `${s(d.approved_by)} on ${day(d.approved_at)}` : "Not approved"]],
           sections: [],
         },
@@ -345,7 +348,7 @@ export async function getOpsDetail(identity: Identity, kind: OpsKind, id: string
       return {
         ok: true,
         data: {
-          kind, id, title: `Relationship ${id}`, status: s(r.status),
+          kind, rowVersion: versionOf(head.data), id, title: `Relationship ${id}`, status: s(r.status),
           facts: [["Counterparty", r.counterparty_id ? s(r.counterparty_id) : "Not linked"], ["Link", s(r.party_link_status)], ["Candidate", s(r.candidate_counterparty_id) || "—"], ["Source", s(r.source) || "—"], ["Channel", s(r.channel) || "—"], ["Owner", s(r.owner_principal_id) || "—"], ["Merged into", s(r.merged_into_relationship_id) || "—"], ["Closure", s(r.closure_reason) || "—"]],
           sections: [
             section("Timeline", timeline, (i) => ({ id: s(i.interaction_id), title: `${words(s(i.interaction_type))}${i.channel ? ` by ${s(i.channel)}` : ""}`, lines: join(s(i.notes), stamp(i)) })),
@@ -362,7 +365,7 @@ export async function getOpsDetail(identity: Identity, kind: OpsKind, id: string
       return {
         ok: true,
         data: {
-          kind, id, title: s(o.name), status: s(o.status),
+          kind, rowVersion: versionOf(head.data), id, title: s(o.name), status: s(o.status),
           facts: [["Stage", s(o.stage)], ["Value", money(o.value, o.currency)], ["Relationship", s(o.relationship_id)], ["Owner", s(o.owner_principal_id) || "—"], ["Closed", o.closed_at ? `${day(o.closed_at)} by ${s(o.closed_by)}` : "Open"], ["Close reason", s(o.close_reason) || "—"]],
           sections: [],
         },
@@ -378,7 +381,7 @@ export async function getOpsDetail(identity: Identity, kind: OpsKind, id: string
       return {
         ok: true,
         data: {
-          kind, id, title: `Ownership as of ${day(n.as_of)}`, status: n.current ? "CURRENT" : "STALE",
+          kind, rowVersion: versionOf(head.data), id, title: `Ownership as of ${day(n.as_of)}`, status: n.current ? "CURRENT" : "STALE",
           facts: [["Certified", `${day(n.certified_at)} by ${s(n.certified_by)}`], ["Content hash", s(n.content_hash)], ["Holder identity", "UNVERIFIED: holders are carried as ids"]],
           sections: [
             { label: "Why it is not current", items: drift.map((d, i) => ({ id: `d${i}`, title: d, lines: [] })) },
@@ -394,7 +397,7 @@ export async function getOpsDetail(identity: Identity, kind: OpsKind, id: string
       return {
         ok: true,
         data: {
-          kind, id, title: `${words(s(t.txn_type))} of ${s(t.quantity)}`, status: s(t.status),
+          kind, rowVersion: versionOf(head.data), id, title: `${words(s(t.txn_type))} of ${s(t.quantity)}`, status: s(t.status),
           facts: [["Share class", s(t.share_class_id)], ["Effective", day(t.effective_date)], ["From holder", s(t.from_holder_id) || "—"], ["To holder", s(t.to_holder_id) || "—"], ["Resolution", s(t.resolution_id) || "—"], ["Instrument", s(t.instrument_ref) || "—"], ["Consideration", s(t.consideration_ref) || "—"], ["Register entry", s(t.register_ref) || "Not recorded"], ["Proposed by", s(t.created_by)], ["Approved by", s(t.approved_by) || "—"], ["Effected by", s(t.effected_by) || "—"], ["Reverses", s(t.reverses_txn_id) || "—"], ["Holder identity", "UNVERIFIED: holders are carried as ids"]],
           sections: [],
         },
@@ -407,7 +410,7 @@ export async function getOpsDetail(identity: Identity, kind: OpsKind, id: string
       return {
         ok: true,
         data: {
-          kind, id, title: s(a.title), status: s(a.status),
+          kind, rowVersion: versionOf(head.data), id, title: s(a.title), status: s(a.status),
           facts: [["Type", s(a.action_type)], ["Effective", day(a.effective_date)], ["Resolution", s(a.resolution_id) || "None linked"], ["Valuation", a.valuation_amount ? money(a.valuation_amount, a.currency) : "—"], ["Executed", a.executed_at ? `${day(a.executed_at)} by ${s(a.executed_by)}` : "Not executed"], ["Document", s(a.document_vault_id) || "—"], ["Created by", s(a.created_by)], ["Description", s(a.description) || "—"]],
           sections: [],
         },
@@ -420,7 +423,7 @@ export async function getOpsDetail(identity: Identity, kind: OpsKind, id: string
       return {
         ok: true,
         data: {
-          kind, id, title: s(o.title), status: s(o.status),
+          kind, rowVersion: versionOf(head.data), id, title: s(o.title), status: s(o.status),
           facts: [["Source", `${words(s(o.source_type))} ${s(o.source_id)}`], ["Risk", s(o.risk_level)], ["Due", day(o.due_date)], ["Assigned to", s(o.assigned_to) || "—"], ["Trigger", s(o.trigger_description) || "—"], ["Calculation", s(o.calculation_method) || "—"], ["Extracted by AI", o.extracted_by_ai ? (o.validated_at ? `Yes, validated ${day(o.validated_at)} by ${s(o.validated_by)}` : "Yes, not yet validated") : "No"], ["Description", s(o.description) || "—"]],
           sections: [],
         },
@@ -437,7 +440,7 @@ export async function getOpsDetail(identity: Identity, kind: OpsKind, id: string
       return {
         ok: true,
         data: {
-          kind, id, title: s(c.title), status: s(c.status),
+          kind, rowVersion: versionOf(head.data), id, title: s(c.title), status: s(c.status),
           facts: recordFacts(c, s(d.registry_adapter)),
           sections: [
             { label: "Particulars", items: particularItems(c.particulars) },
@@ -459,7 +462,7 @@ export async function getOpsDetail(identity: Identity, kind: OpsKind, id: string
       return {
         ok: true,
         data: {
-          kind, id, title: s(m.title), status: s(m.status),
+          kind, rowVersion: versionOf(head.data), id, title: s(m.title), status: s(m.status),
           facts: [["Scheduled", s(m.scheduled_at).replace("T", " ").slice(0, 16)], ["Location", s(m.location) || "—"], ["Effective from", day(m.effective_from)], ["Minutes", s(m.minutes_summary) || "None recorded"], ["Created by", s(m.created_by)]],
           sections: [
             section("Resolutions at this meeting", rs, (r) => ({ id: s(r.resolution_id), title: `${s(r.resolution_number)} ${s(r.title)}`, status: s(r.status), lines: join(`${s(r.votes_for)} for, ${s(r.votes_against)} against, ${s(r.abstentions)} abstained`) })),

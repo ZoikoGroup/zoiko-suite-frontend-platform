@@ -186,7 +186,7 @@ function Drawer({ detail, closeHref, entityId, correlationId }: { detail: OpsDet
             {commands.length === 0 ? (
               <p className="text-[12.5px] text-slate-500">No further action applies: this record is {words(detail.status).toLowerCase()}.</p>
             ) : (
-              <CommandPanel commands={commands} recordId={detail.id} entityId={entityId} correlationId={correlationId} subOptions={subOptions} />
+              <CommandPanel commands={commands} recordId={detail.id} entityId={entityId} correlationId={correlationId} subOptions={subOptions} rowVersion={detail.rowVersion} />
             )}
           </div>
         )}

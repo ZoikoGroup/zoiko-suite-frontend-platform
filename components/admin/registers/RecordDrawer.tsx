@@ -28,11 +28,11 @@ function Shell({ title, status, closeHref, children }: { title: string; status?:
 }
 
 /** The commands that apply to the record as it stands, or a plain statement that none do. */
-function Actions({ status, commands, recordId, entityId, correlationId, subOptions }: { status: string; commands: ReturnType<typeof commandsFor>; recordId: string; entityId: string; correlationId: string; subOptions?: Record<string, SubOption[]> }) {
+function Actions({ status, commands, recordId, entityId, correlationId, subOptions, rowVersion }: { status: string; commands: ReturnType<typeof commandsFor>; recordId: string; entityId: string; correlationId: string; subOptions?: Record<string, SubOption[]>; rowVersion?: number }) {
   if (commands.length === 0) {
     return <p className="text-[12.5px] text-slate-500">No further action applies: this record is {words(status).toLowerCase()}.</p>;
   }
-  return <CommandPanel commands={commands} recordId={recordId} entityId={entityId} correlationId={correlationId} subOptions={subOptions} />;
+  return <CommandPanel commands={commands} recordId={recordId} entityId={entityId} correlationId={correlationId} subOptions={subOptions} rowVersion={rowVersion} />;
 }
 
 export function RecordDrawer({ detail, closeHref, entityId, correlationId }: { detail: RecordDetail; closeHref: string; entityId: string; correlationId: string }) {
@@ -87,7 +87,7 @@ export function RecordDrawer({ detail, closeHref, entityId, correlationId }: { d
         </div>
         <div className="border-t border-slate-100 pt-5 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0 dark:border-slate-800">
           <h3 className="mb-3 text-[12px] font-semibold uppercase tracking-wide text-slate-500">Act on this record</h3>
-          <Actions status={detail.status} commands={commands} recordId={detail.id} entityId={entityId} correlationId={correlationId} subOptions={subOptions} />
+          <Actions status={detail.status} commands={commands} recordId={detail.id} entityId={entityId} correlationId={correlationId} subOptions={subOptions} rowVersion={detail.rowVersion} />
         </div>
       </div>
     </Shell>
@@ -95,7 +95,7 @@ export function RecordDrawer({ detail, closeHref, entityId, correlationId }: { d
 }
 
 /** Officers have no detail read: the drawer shows what the list already carries, plus the appointment commands. */
-export function OfficerDrawer({ title, status, facts, closeHref, id, entityId, correlationId, kind = "officer", heading = "Act on this appointment" }: { title: string; status: string; facts: [string, string][]; closeHref: string; id: string; entityId: string; correlationId: string; kind?: RegisterKind; heading?: string }) {
+export function OfficerDrawer({ title, status, facts, closeHref, id, entityId, correlationId, kind = "officer", heading = "Act on this appointment", rowVersion }: { title: string; status: string; facts: [string, string][]; closeHref: string; id: string; entityId: string; correlationId: string; kind?: RegisterKind; heading?: string; rowVersion?: number }) {
   return (
     <Shell title={title} status={status} closeHref={closeHref}>
       <div className="grid gap-6 p-5 lg:grid-cols-[1fr_22rem]">
@@ -109,7 +109,7 @@ export function OfficerDrawer({ title, status, facts, closeHref, id, entityId, c
         </dl>
         <div className="border-t border-slate-100 pt-5 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0 dark:border-slate-800">
           <h3 className="mb-3 text-[12px] font-semibold uppercase tracking-wide text-slate-500">{heading}</h3>
-          <Actions status={status} commands={commandsFor(kind, status)} recordId={id} entityId={entityId} correlationId={correlationId} />
+          <Actions status={status} commands={commandsFor(kind, status)} recordId={id} entityId={entityId} correlationId={correlationId} rowVersion={rowVersion} />
         </div>
       </div>
     </Shell>

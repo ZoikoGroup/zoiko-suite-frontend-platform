@@ -10,6 +10,7 @@
 // screen as they are: this console never presents an unchecked fact as checked.
 
 import { apiGet, type ApiResult, type Identity } from "./client";
+import { versionOf } from "@/lib/versioned-commands";
 
 // ── LEG-03 share register ───────────────────────────────────────────────────
 
@@ -316,6 +317,8 @@ export type SubItem = {
 export type RecordKind = "matter" | "ip" | "permit";
 
 export type RecordDetail = {
+  /** The record's row_version when it was read; sent back as expected_version by commands that support it. */
+  rowVersion?: number;
   kind: RecordKind;
   id: string;
   title: string;
@@ -436,7 +439,7 @@ export async function getRecordDetail(identity: Identity, kind: RecordKind, id: 
     return {
       ok: true,
       data: {
-        kind, id, title: s(m.title), status: s(m.status),
+        kind, rowVersion: versionOf(head.data), id, title: s(m.title), status: s(m.status),
         facts: [["Type", s(m.matter_type)], ["Privilege", s(m.privilege_class)], ["Forum", s(m.forum) || "—"], ["Jurisdiction", s(m.jurisdiction) || "—"], ["Open deadlines", s(m.open_deadlines)], ["Overdue deadlines", s(m.overdue_deadlines)], ...(s(m.status) === "ON_HOLD" ? ([["Paused because", s(m.hold_reason)], ["Paused by", s(m.held_by)], ["Resumes to", s(m.resume_status)]] as [string, string][]) : []), ...(s(m.status) === "ARCHIVED" ? ([["Archived because", s(m.archive_reason)], ["Archived by", s(m.archived_by)]] as [string, string][]) : [])],
         sections: [
           section("Counsel", counsel, (r) => ({ id: s(r.counsel_id), title: s(r.display_name), lines: join(r.kind, r.scope, `access ${s(r.access_from)} → ${s(r.access_until) || "open"}`) })),
@@ -459,7 +462,7 @@ export async function getRecordDetail(identity: Identity, kind: RecordKind, id: 
     return {
       ok: true,
       data: {
-        kind, id, title: s(a.title), status: s(a.effective_status) || s(a.status),
+        kind, rowVersion: versionOf(head.data), id, title: s(a.title), status: s(a.effective_status) || s(a.status),
         facts: ipFacts(a),
         sections: [
           section("Deadlines", deadlines, (r) => ({ id: s(r.deadline_id), title: s(r.title), status: s(r.effective_status), actionable: s(r.status) !== "COMPLETED", lines: join(r.kind, `due ${s(r.due_date)}`, r.basis, r.completed_on && `completed ${s(r.completed_on)}`) }), "ip_deadline_complete"),
@@ -483,7 +486,7 @@ export async function getRecordDetail(identity: Identity, kind: RecordKind, id: 
   return {
     ok: true,
     data: {
-      kind, id, title: s(p.title), status: s(p.effective_status) || s(p.status),
+      kind, rowVersion: versionOf(head.data), id, title: s(p.title), status: s(p.effective_status) || s(p.status),
       facts: [["Type", s(p.permit_type)], ["Authority", s(p.authority)], ["Jurisdiction", `${s(p.jurisdiction_id)} (${jurisdictionCheckText(p.jurisdiction_check).toLowerCase()})`], ["Permit no.", s(p.permit_no) || "—"], ["Expires", s(p.expires_on) || "—"], ["Authority check", "Not verified"]],
       sections: [
         section("Scope", scope, (r) => ({ id: s(r.scope_id), title: `${s(r.kind).toLowerCase()}: ${s(r.value)}`, status: s(r.effective_status), actionable: !r.ended_on, lines: join(r.detail, r.ended_on && `ended ${s(r.ended_on)}: ${s(r.end_reason)}`, "As stated, not checked with the authority") }), "permit_scope_end"),

@@ -45,12 +45,13 @@ function FieldInput({ f }: { f: Field }) {
   );
 }
 
-function CommandForm({ cmd, recordId, entityId, correlationId, subOptions }: { cmd: Command; recordId: string; entityId: string; correlationId: string; subOptions: SubOption[] }) {
+function CommandForm({ cmd, recordId, entityId, correlationId, subOptions, rowVersion }: { cmd: Command; recordId: string; entityId: string; correlationId: string; subOptions: SubOption[]; rowVersion?: number }) {
   const [state, action, pending] = useActionState<CommandState, FormData>(runCommandAction, IDLE);
   return (
     <form action={action} className="space-y-4">
       <input type="hidden" name="command" value={cmd.key} />
       <input type="hidden" name="record_id" value={recordId} />
+      <input type="hidden" name="expected_version" value={rowVersion ?? ""} />
       <input type="hidden" name="legal_entity_id" value={entityId} />
       <input type="hidden" name="correlation_id" value={`${correlationId}:${cmd.key}`} />
       <p className="text-[12.5px] text-slate-500 dark:text-slate-400">{cmd.description}</p>
@@ -82,7 +83,7 @@ function CommandForm({ cmd, recordId, entityId, correlationId, subOptions }: { c
   );
 }
 
-export function CommandPanel({ commands, recordId = "", entityId, correlationId, subOptions = {} }: { commands: readonly Command[]; recordId?: string; entityId: string; correlationId: string; subOptions?: Record<string, SubOption[]> }) {
+export function CommandPanel({ commands, recordId = "", entityId, correlationId, subOptions = {}, rowVersion }: { commands: readonly Command[]; recordId?: string; entityId: string; correlationId: string; subOptions?: Record<string, SubOption[]>; rowVersion?: number }) {
   const pickId = useId();
   const [key, setKey] = useState(commands[0]?.key ?? "");
   const cmd = commands.find((c) => c.key === key) ?? commands[0];
@@ -97,7 +98,7 @@ export function CommandPanel({ commands, recordId = "", entityId, correlationId,
           </select>
         </div>
       )}
-      <CommandForm key={cmd.key} cmd={cmd} recordId={recordId} entityId={entityId} correlationId={correlationId} subOptions={subOptions[cmd.key] ?? []} />
+      <CommandForm key={cmd.key} cmd={cmd} recordId={recordId} entityId={entityId} correlationId={correlationId} subOptions={subOptions[cmd.key] ?? []} rowVersion={rowVersion} />
     </div>
   );
 }

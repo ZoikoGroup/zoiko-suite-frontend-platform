@@ -6,6 +6,7 @@
 // never softened, and a value the service did not send is shown as not recorded, never filled in.
 
 import { apiGet, type ApiResult, type Identity } from "./client";
+import { versionOf } from "@/lib/versioned-commands";
 import { explainRegisterError } from "./legal-registers";
 import type { OpsDetail, OpsItem, OpsSection } from "./legal-ops";
 
@@ -118,7 +119,7 @@ export function buildResolutionDetail(id: string, r: Rec, evidence: ApiResult<Re
       sections.push({ label: "What this resolution authorizes", items: [{ id: "auth", title: "Authorization evidence only", lines: ["A passed or executed resolution authorizes a target action. It does not perform it: the owning domain does."] }] });
     }
   }
-  return { kind: "resolution", id, title: `${s(r.resolution_number)} ${s(r.title)}`.trim(), status: s(r.status), facts, sections };
+  return { kind: "resolution", rowVersion: versionOf(r), id, title: `${s(r.resolution_number)} ${s(r.title)}`.trim(), status: s(r.status), facts, sections };
 }
 
 export async function resolutionDetail(identity: Identity, id: string): Promise<ApiResult<OpsDetail>> {

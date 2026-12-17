@@ -6,6 +6,7 @@
 // (NOT_CHECKED, NOT_CONFIGURED, UNVERIFIED): nothing here defaults a missing answer to a good one.
 
 import { apiGet, type ApiResult, type Identity } from "./client";
+import { versionOf } from "@/lib/versioned-commands";
 import { explainRegisterError } from "./legal-registers";
 import type { OpsDetail, OpsItem, OpsList, OpsSection } from "./legal-ops";
 
@@ -216,6 +217,7 @@ export async function getEnvelopeOpsDetail(identity: Identity, id: string): Prom
     ok: true,
     data: {
       kind: "envelope",
+      rowVersion: versionOf(env),
       id,
       title: s(env.document_title) || "Signature envelope",
       status: s(env.status),

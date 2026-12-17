@@ -19,6 +19,7 @@ import {
 } from "@/components/admin/registers/tables";
 import { CommandPanel } from "@/components/admin/registers/CommandPanel";
 import { FeedIntakeView, FeedReevaluate, FeedRulesView, RegisterFeedGapsView } from "@/components/admin/registers/RegisterFeedGaps";
+import { versionOf } from "@/lib/versioned-commands";
 import { listFeedIntake, listFeedRules, listRegisterFeedGaps } from "@/lib/api/register-feed";
 import { IPEncumbranceRegister, OPS_TABS, OpsTab, isOpsTab } from "@/components/admin/registers/OpsTab";
 import { OfficerDrawer, RecordDrawer } from "@/components/admin/registers/RecordDrawer";
@@ -180,6 +181,7 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
     drawer = b ? (
       <OfficerDrawer
         id={b.ubo_id}
+        rowVersion={versionOf(b)}
         kind="owner"
         heading="Act on this declaration"
         title={`Beneficial owner — ${b.owner_name}`}
@@ -197,6 +199,7 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
     drawer = o ? (
       <OfficerDrawer
         id={o.appointment_id}
+        rowVersion={versionOf(o)}
         title={`${o.office_title} — ${o.person_id}`}
         status={o.effective_status}
         closeHref={closeHref}
