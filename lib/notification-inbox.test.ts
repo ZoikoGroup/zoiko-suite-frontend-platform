@@ -21,6 +21,8 @@ import {
   exceptionsOf,
   isUnreadCopy,
   readStateOf,
+  searchItems,
+  toListItem,
 } from "./notification-inbox";
 import { storedStatusOf } from "./notification-status";
 
@@ -127,6 +129,24 @@ describe("tabs, filters and KPIs", () => {
     expect(rowsFor(ms, {}, "action")).toHaveLength(2);
   });
 
+  it("the browser's instant search finds exactly what the server's search finds", () => {
+    const items = rowsFor(ms, {}, "all", names.entity).map((m) => toListItem(m, names.entity));
+    for (const q of ["approve", "payroll", "zoiko uk", "  RESET ", "governance", "c-2", "nothing-here", ""]) {
+      const server = rowsFor(ms, { q }, "all", names.entity).map((m) => m.id);
+      expect(searchItems(items, q).map((i) => i.id), q).toEqual(server);
+    }
+  });
+
+  it("a list item carries the unread copy ids and a short body, not every copy", () => {
+    const [m] = groupMessages([n({ source_event_type: "workflow.approval_requested", body: "x".repeat(2000) })]);
+    const item = toListItem(m, names.entity);
+    expect(item.unreadIds).toEqual([m.id]);
+    expect(item.body.length).toBeLessThanOrEqual(400);
+    expect(item).not.toHaveProperty("copies");
+    expect(item).not.toHaveProperty("primary");
+    expect(searchItems([item], "x".repeat(1500))).toHaveLength(1);
+  });
+
   it("KPIs equal the rows their links open", () => {
     const k = kpisOf(ms, [], NOW);
     expect(k.unread).toBe(rowsFor(ms, { unread: "1" }, "all").length);
@@ -227,6 +247,10 @@ describe("the details card", () => {
     const t = timelineOf(m).map((e) => e.what);
     expect(t[t.length - 1]).toBe("Opened by the recipient");
     expect(t).toContain("Email accepted by provider");
+    // The provider's raw answer (internal host, message-id) is operator evidence,
+    // not something the reader's history shows (18 Dec 2026). The receipt keeps it.
+    expect(timelineOf(m).some((e) => e.detail?.includes("queued as ABC"))).toBe(false);
+    expect(receiptOf(m, names, NOW)).toContain("queued as ABC");
   });
 });
 

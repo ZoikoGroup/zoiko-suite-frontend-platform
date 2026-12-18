@@ -279,22 +279,66 @@ export function rowsFor(messages: Message[], q: Query, tab: TabKey, entityName: 
     if (q.entity && m.entityId !== q.entity) return false;
     if (q.unread === "1" && !m.unread) return false;
     if (!needle) return true;
-    const hay = [
-      m.subject,
-      m.body,
-      m.ref,
-      m.id,
-      m.primary.source_event_type,
-      m.primary.source_reference,
-      m.primary.correlation_id,
-      entityName(m.entityId),
-      CATEGORY_LABEL[m.category],
-    ]
-      .filter(Boolean)
-      .join("\n")
-      .toLowerCase();
-    return hay.includes(needle);
+    return searchTextOf(m, entityName).includes(needle);
   });
+}
+
+/** Everything the search box matches against, lower-cased: the one rule for the server and the browser. */
+export function searchTextOf(m: Message, entityName: (id: string) => string = () => ""): string {
+  return [
+    m.subject,
+    m.body,
+    m.ref,
+    m.id,
+    m.primary.source_event_type,
+    m.primary.source_reference,
+    m.primary.correlation_id,
+    entityName(m.entityId),
+    CATEGORY_LABEL[m.category],
+  ]
+    .filter(Boolean)
+    .join("\n")
+    .toLowerCase();
+}
+
+/**
+ * What the inbox list needs of one message, small enough to send to the
+ * browser (18 Dec 2026): the search box filters these on every keystroke
+ * instead of waiting for the server. No copies, no delivery records, the body
+ * cut to what a row can show; `search` holds the full text the server matches.
+ */
+export type ListItem = Pick<Message, "id" | "subject" | "category" | "priority" | "kind" | "entityId" | "createdAt" | "unread" | "ref"> & {
+  body: string;
+  entityName: string;
+  /** In-app copies not yet opened: what "Mark visible read" marks. */
+  unreadIds: string[];
+  search: string;
+};
+
+const LIST_BODY_CHARS = 400;
+
+export function toListItem(m: Message, entityName: (id: string) => string = () => ""): ListItem {
+  return {
+    id: m.id,
+    subject: m.subject,
+    body: m.body.replace(/\s+/g, " ").slice(0, LIST_BODY_CHARS),
+    category: m.category,
+    priority: m.priority,
+    kind: m.kind,
+    entityId: m.entityId,
+    entityName: entityName(m.entityId),
+    createdAt: m.createdAt,
+    unread: m.unread,
+    ref: m.ref,
+    unreadIds: m.copies.filter(isUnreadCopy).map((c) => c.notification_id),
+    search: searchTextOf(m, entityName),
+  };
+}
+
+/** The search box's filter in the browser; same matching as `rowsFor`. */
+export function searchItems<T extends Pick<ListItem, "search">>(items: T[], q: string | undefined): T[] {
+  const needle = (q ?? "").trim().toLowerCase();
+  return needle ? items.filter((i) => i.search.includes(needle)) : items;
 }
 
 // ── delivery state of one copy ──────────────────────────────────────────────
@@ -586,7 +630,9 @@ export function timelineOf(m: Message, attempts: AttemptsByCopy = {}): TimelineE
       out.push({
         at: c.sent_at,
         what: s === "FAILED" ? `${ch} failed` : c.channel === "IN_APP" ? "Delivered in-app" : c.channel === "EMAIL" ? "Email accepted by provider" : `${ch} sent`,
-        detail: s === "FAILED" ? c.failure_reason : c.provider_response,
+        // Not the provider's raw answer (internal host, message-id): that is
+        // operator evidence, kept in the receipt and the register (18 Dec 2026).
+        detail: s === "FAILED" ? c.failure_reason : undefined,
         tone: s === "FAILED" ? "red" : "green",
       });
     }

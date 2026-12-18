@@ -5,7 +5,7 @@
 import Link from "next/link";
 import Form from "next/form";
 import type { ReactNode } from "react";
-import { ArrowRight, ArrowUpRight, BellRing, Check, ChevronLeft, ChevronRight, CircleDollarSign, Cog, ShieldAlert, X, type LucideIcon } from "lucide-react";
+import { ArrowRight, BellRing, Check, ChevronLeft, ChevronRight, CircleDollarSign, Cog, ShieldAlert, X, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { FilterSelect } from "@/components/admin/console/FilterSelect";
 import {
@@ -22,9 +22,7 @@ import {
   type Query,
   type TabKey,
 } from "@/lib/notification-inbox";
-import { MarkReadButton } from "./client";
-import { CARD, CHIP, DIVIDE, FAINT, INK, LINK, MUTED, PRIORITY_TONE, TILE } from "./palette";
-import { LiveSearchInput } from "@/components/admin/console/LiveSearchInput";
+import { CARD, CHIP, DIVIDE, FAINT, INK, MUTED, PRIORITY_TONE, TILE } from "./palette";
 
 const ICON: Record<Category, LucideIcon> = {
   security: ShieldAlert,
@@ -76,28 +74,30 @@ export function InboxTabs({ query, tab, counts }: { query: Query; tab: TabKey; c
   );
 }
 
-export function InboxToolbar({ query, tab, entities, visibleUnread }: { query: Query; tab: TabKey; entities: [string, string][]; visibleUnread: string[] }) {
-  const hidden = (omit: string[]) =>
-    Object.entries({ tab: tab === "all" ? undefined : tab, q: query.q, priority: query.priority, entity: query.entity, unread: query.unread }).filter(
-      ([k, v]) => v && !omit.includes(k),
-    ) as [string, string][];
+/** The URL fields a toolbar form carries along, less the ones it sets itself. */
+export function toolbarHidden(query: Query, tab: TabKey, omit: string[]): [string, string][] {
+  return Object.entries({ tab: tab === "all" ? undefined : tab, q: query.q, priority: query.priority, entity: query.entity, unread: query.unread }).filter(
+    ([k, v]) => v && !omit.includes(k),
+  ) as [string, string][];
+}
+
+export const SEARCH_BOX =
+  "h-[44px] w-full rounded-[8px] border border-[#e1e6ee] bg-[#f8fafc] px-[14px] text-[15px] text-[#0b1b3a] outline-none placeholder:text-[#7d8591] focus:border-[#245b92] focus:bg-white focus:ring-2 focus:ring-[#245b92]/15 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100";
+
+export const MARK_VISIBLE =
+  "inline-flex h-[44px] w-[158px] items-center justify-center gap-[6px] rounded-[8px] border border-[#e1e6ee] bg-white text-[13px] font-semibold text-[#14223d] hover:bg-[#f6f8fb] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800";
+
+/**
+ * The search box and "Mark visible read" come in as slots: both are drawn by
+ * the instant search (live.tsx), which knows the rows on screen before the
+ * server does.
+ */
+export function InboxToolbar({ query, tab, entities, search, markVisible }: { query: Query; tab: TabKey; entities: [string, string][]; search: ReactNode; markVisible: ReactNode }) {
   return (
     <div className="flex flex-col gap-[11px] px-[20px] pb-[15px] pt-[24px] @min-[64rem]:flex-row @min-[64rem]:items-center">
-      <Form action={BASE} scroll={false} role="search" className="relative min-w-0 flex-1">
-        {hidden(["q"]).map(([k, v]) => (
-          <input key={k} type="hidden" name={k} value={v} />
-        ))}
-        <LiveSearchInput
-          name="q"
-          defaultValue={query.q ?? ""}
-          aria-label="Search notifications"
-          placeholder="Search notifications, entities, reference IDs..."
-          data-testid="nt-search"
-          className="h-[44px] w-full rounded-[8px] border border-[#e1e6ee] bg-[#f8fafc] px-[14px] text-[15px] text-[#0b1b3a] outline-none placeholder:text-[#7d8591] focus:border-[#245b92] focus:bg-white focus:ring-2 focus:ring-[#245b92]/15 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-        />
-      </Form>
+      {search}
       <Form action={BASE} scroll={false} key={`${query.priority}|${query.entity}`} className="flex flex-wrap items-center gap-[11px]">
-        {hidden(["priority", "entity"]).map(([k, v]) => (
+        {toolbarHidden(query, tab, ["priority", "entity"]).map(([k, v]) => (
           <input key={k} type="hidden" name={k} value={v} />
         ))}
         <FilterSelect
@@ -118,18 +118,12 @@ export function InboxToolbar({ query, tab, entities, visibleUnread }: { query: Q
           selectClassName="h-[44px] rounded-[8px] border-[#e1e6ee] pl-[14px] text-[15px] font-normal text-[#14223d]"
         />
       </Form>
-      <MarkReadButton
-        ids={visibleUnread}
-        testId="nt-mark-visible"
-        className="inline-flex h-[44px] w-[158px] items-center justify-center gap-[6px] rounded-[8px] border border-[#e1e6ee] bg-white text-[13px] font-semibold text-[#14223d] hover:bg-[#f6f8fb] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
-      >
-        <Check className="h-[13px] w-[13px]" strokeWidth={2.6} aria-hidden /> Mark visible read
-      </MarkReadButton>
+      {markVisible}
     </div>
   );
 }
 
-export function ShowingStrip({ query, shown, total, auditHref }: { query: Query; shown: number; total: number; auditHref: string | null }) {
+export function ShowingStrip({ query, shown, total }: { query: Query; shown: number; total: number }) {
   return (
     <div className={cn("flex h-[38px] items-center justify-between gap-3 border-y bg-[#fbfcfe] px-[20px] dark:bg-slate-900/60", DIVIDE)}>
       <p className={cn("flex min-w-0 items-center gap-[8px] truncate text-[12.5px]", MUTED)}>
@@ -147,11 +141,6 @@ export function ShowingStrip({ query, shown, total, auditHref }: { query: Query;
           </Link>
         )}
       </p>
-      {auditHref && (
-        <Link href={auditHref} scroll={false} className={cn("inline-flex shrink-0 items-center gap-[4px] text-[13px] font-medium", LINK)} data-testid="nt-audit-link">
-          View delivery &amp; audit history <ArrowUpRight className="h-[13px] w-[13px]" aria-hidden />
-        </Link>
-      )}
     </div>
   );
 }
@@ -164,7 +153,7 @@ export function InboxRows({
   now,
   empty,
 }: {
-  rows: Message[];
+  rows: Pick<Message, "id" | "subject" | "body" | "category" | "priority" | "kind" | "entityId" | "createdAt" | "unread" | "ref">[];
   query: Query;
   selectedId?: string;
   entityName: (id: string) => string;

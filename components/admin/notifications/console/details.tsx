@@ -213,14 +213,9 @@ export function DetailsCard({
                         <dt className={cn("w-[96px] shrink-0", MUTED)}>Attempts</dt>
                         <dd className={INK}>{c.delivery_attempts ?? 0}</dd>
                       </div>
-                      {c.provider_response && (
-                        <div className="flex gap-2">
-                          <dt className={cn("w-[96px] shrink-0", MUTED)}>Provider note</dt>
-                          <dd className={cn("min-w-0 truncate", INK)} title={`${c.provider_response} — acceptance only, not proof it was read`}>
-                            {c.provider_response}
-                          </dd>
-                        </div>
-                      )}
+                      {/* No provider note here (18 Dec 2026): the provider's raw
+                          answer names internal hosts and message ids. Operators
+                          see it in the delivery register; the receipt keeps it. */}
                       {c.failure_reason && (
                         <div className="flex gap-2">
                           <dt className={cn("w-[96px] shrink-0", MUTED)}>Last problem</dt>
