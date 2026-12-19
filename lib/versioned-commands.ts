@@ -17,6 +17,8 @@ export const VERSIONED_COMMANDS: ReadonlySet<string> = new Set([
   "matter_accept_intake", "matter_archive", "matter_close", "matter_decline_intake", "matter_pause", "matter_privilege", "matter_reopen", "matter_resume", "matter_settlement", "matter_unarchive",
   "meeting_adjourn", "meeting_cancel", "meeting_complete", "meeting_resume", "meeting_start",
   "obligation_evidence", "obligation_schedule", "obligation_update",
+  "opportunity_close", "opportunity_stage",
+  "relationship_activate", "relationship_close", "relationship_confirm_link", "relationship_dormant", "relationship_merge",
   "officer_appoint", "officer_approve", "officer_remove", "officer_resign",
   "permit_issue", "permit_record_expiry", "permit_reinstate", "permit_renew", "permit_renewal_app", "permit_revoke", "permit_submit", "permit_surrender", "permit_suspend", "permit_withdraw",
   "resolution_amend_text", "resolution_approve_minutes", "resolution_archive", "resolution_close_voting", "resolution_execute", "resolution_open_voting", "resolution_propose", "resolution_supersede",
