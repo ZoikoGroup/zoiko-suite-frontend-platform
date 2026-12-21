@@ -6,7 +6,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Clock3 } from "lucide-react";
 import { Badge, Card } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import { formatDate, formatDateTime } from "@/lib/format";
@@ -14,6 +14,7 @@ import { Breadcrumbs } from "@/components/admin/shared/Breadcrumbs";
 import { SignInAgain } from "@/components/admin/authorization/kit";
 import { currentSession } from "@/lib/authz-inbox";
 import * as O from "@/lib/api/obligations";
+import type { ApiResult } from "@/lib/api/client";
 import { listPrincipals } from "@/lib/api/identity";
 import { getEntity } from "@/lib/api/tenants";
 import { getJurisdiction } from "@/lib/api/jurisdictions/registry";
@@ -124,16 +125,25 @@ export default async function ObligationRecordPage({
   }
   const o = read.data;
   const caller = { ...identity, legalEntityId: o.legal_entity_id };
+  const jurRead = getJurisdiction(o.jurisdiction_id, identity);
+  // Decisions are kept per (jurisdiction code, entity): the obligation's own pair.
+  const applicabilityRead = jurRead.then((j): Promise<ApiResult<O.ApplicabilityRecord[]>> | ApiResult<O.ApplicabilityRecord[]> =>
+    j.ok
+      ? O.listApplicability(id, caller, { jurisdictionCode: j.data.jurisdiction_code, entityRef: o.legal_entity_id })
+      : { ok: false, error: { kind: "malformed", message: "the obligation's jurisdiction is not in jurisdiction-rules-svc, so its decisions cannot be looked up" } },
+  );
   const [clocks, filings, applicability, links, entity, jur, principals, controls, workflows] = await Promise.all([
     O.listObligationClocks(id, caller),
     O.listFilingRequirements(id, caller),
-    O.listApplicability(id, caller),
+    applicabilityRead,
     O.listControlLinks(id, caller),
     getEntity(o.legal_entity_id, identity),
-    getJurisdiction(o.jurisdiction_id, identity),
+    jurRead,
     listPrincipals(identity, { pageSize: 200 }),
     listControlTestDefinitions(identity, undefined, 200),
-    listWorkflows(identity, { workflowType: "OBLIGATION_REVIEW", limit: 200 }),
+    // This obligation's own reviews, asked of workflow-svc by subject: the
+    // tenant's first 200 reviews filtered here could leave them out.
+    listWorkflows(identity, { workflowType: "OBLIGATION_REVIEW", subjectType: "obligation", subjectId: id, limit: 200 }),
   ]);
   const names = new Map<string, string>();
   const people: { value: string; label: string }[] = [];
@@ -155,6 +165,7 @@ export default async function ObligationRecordPage({
   const linkable = controls.ok ? controls.data.items.filter((c) => !live.some((l) => l.control_ref === c.control_ref)) : [];
   const tabHref = (t: string) => `/admin/obligations/${id}?tab=${t}${fromActions ? "&from=actions" : ""}`;
   const fmt = (iso: string) => formatDate(iso.slice(0, 10));
+  const pendingReview = row.reviews.find((w) => w.workflow_type === "OBLIGATION_REVIEW");
 
   return (
     <div className="space-y-4">
@@ -235,7 +246,7 @@ export default async function ObligationRecordPage({
                       <tr key={c.clock_id}>
                         <td className="py-1.5">{c.clock_class.replace(/_/g, " ")}</td>
                         <td><Badge tone={O.CLOCK_STATE_LABEL[c.clock_state]?.tone ?? "neutral"}>{O.CLOCK_STATE_LABEL[c.clock_state]?.label ?? c.clock_state}</Badge></td>
-                        <td className="tabular-nums">{formatDateTime(c.due_at)} {c.timezone ? `(${c.timezone})` : ""}</td>
+                        <td className="tabular-nums">{formatDateTime(c.due_at, c.timezone ?? undefined)} {c.timezone ? `(${c.timezone})` : ""}</td>
                         <td>{c.calendar_code ?? "—"}</td>
                         <td>{c.evidence_refs?.length ?? 0}</td>
                       </tr>
@@ -256,7 +267,7 @@ export default async function ObligationRecordPage({
                 <ul className="divide-y divide-slate-100 text-[13px] dark:divide-slate-800">
                   {filings.data.map((f) => (
                     <li key={f.filing_requirement_id} className="flex items-center justify-between py-2">
-                      <span>{f.filing_type.replace(/_/g, " ")} · {f.filing_authority}</span>
+                      <span>{f.filing_type.replace(/_/g, " ")} · {f.filing_authority} · {f.submission_channel}</span>
                       <Badge tone={f.filing_status === "CONFIRMED" || f.filing_status === "ACCEPTED" ? "success" : "neutral"}>{f.filing_status}</Badge>
                     </li>
                   ))}
@@ -281,7 +292,7 @@ export default async function ObligationRecordPage({
                   {applicability.data.map((d) => (
                     <li key={d.applicability_decision_id} className="py-2">
                       <Badge tone={d.decision === "APPLICABLE" ? "success" : d.decision === "NOT_APPLICABLE" ? "neutral" : "warning"}>{d.decision}</Badge>{" "}
-                      {d.jurisdiction_code} · {d.entity_ref} · {d.decided_by_principal_id ? nameOf(d.decided_by_principal_id) : d.decided_by_system} · {formatDateTime(d.created_at)}
+                      {d.jurisdiction_code} · {d.entity_ref === o.legal_entity_id ? row.entityName : d.entity_ref} · {d.decided_by_principal_id ? nameOf(d.decided_by_principal_id) : d.decided_by_system} · {formatDateTime(d.created_at)}
                     </li>
                   ))}
                 </ul>
@@ -367,11 +378,22 @@ export default async function ObligationRecordPage({
           <Section title="Status">
             <MoveStatusForm obligationId={id} entityId={o.legal_entity_id} lifecycle={lifecycle} current={o.obligation_status} targets={targets} />
           </Section>
-          {!row.archived && (
-            <Link href={`/admin/obligations?id=${id}&pane=review`} className="flex h-11 items-center justify-center rounded-lg bg-gold-500 text-[14px] font-medium text-white shadow-sm hover:bg-gold-600">
-              Request Review
-            </Link>
-          )}
+          {!row.archived &&
+            (pendingReview ? (
+              // One review at a time, as on the console's card.
+              <span
+                className="flex h-11 items-center justify-center gap-1.5 rounded-lg bg-amber-50 text-[14px] font-medium text-amber-800 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/30"
+                title={`Requested ${pendingReview.started_at ? fmt(pendingReview.started_at) : ""} · ${pendingReview.workflow_instance_id}`}
+                data-testid="ob-review-pending"
+              >
+                <Clock3 className="h-4 w-4" aria-hidden />
+                Review pending
+              </span>
+            ) : (
+              <Link href={`/admin/obligations?id=${id}&pane=review`} className="flex h-11 items-center justify-center rounded-lg bg-gold-500 text-[14px] font-medium text-white shadow-sm hover:bg-gold-600">
+                Request Review
+              </Link>
+            ))}
         </div>
       </div>
     </div>

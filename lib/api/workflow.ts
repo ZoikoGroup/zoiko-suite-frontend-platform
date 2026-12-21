@@ -276,7 +276,7 @@ export function etagFor(rowVersion: number | string | undefined | null): string 
  */
 export async function listWorkflows(
   identity: Identity,
-  filters: { status?: string; workflowType?: string; legalEntityId?: string; limit?: number } = {},
+  filters: { status?: string; workflowType?: string; legalEntityId?: string; subjectType?: string; subjectId?: string; limit?: number } = {},
 ): Promise<ApiResult<{ records: WorkflowInstance[]; nextCursor?: string }>> {
   const r = await apiGet<WorkflowInstance[] | { records?: WorkflowInstance[] | null; next_cursor?: string }>(SERVICE, "/v1/workflows", {
     identity,
@@ -284,6 +284,8 @@ export async function listWorkflows(
       workflow_status: filters.status,
       workflow_type: filters.workflowType,
       legal_entity_id: filters.legalEntityId,
+      subject_type: filters.subjectType,
+      subject_id: filters.subjectId,
       limit: filters.limit ?? 200,
     },
   });

@@ -18,7 +18,7 @@ import {
   queryOf,
   type Query,
 } from "@/components/admin/obligations/console/data";
-import { filterRows, inTab, tabCounts, tabOf } from "@/components/admin/obligations/console/model";
+import { TABS, filterRows, inTab, tabCounts, tabOf } from "@/components/admin/obligations/console/model";
 import { ObligationKpis, ObligationPanels } from "@/components/admin/obligations/console/overview";
 import {
   EXPORT_FORM,
@@ -69,6 +69,7 @@ export default async function ObligationsPage({ searchParams }: { searchParams: 
   const counts = tabCounts(filtered);
   const tab = tabOf(query.tab);
   const rows = filtered.filter((r) => inTab(r, tab));
+  const elsewhere = isFiltered(query) && rows.length === 0 ? TABS.filter((t) => t.key !== tab && counts[t.key] > 0) : [];
   const { page, size } = pageOf(query);
   const pages = Math.max(1, Math.ceil(rows.length / size));
   const at = Math.min(page, pages);
@@ -170,13 +171,34 @@ export default async function ObligationsPage({ searchParams }: { searchParams: 
               </>
             ) : (
               <div className="px-5 py-14 text-center text-[13px] text-slate-500 dark:text-slate-400" data-testid="ob-empty">
-                {readError
-                  ? "Nothing to show: the register could not be read."
-                  : isFiltered(query)
-                    ? "No obligation matches this search and these filters."
-                    : tab === "all"
-                      ? "No open obligation is recorded yet. Start with Add Obligation."
-                      : "Nothing in this view."}
+                {readError ? (
+                  "Nothing to show: the register could not be read."
+                ) : elsewhere.length > 0 ? (
+                  // The match is in another view (a closed obligation is only
+                  // under Archived): say where, rather than "no match".
+                  <>
+                    Nothing in this view matches. Found in{" "}
+                    {elsewhere.map((t, i) => (
+                      <span key={t.key}>
+                        {i > 0 && ", "}
+                        <Link
+                          href={href(query, { tab: t.key === "all" ? undefined : t.key, page: undefined, id: undefined, pane: undefined })}
+                          scroll={false}
+                          className="font-medium text-blue-600 hover:underline dark:text-blue-300"
+                        >
+                          {t.label} ({counts[t.key]})
+                        </Link>
+                      </span>
+                    ))}
+                    .
+                  </>
+                ) : isFiltered(query) ? (
+                  "No obligation matches this search and these filters."
+                ) : tab === "all" ? (
+                  "No open obligation is recorded yet. Start with Add Obligation."
+                ) : (
+                  "Nothing in this view."
+                )}
               </div>
             )}
           </section>

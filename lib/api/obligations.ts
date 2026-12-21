@@ -92,9 +92,11 @@ export type FilingRequirement = {
   obligation_id: string;
   filing_type: string;
   filing_authority: string;
+  submission_channel: string;
   /** Always "PENDING" in practice — nothing in this service advances it. */
   filing_status: string;
   created_at: string;
+  row_version?: number;
 };
 
 /**
@@ -643,8 +645,20 @@ export type ApplicabilityRecord = {
   created_at: string;
 };
 
-export async function listApplicability(obligationId: string, identity: Identity): Promise<ApiResult<ApplicabilityRecord[]>> {
-  const r = await apiGet<ApplicabilityRecord[]>("obligations", `/v1/obligations/${encodeURIComponent(obligationId)}/applicability-decisions`, { identity });
+/**
+ * The applicability decisions for one (jurisdiction, entity) pair of an
+ * obligation. obligations-svc requires both: without them every read was a
+ * 400 missing_field (live walk, 21 Dec 2026).
+ */
+export async function listApplicability(
+  obligationId: string,
+  identity: Identity,
+  scope: { jurisdictionCode: string; entityRef: string },
+): Promise<ApiResult<ApplicabilityRecord[]>> {
+  const r = await apiGet<ApplicabilityRecord[]>("obligations", `/v1/obligations/${encodeURIComponent(obligationId)}/applicability-decisions`, {
+    identity,
+    query: { jurisdiction_code: scope.jurisdictionCode, entity_ref: scope.entityRef, limit: 200 },
+  });
   if (!r.ok) return r;
   if (!Array.isArray(r.data)) return { ok: false, error: { kind: "malformed", message: "obligations returned a non-array decision list" } };
   return { ok: true, data: r.data };

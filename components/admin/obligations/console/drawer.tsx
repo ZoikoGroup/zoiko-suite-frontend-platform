@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import {
   CalendarCheck2,
   CalendarDays,
+  Clock3,
   ExternalLink,
   FileText,
   Layers,
@@ -25,7 +26,7 @@ import type { ControlLink } from "@/lib/api/obligations";
 import { SOURCE_LABEL, STATE_LABEL, nextAction, sourceHref, sourceTypeLabel, type Row } from "./model";
 import { BASE, href, type Query, type Read } from "./data";
 import { StateChip } from "./overview";
-import { RequestReviewForm } from "./forms";
+import { RequestReviewPanel, type OpenReview } from "./forms";
 
 function Fact({ icon, label, children, tone }: { icon: ReactNode; label: string; children: ReactNode; tone?: string }) {
   return (
@@ -64,6 +65,13 @@ export function DetailsCard({
   const src = sourceHref(row);
   const reviewing = query.pane === "review" && !row.archived;
   const live = links.data ?? [];
+  // A review still waiting (Request Review in workflow-svc): the card offers
+  // no second one while it is open.
+  const first = row.reviews.find((w) => w.workflow_type === "OBLIGATION_REVIEW");
+  const requested = first ? (first.started_at ?? first.created_at ?? null) : null;
+  const openReview: OpenReview | null = first
+    ? { reviewer, requestedOn: requested ? formatDate(requested.slice(0, 10)) : null, reference: first.workflow_instance_id }
+    : null;
   return (
     <Card className="flex h-full min-h-0 flex-col p-0" data-testid="ob-details">
       <div className="flex items-center justify-between px-4 pt-4">
@@ -131,7 +139,7 @@ export function DetailsCard({
           {row.evidence.length === 0 ? (
             <span className="font-normal text-slate-500">None recorded</span>
           ) : (
-            <Link href={`${BASE}/${row.id}#evidence`} className="text-blue-600 hover:underline dark:text-blue-300">
+            <Link href={`${BASE}/${row.id}?tab=history#evidence`} className="text-blue-600 hover:underline dark:text-blue-300">
               {row.evidence.length} item{row.evidence.length === 1 ? "" : "s"}
             </Link>
           )}
@@ -140,13 +148,14 @@ export function DetailsCard({
 
       <div className="mt-auto px-4 pb-4 pt-4">
         {reviewing ? (
-          <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
-            <div className="mb-2 flex items-center justify-between">
-              <p className="text-[13px] font-semibold text-navy-950 dark:text-slate-100">Request Review</p>
-              <Link href={href(query, { pane: undefined })} scroll={false} className="text-[12px] text-slate-500 hover:text-navy-700">Cancel</Link>
-            </div>
-            <RequestReviewForm obligationId={row.id} entityId={row.entityId} people={people} viewer={viewer} />
-          </div>
+          <RequestReviewPanel
+            obligationId={row.id}
+            entityId={row.entityId}
+            people={people}
+            viewer={viewer}
+            closeHref={href(query, { pane: undefined })}
+            open={openReview}
+          />
         ) : (
           <div className="grid grid-cols-2 gap-2.5">
             <Link
@@ -159,6 +168,15 @@ export function DetailsCard({
             {row.archived ? (
               <span className="inline-flex h-11 items-center justify-center rounded-lg bg-slate-100 px-3 text-center text-[12.5px] text-slate-500 dark:bg-slate-800" title="A closed obligation needs no review">
                 Closed — no review
+              </span>
+            ) : openReview ? (
+              <span
+                className="inline-flex h-11 items-center justify-center gap-1.5 rounded-lg bg-amber-50 px-2 text-center text-[13px] font-medium text-amber-800 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/30"
+                title={`Waiting${openReview.reviewer ? ` on ${openReview.reviewer}` : ""}${openReview.requestedOn ? ` since ${openReview.requestedOn}` : ""} · ${openReview.reference}`}
+                data-testid="ob-review-pending"
+              >
+                <Clock3 className="h-4 w-4" aria-hidden />
+                Review pending
               </span>
             ) : (
               <Link

@@ -9,7 +9,7 @@ import { revalidatePath } from "next/cache";
 import { SESSION_COOKIE, decodeSession, toIdentity, type SessionIdentity } from "@/lib/auth";
 import type { ApiError } from "@/lib/api/client";
 import * as O from "@/lib/api/obligations";
-import { createWorkflow } from "@/lib/api/workflow";
+import { createWorkflow, listWorkflows } from "@/lib/api/workflow";
 import type { CommandState } from "./console-state";
 
 const PATH = "/admin/obligations";
@@ -41,6 +41,9 @@ function refused(e: ApiError): boolean {
 /** The service's own words, with the cases a person can act on spelled out. */
 function explain(e: ApiError): string {
   const m = e.message;
+  // workflow-svc checks the chosen reviewer's grants, not the requester's.
+  if (m.includes("approver_not_authorized"))
+    return "That reviewer holds no approval grant on this obligation's legal entity, so workflow-svc refused the review. Choose someone who can approve there.";
   if (e.status === 403) return `Refused: your grants do not allow this on the obligation's legal entity. (${m})`;
   if (m.includes("control_not_found")) return "policy-svc holds no control with that reference, so nothing was linked.";
   if (m.includes("policy_service_unavailable")) return "policy-svc could not confirm the control, so the link was refused rather than recorded against an unverified control. Try again shortly.";
@@ -48,6 +51,8 @@ function explain(e: ApiError): string {
   if (m.includes("control_link_ended")) return "That link was already ended; its first reason stands.";
   if (m.includes("jurisdiction_not_found")) return "That jurisdiction is not active in jurisdiction-rules-svc, so the obligation was not recorded.";
   if (m.includes("jurisdiction_service_unavailable")) return "jurisdiction-rules-svc could not validate the jurisdiction, so the write was refused (fail closed). Try again shortly.";
+  if (m.includes("idempotency_key_conflict") || m.includes("IDEMPOTENCY_MISMATCH"))
+    return "This form's earlier submission was recorded with different details. Close the form, open it again and resubmit.";
   if (m.includes("obligation_conflict")) return "An obligation with that code already exists with a different entity, jurisdiction, type, due date or title. Pick another code.";
   if (e.status === 412 || m.includes("version_mismatch")) return "Someone changed this obligation since you opened it. Reload and make the change again.";
   if (m.includes("invalid_transition")) return "That status move is not allowed from the obligation's current status.";
@@ -131,6 +136,28 @@ export async function requestReview(_prev: CommandState, fd: FormData): Promise<
     const entity = need(fd, "legal_entity_id", "The legal entity");
     const reviewer = need(fd, "reviewer", "A reviewer");
     if (reviewer === identity.principalId) throw new FormProblem("Choose someone else: you cannot review your own request.");
+    // One open review per obligation. A second request while one waits for a
+    // decision is refused here; the console used to accept as many as were
+    // sent (three for OBL-WALK-0001 in the live walk, 21 Dec 2026).
+    for (const status of ["PENDING", "ESCALATED"]) {
+      const open = await listWorkflows(identity, {
+        workflowType: "OBLIGATION_REVIEW",
+        status,
+        legalEntityId: entity,
+        subjectType: "obligation",
+        subjectId: obligationId,
+        limit: 1,
+      });
+      if (!open.ok) return fail(open.error, "workflow-svc could not say whether a review is already open, so none was requested");
+      if (open.data.records.length > 0) {
+        return {
+          status: "refused",
+          obligationId,
+          message: "A review of this obligation is already waiting for a decision, so a second one was not requested.",
+          details: [{ label: "Open review", value: open.data.records[0].workflow_instance_id }],
+        };
+      }
+    }
     const r = await createWorkflow({
       identity,
       legalEntityId: entity,
@@ -150,6 +177,14 @@ export async function requestReview(_prev: CommandState, fd: FormData): Promise<
   });
 }
 
+const FIELD_LABEL: Record<string, string> = {
+  title: "title",
+  description: "description",
+  owner_principal_id: "owner",
+  due_date: "due date",
+  severity_level: "severity",
+};
+
 /** Edit title, description, owner, due date or severity: PATCH under If-Match. */
 export async function editAttributes(_prev: CommandState, fd: FormData): Promise<CommandState> {
   return run(async (identity) => {
@@ -162,6 +197,9 @@ export async function editAttributes(_prev: CommandState, fd: FormData): Promise
     const o = cur.data;
     const changes: Parameters<typeof O.patchObligation>[0]["changes"] = {};
     const title = opt(fd, "title");
+    // A title may be changed, never blanked (obligations-svc refuses ""):
+    // an emptied box used to be skipped and answered "nothing differs".
+    if (!title && (o.title ?? "").trim()) throw new FormProblem("The title cannot be left empty. Type a title, or reload to keep the current one.");
     if (title && title !== (o.title ?? "")) changes.title = title;
     const description = String(fd.get("description") ?? "").trim();
     if (description !== (o.description ?? "")) changes.description = description;
@@ -177,7 +215,9 @@ export async function editAttributes(_prev: CommandState, fd: FormData): Promise
     return {
       status: "done",
       obligationId,
-      message: `Saved: ${Object.keys(changes).join(", ").replace(/_/g, " ")}.`,
+      message: `Saved: ${Object.keys(changes)
+        .map((k) => FIELD_LABEL[k] ?? k.replace(/_/g, " "))
+        .join(", ")}.`,
       details: [{ label: "Version", value: String(r.data.version ?? "") }],
     };
   });
@@ -254,14 +294,25 @@ export async function addFiling(_prev: CommandState, fd: FormData): Promise<Comm
   return run(async (identity) => {
     const obligationId = need(fd, "obligation_id", "The obligation");
     const entity = need(fd, "legal_entity_id", "The legal entity");
+    const caller = { ...identity, legalEntityId: entity };
+    // obligations-svc answers 201 with the EXISTING row when the same type,
+    // authority and channel are already recorded, so the ids read first tell
+    // a new requirement from a repeat (the console said "recorded" for both).
+    const before = await O.listFilingRequirements(obligationId, caller);
+    const known = new Set(before.ok ? before.data.map((f) => f.filing_requirement_id) : []);
     const r = await O.addFilingRequirement({
       obligationId,
       filingType: need(fd, "filing_type", "The filing type"),
       filingAuthority: need(fd, "filing_authority", "The filing authority"),
       submissionChannel: need(fd, "submission_channel", "The submission channel"),
-      identity: { ...identity, legalEntityId: entity },
+      identity: caller,
     });
     if (!r.ok) return fail(r.error, "obligations-svc did not record the filing requirement");
-    return { status: "done", obligationId, message: `Filing requirement ${r.data.filing_type} recorded (${r.data.filing_status}).` };
+    const f = r.data;
+    const what = `${f.filing_type.replace(/_/g, " ")} · ${f.filing_authority} · ${f.submission_channel}`;
+    if (known.has(f.filing_requirement_id)) {
+      return { status: "unchanged", obligationId, message: `${what} is already recorded under this obligation (${f.filing_status}); nothing new was written.` };
+    }
+    return { status: "done", obligationId, message: `Filing requirement ${what} recorded (${f.filing_status}).` };
   });
 }

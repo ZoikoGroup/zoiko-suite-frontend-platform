@@ -5,8 +5,10 @@
 // commands. Each form posts to one Server Action and shows what the service
 // answered, in place.
 
-import { useActionState, useRef, useState } from "react";
+import { useActionState, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
+import { CheckCircle2, Clock3, MoreHorizontal } from "lucide-react";
+import { uiZoom } from "@/lib/ui-zoom";
 import { Button } from "@/components/ui";
 import { ResultBanner } from "@/components/admin/shared";
 import { FIELD, HINT, LABEL, OPTIONAL } from "@/components/admin/shared/form";
@@ -51,6 +53,103 @@ function Outcome({ state, recordHref }: { state: CommandState; recordHref?: (id:
   );
 }
 
+/**
+ * The Idempotency-Key of the draft in the form. A double submit of one draft
+ * sends one key, so it collapses to one write. Once the service has recorded
+ * the draft (done, or an unchanged replay), the next draft typed into the same
+ * open form gets a new key: reusing the old one with a different body is an
+ * idempotency_key_conflict, and the second obligation was refused (live walk,
+ * 21 Dec 2026).
+ */
+function useDraftKey(state: CommandState): string {
+  const [draft, setDraft] = useState(() => ({ key: crypto.randomUUID(), after: state }));
+  if (draft.after !== state && (state.status === "done" || state.status === "unchanged")) {
+    setDraft({ key: crypto.randomUUID(), after: state });
+  }
+  return draft.key;
+}
+
+/**
+ * The register row's "…" menu. Fixed-positioned so the table's scroller never
+ * clips it: the old <details> dropdown sat inside the overflow box, and with
+ * one or two rows only a sliver showed (Open full record unreachable; live
+ * walk, 21 Dec 2026). Same pattern as the Delegated Authority register.
+ */
+export function RowActions({ label, items }: { label: string; items: { label: string; href: string; scroll?: boolean }[] }) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; right: number } | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    const down = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (button.current?.contains(t) || menu.current?.contains(t)) return;
+      close();
+    };
+    const key = (e: KeyboardEvent) => e.key === "Escape" && close();
+    document.addEventListener("mousedown", down);
+    document.addEventListener("keydown", key);
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      document.removeEventListener("mousedown", down);
+      document.removeEventListener("keydown", key);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [open]);
+
+  const height = 12 + items.length * 32;
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        aria-label={`Actions for ${label}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={(e) => {
+          if (!open) {
+            // The rect is in screen pixels; top/right are CSS pixels of the zoomed page (lib/ui-zoom.ts).
+            const z = uiZoom();
+            const r = e.currentTarget.getBoundingClientRect();
+            const below = window.innerHeight - r.bottom > (height + 16) * z;
+            setPos({ top: below ? (r.bottom + 4) / z : (r.top - 4) / z - height, right: (window.innerWidth - r.right) / z });
+          }
+          setOpen(!open);
+        }}
+        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-navy-950 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy-500/40 dark:text-slate-300 dark:hover:bg-slate-800"
+      >
+        <MoreHorizontal className="h-4 w-4" />
+      </button>
+      {open && pos && (
+        <div
+          ref={menu}
+          role="menu"
+          style={{ top: pos.top, right: pos.right }}
+          className="fixed z-50 w-48 rounded-lg border border-slate-200 bg-white p-1 text-left shadow-lg dark:border-slate-700 dark:bg-slate-900"
+        >
+          {items.map((it) => (
+            <Link
+              key={it.label}
+              role="menuitem"
+              href={it.href}
+              scroll={it.scroll}
+              onClick={() => setOpen(false)}
+              className="block rounded-md px-2.5 py-1.5 text-[12.5px] text-navy-950 hover:bg-slate-50 focus-visible:bg-slate-50 focus-visible:outline-none dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              {it.label}
+            </Link>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
 /** Ticks or clears every row box that belongs to the export form. */
 export function SelectAll({ form }: { form: string }) {
   const ref = useRef<HTMLInputElement>(null);
@@ -88,7 +187,7 @@ export type AddObligationOptions = {
 export function AddObligationForm({ o }: { o: AddObligationOptions }) {
   const [state, action, pending] = useActionState<CommandState, FormData>(addObligation, IDLE);
   // One key per draft: a double submit of the same form collapses to one obligation.
-  const [draftKey] = useState(() => crypto.randomUUID());
+  const draftKey = useDraftKey(state);
   return (
     <form action={action} className="space-y-4">
       <input type="hidden" name="draft_key" value={draftKey} />
@@ -181,26 +280,115 @@ export function AddObligationForm({ o }: { o: AddObligationOptions }) {
   );
 }
 
-export function RequestReviewForm({ obligationId, entityId, people, viewer }: { obligationId: string; entityId: string; people: Option[]; viewer: string }) {
+/** A review already waiting on this obligation, as the card read it. */
+export type OpenReview = { reviewer: string | null; requestedOn: string | null; reference: string };
+
+/**
+ * The card's Request Review pane. One review per obligation: once sent, the
+ * form gives way to a confirmation (no second send from the same pane), and a
+ * pane opened on an obligation whose review is still waiting says so instead
+ * of offering the form again.
+ */
+export function RequestReviewPanel({
+  obligationId,
+  entityId,
+  people,
+  viewer,
+  closeHref,
+  open,
+}: {
+  obligationId: string;
+  entityId: string;
+  people: Option[];
+  viewer: string;
+  closeHref: string;
+  open: OpenReview | null;
+}) {
   const [state, action, pending] = useActionState<CommandState, FormData>(requestReview, IDLE);
-  const [draftKey] = useState(() => crypto.randomUUID());
+  const draftKey = useDraftKey(state);
+  const [reviewer, setReviewer] = useState("");
   const others = people.filter((p) => p.value !== viewer);
-  return (
+  const sentTo = others.find((p) => p.value === reviewer)?.label ?? null;
+  const reference = state.details?.find((d) => d.label === "Approval reference")?.value;
+
+  const frame = (title: string, closeLabel: string, body: ReactNode) => (
+    <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-700" data-testid="ob-review-pane">
+      <div className="mb-2 flex items-center justify-between">
+        <p className="text-[13px] font-semibold text-navy-950 dark:text-slate-100">{title}</p>
+        <Link href={closeHref} scroll={false} className="text-[12px] text-slate-500 hover:text-navy-700 dark:hover:text-slate-300">{closeLabel}</Link>
+      </div>
+      {body}
+    </div>
+  );
+
+  if (state.status === "done") {
+    return frame(
+      "Review requested",
+      "Close",
+      <div className="space-y-3" data-testid="ob-review-sent">
+        <div className="flex gap-2.5 rounded-lg bg-emerald-50 p-3 text-[12.5px] text-emerald-900 ring-1 ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-200 dark:ring-emerald-500/30">
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+          <div className="min-w-0">
+            <p className="font-semibold">Sent{sentTo ? ` to ${sentTo}` : ""}</p>
+            <p className="mt-0.5">The obligation shows as Awaiting Review until they decide in Workflows &amp; Approvals.</p>
+            {reference && (
+              <p className="mt-1.5 text-[11.5px] text-emerald-800/80 dark:text-emerald-300/80">
+                Approval reference <span className="break-all font-mono">{reference}</span>
+              </p>
+            )}
+          </div>
+        </div>
+        <Link
+          href={closeHref}
+          scroll={false}
+          className="inline-flex h-9 w-full items-center justify-center rounded-lg border border-slate-300 bg-white text-[13px] font-medium text-navy-950 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+        >
+          Done
+        </Link>
+      </div>,
+    );
+  }
+
+  if (open) {
+    return frame(
+      "Review pending",
+      "Close",
+      <div className="flex gap-2.5 rounded-lg bg-amber-50 p-3 text-[12.5px] text-amber-900 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/30" data-testid="ob-review-open">
+        <Clock3 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+        <div className="min-w-0">
+          <p className="font-semibold">
+            Already waiting{open.reviewer ? ` on ${open.reviewer}` : " for a decision"}
+            {open.requestedOn ? ` since ${open.requestedOn}` : ""}.
+          </p>
+          <p className="mt-0.5">A second review cannot be requested until this one is decided.</p>
+          <p className="mt-1.5 text-[11.5px] text-amber-800/80 dark:text-amber-300/80">
+            Approval reference <span className="break-all font-mono">{open.reference}</span>
+          </p>
+        </div>
+      </div>,
+    );
+  }
+
+  return frame(
+    "Request Review",
+    "Cancel",
     <form action={action} className="space-y-3">
       <input type="hidden" name="obligation_id" value={obligationId} />
       <input type="hidden" name="legal_entity_id" value={entityId} />
       <input type="hidden" name="draft_key" value={draftKey} />
       <div>
         <label htmlFor="rv_reviewer" className={LABEL}>Reviewer</label>
-        <select id="rv_reviewer" name="reviewer" required defaultValue="" className={FIELD}>
+        <select id="rv_reviewer" name="reviewer" required value={reviewer} onChange={(e) => setReviewer(e.target.value)} className={FIELD}>
           <option value="" disabled>Choose someone else…</option>
           {others.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
         </select>
         <p className={HINT}>Opens an approval in Workflows &amp; Approvals. You cannot review your own request.</p>
       </div>
-      <Button type="submit" variant="accent" size="sm" loading={pending} className="w-full">Send for review</Button>
+      <Button type="submit" variant="accent" size="sm" loading={pending} disabled={!reviewer} className="w-full">
+        {pending ? "Sending…" : "Send for review"}
+      </Button>
       <Outcome state={state} />
-    </form>
+    </form>,
   );
 }
 
