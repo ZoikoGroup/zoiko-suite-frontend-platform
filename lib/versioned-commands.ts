@@ -4,19 +4,20 @@
 //
 // Only commands listed here send it: those whose service route, per its openapi.yaml, checks the version of the
 // very record the drawer shows. A command on a child item ({sub}) is never listed, so a child is never checked
-// against its parent's version.
+// against its parent's version. The one exception is contract_execution_review: the service checks the CONTRACT's
+// version there (the evidence is stale if the contract changed), so the drawer's own version is the right one.
 
 export const VERSIONED_COMMANDS: ReadonlySet<string> = new Set([
   "bo_cease", "bo_confirm", "caction_update",
   "clause_activate", "clause_approve", "clause_metadata", "clause_new_version", "clause_retire", "clause_submit_review", "clause_update",
-  "contract_approve", "contract_execution_evidence_submit", "contract_archive", "contract_invalidate_approval", "contract_novate",
+  "contract_approve", "contract_execution_evidence_submit", "contract_execution_review", "contract_archive", "contract_invalidate_approval", "contract_novate",
   "crecord_ack", "crecord_approve", "crecord_archive", "crecord_effective", "crecord_file", "crecord_supersede", "crecord_withdraw",
   "deviation_approve", "deviation_reject", "deviation_retire",
   "envelope_integrity_check", "envelope_refresh", "envelope_resolve_unknown", "envelope_send", "envelope_void", "participant_add",
   "ip_abandon", "ip_assign", "ip_cancel", "ip_priority_set", "ip_record_expiry", "ip_register", "ip_review_record",
   "matter_accept_intake", "matter_archive", "matter_close", "matter_decline_intake", "matter_pause", "matter_privilege", "matter_reopen", "matter_resume", "matter_settlement", "matter_unarchive",
   "meeting_adjourn", "meeting_cancel", "meeting_complete", "meeting_resume", "meeting_start",
-  "obligation_evidence", "obligation_schedule", "obligation_update",
+  "obligation_dispute_raise", "obligation_evidence", "obligation_schedule", "obligation_update",
   "opportunity_close", "opportunity_stage",
   "relationship_activate", "relationship_close", "relationship_confirm_link", "relationship_dormant", "relationship_merge",
   "officer_appoint", "officer_approve", "officer_remove", "officer_resign",

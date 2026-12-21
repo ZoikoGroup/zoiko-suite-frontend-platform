@@ -7,7 +7,9 @@ describe("expected_version", () => {
     for (const key of VERSIONED_COMMANDS) {
       const c = COMMAND_BY_KEY.get(key);
       expect(c !== undefined).toBe(true);
-      expect(c!.path.includes("{id}") && !c!.path.includes("{sub}") && c!.kind !== "entity").toBe(true);
+      // The one picked-child command checked against the parent contract's version.
+      const parentChecked = key === "contract_execution_review";
+      expect(c!.path.includes("{id}") && (parentChecked || !c!.path.includes("{sub}")) && c!.kind !== "entity").toBe(true);
     }
   });
   it("reads the version of a record, flat or wrapped", () => {

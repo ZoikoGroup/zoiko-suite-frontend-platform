@@ -125,7 +125,7 @@ async function contractSections(identity: Identity, id: string, detail: OpsDetai
   const version = Number(detail.facts.find(([k]) => k === "Version")?.[1] ?? 0);
   const asked = versionParam(gp.g_from) && versionParam(gp.g_to) ? { from: versionParam(gp.g_from)!, to: versionParam(gp.g_to)! } : null;
   const pair = asked ?? (version > 1 ? { from: version - 1, to: version } : null);
-  const [trail, reviews, parties, novations, clauses, compare, artifact] = await Promise.all([
+  const [trail, reviews, parties, novations, clauses, compare, artifact, gate, submissions] = await Promise.all([
     read("contracts", `/v1/contracts/${e}/approval-trail`, identity),
     read("contracts", `/v1/contracts/${e}/reviews`, identity),
     read("contracts", `/v1/contracts/${e}/parties`, identity),
@@ -133,6 +133,8 @@ async function contractSections(identity: Identity, id: string, detail: OpsDetai
     read("contracts", `/v1/contracts/${e}/clauses`, identity, { include_removed: "true" }),
     pair ? read("contracts", `/v1/contracts/${e}/versions/compare`, identity, { from: pair.from, to: pair.to }) : Promise.resolve(null),
     EXECUTED.includes(detail.status) ? read("contracts", `/v1/contracts/${e}/executed-artifact`, identity) : Promise.resolve(null),
+    read("contracts", `/v1/contracts/${e}/execution-gate`, identity),
+    read("contracts", `/v1/contracts/${e}/execution-evidence`, identity),
   ]);
   const out: OpsSection[] = [
     sectionOf("Approval trail", trail, (d) => list(d.trail).map(trailItem)),
@@ -144,6 +146,14 @@ async function contractSections(identity: Identity, id: string, detail: OpsDetai
     sectionOf("Assignments and novations", novations, (d) => list(d.novations).map(novationItem)),
     sectionOf("Clauses used", clauses, (d) => list(d.clauses).map(clauseLinkItem), ["contract_clause_remove"]),
   ];
+  out.push(
+    sectionOf("Execution gate (the execution policy decides how this contract can be executed)", gate, (d) => [
+      { id: "state", title: `Execution: ${words(s(d.execution_state) || "NOT_EXECUTED")}`, lines: join(`contract ${words(s(d.contract_status))}`, d.governing_law_jurisdiction ? `governing law ${s(d.governing_law_jurisdiction)}` : "no governing-law jurisdiction stated", s(d.note)) },
+      ...list(d.requirements).map((r) => ({ id: s(r.code), title: `${words(s(r.code))}: ${s(r.status)}`, lines: join(r.detail, ...strings(r.reasons)) })),
+      ...list(d.permitted_forms).map((f) => ({ id: `${s(f.policy_id)}`, title: `Permitted form: ${words(s(f.execution_form))}`, lines: join(`policy ${s(f.policy_key)} v${s(f.policy_version)}`, f.usable === true ? "usable now" : "not usable now", strings(f.blockers).length > 0 && `blocked by ${strings(f.blockers).join(", ")}`, `authority: ${words(s(f.authority_requirement))}`) })),
+    ]),
+    sectionOf("Execution evidence submitted", submissions, (d) => list(d.submissions).map((x) => ({ id: s(x.submission_id), title: `${words(s(x.execution_form))}, stated executed ${s(x.execution_date_stated)}`, status: s(x.status).replace("EXECUTION_EVIDENCE_", ""), lines: join(`submitted by ${s(x.submitted_by)} on ${day(x.submitted_at)}`, `policy ${s(x.policy_key)} v${s(x.policy_version)}`, `against contract version ${s(x.contract_version)}`, x.review && `reviewed by ${s((x.review as Rec).reviewed_by)}: ${s((x.review as Rec).decision)}`, x.note), actionFor: s(x.status) === "EXECUTION_EVIDENCE_SUBMITTED" ? ["contract_execution_review"] : [] })), ["contract_execution_review"]),
+  );
   if (compare && pair) {
     out.push(sectionOf(`Changes from version ${pair.from} to ${pair.to}`, compare, (d) => (d.identical ? [{ id: "same", title: "The two versions are identical.", lines: [] }] : list(d.changes).map(changeItem))));
   }
@@ -208,9 +218,47 @@ async function clauseSections(identity: Identity, id: string, gp: GovParams): Pr
 
 // ── obligation drawer ───────────────────────────────────────────────────────
 
+/** The case commands a dispute can take next, by its status. The service still decides: this only keeps the list to what can apply. */
+export function disputeActions(status: string, reconciliation: string): string[] {
+  const open = ["RAISED", "UNDER_REVIEW", "ESCALATED"].includes(status);
+  if (!open) return [];
+  return [
+    ...(status === "RAISED" ? ["obligation_dispute_start_review"] : []),
+    ...(status === "RAISED" || status === "UNDER_REVIEW" ? ["obligation_dispute_escalate"] : []),
+    ...(status === "UNDER_REVIEW" || status === "ESCALATED" ? ["obligation_dispute_resolve"] : []),
+    "obligation_dispute_withdraw", "obligation_dispute_deadline_override",
+    ...(reconciliation === "NEEDS_RECONCILIATION" ? ["obligation_dispute_reconcile"] : []),
+  ];
+}
+
+const DISPUTE_KEYS = ["obligation_dispute_start_review", "obligation_dispute_escalate", "obligation_dispute_resolve", "obligation_dispute_withdraw", "obligation_dispute_deadline_override", "obligation_dispute_reconcile"];
+
+function disputeItem(d: Rec): OpsItem {
+  const o = (d.deadline_override ?? null) as Rec | null;
+  return {
+    id: s(d.dispute_id), title: `${words(s(d.disputed_scope) || "OBLIGATION")} dispute: ${s(d.reason)}`, status: s(d.case_state) || s(d.status),
+    lines: join(
+      `raised by ${s(d.raised_by)}${d.raised_at ? ` on ${day(d.raised_at)}` : ""}`,
+      d.obligation_revision != null && `against revision ${s(d.obligation_revision)}`,
+      s(d.status) !== s(d.case_state) && `stored as ${words(s(d.status))}`,
+      d.reviewer_subject && `reviewer ${s(d.reviewer_subject)}`,
+      d.counterparty_position && `counterparty: ${s(d.counterparty_position)}`,
+      strings(d.evidence_refs).length > 0 && `evidence: ${strings(d.evidence_refs).join(", ")}`,
+      d.outcome_code && `outcome ${words(s(d.outcome_code))} under policy ${s(d.policy_version)}: ${s(d.resolution)}`,
+      d.withdrawal_reason && `withdrawn: ${s(d.withdrawal_reason)}`,
+      o && `deadline exception to ${s(o.revised_due_date)} (original ${s(o.original_due_date)}) on ${s(o.authority)}`,
+      s(d.reconciliation_status) === "NEEDS_RECONCILIATION" && "legacy case: needs reconciliation by a reviewer",
+      d.legacy_origin === true && "raised before disputes were their own record",
+    ),
+    actionFor: disputeActions(s(d.status), s(d.reconciliation_status)),
+  };
+}
+
 async function obligationSections(identity: Identity, id: string): Promise<OpsSection[]> {
   const ev = await read("obligationTracking", `/v1/obligations/${enc(id)}/evidence`, identity);
+  const disputes = await read("obligationTracking", `/v1/obligations/${enc(id)}/disputes`, identity);
   return [
+    sectionOf("Disputes (the obligation keeps its own status; DISPUTED is an overlay)", disputes, (d) => list(d.disputes).map(disputeItem), DISPUTE_KEYS),
     sectionOf("Evidence", ev, (d) => {
       const byKind = (d.by_kind ?? {}) as Record<string, number>;
       return [
@@ -252,7 +300,17 @@ export async function getGovernedDetail(identity: Identity, kind: GovKind, id: s
   const d = base.data;
   if (kind === "contract") return { ok: true, data: { ...d, sections: [...d.sections, ...(await contractSections(identity, id, d, gp))] } };
   if (kind === "clause") return { ok: true, data: { ...d, sections: [...d.sections, ...(await clauseSections(identity, id, gp))] } };
-  if (kind === "obligation") return { ok: true, data: { ...d, sections: [...d.sections, ...(await obligationSections(identity, id))] } };
+  if (kind === "resolution") {
+    const proxies = await read("boardResolutions", `/v1/resolutions/${enc(id)}/proxy-delegations`, identity);
+    const sec = sectionOf("Proxy delegations", proxies, (p) => list(p.proxy_delegations).map((x) => ({ id: s(x.delegation_id), title: `${s(x.proxy_party_id)} for entitlement ${s(x.entitlement_id)}`, status: s(x.verification_status), lines: join(`recorded by ${s(x.recorded_by)}`, `valid from ${day(x.valid_from)}${x.valid_to ? ` to ${day(x.valid_to)}` : ""}`, `instrument ${s(x.instrument_evidence_ref)} (not checked against a document store)`, x.verified_by && `verified by ${s(x.verified_by)}`, x.instruction), actionFor: s(x.verification_status) === "UNVERIFIED" ? ["resolution_proxy_verify"] : [] })), ["resolution_proxy_verify"]);
+    return { ok: true, data: { ...d, sections: [...d.sections, sec] } };
+  }
+  if (kind === "obligation") {
+    const extra = await obligationSections(identity, id);
+    const open = extra.some((sec) => sec.items.some((i) => (i.actionFor?.length ?? 0) > 0 && sec.subCommand === DISPUTE_KEYS));
+    const facts: [string, string][] = open ? [...d.facts, ["Effective status", `Disputed (overlay on ${words(d.status)})`]] : d.facts;
+    return { ok: true, data: { ...d, facts, sections: [...d.sections, ...extra] } };
+  }
   return base;
 }
 

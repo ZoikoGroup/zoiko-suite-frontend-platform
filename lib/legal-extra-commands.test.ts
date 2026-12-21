@@ -5,6 +5,10 @@ import { LEGAL_EXTRA_COMMANDS, explainConflict } from "./legal-extra-commands";
 import { LEGAL_RESOLUTION_COMMANDS } from "./legal-resolution-commands";
 import { GOVERNANCE_COMMANDS } from "./legal-governance-commands";
 import { SIGNATURE_COMMANDS } from "./legal-signature-commands";
+import { LEGAL_DIRECTIVE_COMMANDS } from "./legal-directive-commands";
+import { LEGAL_POLICY_COMMANDS } from "./legal-policy-commands";
+import { LEGAL_DISPUTE_COMMANDS } from "./legal-dispute-commands";
+import { LEGAL_EVIDENCE_REVIEW_COMMANDS } from "./legal-evidence-review-commands";
 import { ipFacts } from "./api/legal-registers";
 import { particularItems, recordFacts, transitionItem } from "./api/legal-ops";
 
@@ -13,7 +17,7 @@ const keys = (kind: Parameters<typeof commandsFor>[0], status: string) => comman
 
 describe("IP model, meeting and corporate record commands", () => {
   it("share no key with the other tables, and paths match what each acts on", () => {
-    expect(COMMAND_BY_KEY.size).toBe(COMMANDS.length + LEGAL_OPS_COMMANDS.length + LEGAL_EXTRA_COMMANDS.length + GOVERNANCE_COMMANDS.length + LEGAL_RESOLUTION_COMMANDS.length + SIGNATURE_COMMANDS.length);
+    expect(COMMAND_BY_KEY.size).toBe(COMMANDS.length + LEGAL_OPS_COMMANDS.length + LEGAL_EXTRA_COMMANDS.length + GOVERNANCE_COMMANDS.length + LEGAL_RESOLUTION_COMMANDS.length + SIGNATURE_COMMANDS.length + LEGAL_DIRECTIVE_COMMANDS.length + LEGAL_POLICY_COMMANDS.length + LEGAL_DISPUTE_COMMANDS.length + LEGAL_EVIDENCE_REVIEW_COMMANDS.length);
     for (const c of LEGAL_EXTRA_COMMANDS) {
       expect(c.path.includes("{id}")).toBe(c.kind !== "entity");
       expect(c.path.includes("{sub}")).toBe(!!c.needsSub);
