@@ -529,7 +529,7 @@ export async function getRecordDetail(identity: Identity, kind: RecordKind, id: 
       facts: [["Type", s(p.permit_type)], ["Authority", s(p.authority)], ["Jurisdiction", `${s(p.jurisdiction_id)} (${jurisdictionCheckText(p.jurisdiction_check).toLowerCase()})`], ["Permit no.", s(p.permit_no) || "—"], ["Expires", s(p.expires_on) || "—"], ["Authority check", "Not verified"]],
       sections: [
         section("Scope", scope, (r) => ({ id: s(r.scope_id), title: `${s(r.kind).toLowerCase()}: ${s(r.value)}`, status: s(r.effective_status), actionable: !r.ended_on, lines: join(r.detail, r.ended_on && `ended ${s(r.ended_on)}: ${s(r.end_reason)}`, "As stated, not checked with the authority") }), "permit_scope_end"),
-        section("Conditions", conditions, (r) => ({ id: s(r.condition_id), title: s(r.description), status: s(r.effective_status), actionable: s(r.status) !== "MET", lines: join(r.due_date ? `due ${s(r.due_date)}` : "standing", r.met_on && `met ${s(r.met_on)}`) }), "permit_condition_meet"),
+        section("Conditions", conditions, (r) => ({ id: s(r.condition_id), title: s(r.description), status: s(r.effective_status), actionable: s(r.status) !== "MET", lines: join(r.due_date ? `due ${s(r.due_date)}` : "standing", r.met_on && `met ${s(r.met_on)}`) }), ["permit_condition_meet", "permit_condition_waive"]),
         section("Evidence", evidence, evidenceItem),
         section("History", events, eventItem),
       ],

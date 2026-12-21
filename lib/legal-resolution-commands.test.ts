@@ -12,7 +12,7 @@ describe("resolution commands by status", () => {
   it("offers only what can apply at each step of the lifecycle", () => {
     expect(keys("DRAFT")).toEqual(["resolution_propose", "resolution_amend_text"]);
     expect(keys("PROPOSED")).toEqual(["resolution_amend_text", "resolution_open_voting"]);
-    expect(keys("OPEN")).toEqual(["resolution_amend_text", "resolution_vote", "resolution_consent", "resolution_conflict", "resolution_close_voting"]);
+    expect(keys("OPEN")).toEqual(["resolution_amend_text", "resolution_vote", "resolution_consent", "resolution_conflict", "resolution_close_voting", "resolution_restart_voting"]);
     expect(keys("PASSED")).toEqual(["resolution_approve_minutes", "resolution_execute", "resolution_supersede"]);
     expect(keys("FAILED")).toEqual(["resolution_approve_minutes", "resolution_archive"]);
     expect(keys("EXECUTED")).toEqual(["resolution_approve_minutes", "resolution_supersede", "resolution_archive"]);
@@ -47,12 +47,19 @@ describe("resolution command bodies", () => {
     expect(buildBody(c, { content: "New wording", reason: "Typo" }, "e1")).toEqual({ ok: true, body: { content: "New wording", reason: "Typo" } });
   });
 
-  it("open-voting sends voters as a list, the quorum as a number and as_of only when given", () => {
+  it("open-voting names the approved policy and the entitlement snapshot, and no longer sends a roster or quorum", () => {
     const c = get("resolution_open_voting");
-    expect(buildBody(c, { voter_principal_ids: "p1, p2\np3", quorum_threshold: "2", as_of: "" }, "e1")).toEqual({ ok: true, body: { voter_principal_ids: ["p1", "p2", "p3"], quorum_threshold: 2 } });
-    expect(buildBody(c, { voter_principal_ids: "p1", quorum_threshold: "1", as_of: "2026-12-01" }, "e1")).toEqual({ ok: true, body: { voter_principal_ids: ["p1"], quorum_threshold: 1, as_of: "2026-12-01" } });
-    expect(buildBody(c, { voter_principal_ids: "", quorum_threshold: "1", as_of: "" }, "e1")).toEqual({ ok: false, message: "Voters is required." });
-    expect(buildBody(c, { voter_principal_ids: "p1", quorum_threshold: "many", as_of: "" }, "e1")).toEqual({ ok: false, message: "Quorum (votes needed) must be a number." });
+    expect(buildBody(c, { voting_policy_id: "pol-1", entitlement_snapshot_id: "snap-1" }, "e1")).toEqual({ ok: true, body: { voting_policy_id: "pol-1", entitlement_snapshot_id: "snap-1" } });
+    expect(buildBody(c, { voting_policy_id: "", entitlement_snapshot_id: "snap-1" }, "e1")).toEqual({ ok: false, message: "Voting policy id is required." });
+    expect(buildBody(c, { voting_policy_id: "pol-1", entitlement_snapshot_id: "" }, "e1")).toEqual({ ok: false, message: "Entitlement snapshot id is required." });
+    expect(c.fields.map((f) => f.name)).toEqual(["voting_policy_id", "entitlement_snapshot_id"]);
+  });
+
+  it("restart-voting needs a reason and asks for confirmation", () => {
+    const c = get("resolution_restart_voting");
+    expect(c.danger).toBe(true);
+    expect(buildBody(c, { reason: "" }, "e1")).toEqual({ ok: false, message: "Why voting restarts is required." });
+    expect(buildBody(c, { reason: "Roster changed" }, "e1")).toEqual({ ok: true, body: { reason: "Roster changed" } });
   });
 
   it("never sends the voter or declarant: the service takes it from the signed-in principal", () => {

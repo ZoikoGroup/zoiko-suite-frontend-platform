@@ -15,6 +15,7 @@ import { listEnvelopeRegister } from "@/lib/api/signatures";
 import { ParkedEventsView } from "./ParkedEvents";
 import { ClauseLookups, DrawerLookups, ObligationViews, ReviewPolicies } from "./GovernanceViews";
 import { getGovernedDetail, type GovKind } from "@/lib/api/contract-governance";
+import { listExecutionPolicies, listIPReviewPolicies, listIdentityBindings, listVotingPolicies } from "@/lib/api/legal-policies";
 import type { GovParams } from "@/lib/legal-governance-commands";
 import {
   getHolderPosition,
@@ -55,30 +56,30 @@ type Params = { open?: string; kind?: string; holder?: string; as_of?: string; b
 
 const words = (s: string): string => s.toLowerCase().replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 const RECORD_TYPES = [["REGISTRY_PARTICULARS", "Registry particulars"], ["CONSTITUTIONAL_DOCUMENT", "Constitutional document"], ["CERTIFICATE", "Certificate"], ["FILING_ARTIFACT", "Filing artifact"], ["RECORD_BOOK_ENTRY", "Record book entry"]] as const;
-const KINDS: readonly GovKind[] = ["review_policy", "contract", "clause", "template", "deviation", "relationship", "opportunity", "share_txn", "caction", "obligation", "snapshot", "meeting", "resolution", "crecord", "envelope"];
+const KINDS: readonly GovKind[] = ["voting_policy", "identity_binding", "execution_policy", "ip_review_policy", "review_policy", "contract", "clause", "template", "deviation", "relationship", "opportunity", "share_txn", "caction", "obligation", "snapshot", "meeting", "resolution", "crecord", "envelope"];
 
 /** Which kinds of record each tab can open, so a crafted ?kind= cannot open a record of another tab. */
 const KINDS_OF: Record<OpsTabKey, readonly GovKind[]> = {
-  contracts: ["contract", "review_policy"],
+  contracts: ["contract", "review_policy", "execution_policy", "ip_review_policy"],
   clauses: ["clause", "template", "deviation"],
   relationships: ["relationship", "opportunity"],
   shares: ["share_txn", "snapshot"],
   actions: ["caction"],
   obligations: ["obligation"],
-  board: ["meeting", "resolution"],
+  board: ["meeting", "resolution", "voting_policy", "identity_binding"],
   records: ["crecord"],
   signatures: ["envelope"],
 };
 
 /** The commands that create a record, offered on the tab of the register they add to. */
 const CREATE_ON: Partial<Record<OpsTabKey, { label: string; keys: string[] }>> = {
-  contracts: { label: "Add a contract review policy", keys: ["review_policy_create"] },
+  contracts: { label: "Add a contract review policy, an execution policy or an IP review cadence policy", keys: ["review_policy_create", "execution_policy_create", "ip_review_policy_create"] },
   clauses: { label: "Create a template or propose a deviation rule", keys: ["template_create", "deviation_create"] },
   relationships: { label: "Open a relationship", keys: ["relationship_create"] },
   shares: { label: "Certify an ownership snapshot", keys: ["snapshot_certify"] },
   records: { label: "Record a corporate record", keys: ["crecord_create"] },
   signatures: { label: "Create a draft signature envelope", keys: ["envelope_create_draft"] },
-  board: { label: "Schedule a meeting or raise a resolution", keys: ["meeting_create", "resolution_create"] },
+  board: { label: "Schedule a meeting, raise a resolution, draft a voting policy or record an identity binding", keys: ["meeting_create", "resolution_create", "voting_policy_create", "identity_binding_record"] },
 };
 
 function Unavailable({ what, error }: { what: string; error: Pick<ApiError, "message"> }) {
@@ -238,6 +239,17 @@ export async function IPEncumbranceRegister({ identity, entity, hrefFor }: { ide
   );
 }
 
+/** A policy or binding register under a tab: heading, the service's note, the list. A failed read says so and is never drawn as an empty list. */
+async function PolicyList({ heading, what, read, hrefFor, empty }: { heading: string; what: string; read: Promise<ApiResult<OpsList>>; hrefFor: (id: string) => string; empty: string }) {
+  const r = await read;
+  return (
+    <div className="border-t border-slate-100 dark:border-slate-800">
+      <Heading>{heading}</Heading>
+      {r.ok ? <Table list={r.data} hrefFor={hrefFor} empty={empty} /> : <Unavailable what={what} error={r.error} />}
+    </div>
+  );
+}
+
 async function body(tab: OpsTabKey, identity: Identity, entity: string, params: Params, href: (open?: string, kind?: string) => string, correlationId: string): Promise<React.ReactNode> {
   const mk = (kind: string) => (id: string) => href(id, kind);
   switch (tab) {
@@ -247,6 +259,8 @@ async function body(tab: OpsTabKey, identity: Identity, entity: string, params: 
         <>
           {r.ok ? <Table list={r.data} hrefFor={mk("contract")} empty="No contract is on the commercial register for this entity." /> : <Unavailable what="The commercial register" error={r.error} />}
           <ReviewPolicies identity={identity} hrefFor={mk("review_policy")} />
+          <PolicyList heading="Execution policies" what="The execution policies" read={listExecutionPolicies(identity)} hrefFor={mk("execution_policy")} empty="No execution policy is defined, so no contract can record its execution until Legal supplies and approves one." />
+          <PolicyList heading="IP review cadence policies" what="The IP review cadence policies" read={listIPReviewPolicies(identity, entity)} hrefFor={mk("ip_review_policy")} empty="No cadence policy is defined, so the labelled internal default of 12 months applies." />
         </>
       );
     }
@@ -385,6 +399,8 @@ async function body(tab: OpsTabKey, identity: Identity, entity: string, params: 
           <Table list={r.data.meetings} hrefFor={mk("meeting")} empty="No board meeting is recorded for this entity." />
           <div className="border-t border-slate-100 dark:border-slate-800"><Heading>Resolutions</Heading></div>
           <Table list={r.data.resolutions} hrefFor={mk("resolution")} empty="No resolution is recorded for this entity." />
+          <PolicyList heading="Voting policies" what="The voting policies" read={listVotingPolicies(identity, entity)} hrefFor={mk("voting_policy")} empty="No voting policy is defined, so no resolution can open for voting until Legal supplies and approves one." />
+          <PolicyList heading="Identity bindings" what="The identity bindings" read={listIdentityBindings(identity, entity)} hrefFor={mk("identity_binding")} empty="No identity binding is recorded, so no ballot can count yet." />
         </>
       );
     }
@@ -406,7 +422,7 @@ export async function OpsTab({ tab, identity, entity, params, correlationId }: {
     if (!kind || !KINDS_OF[tab].includes(kind)) {
       drawer = <Unavailable what="That record" error={{ message: "It is not a record of this tab." }} />;
     } else {
-      const detail: ApiResult<OpsDetail> = await getGovernedDetail(identity, kind, params.open, params.gov ?? {});
+      const detail: ApiResult<OpsDetail> = await getGovernedDetail(identity, kind, params.open, params.gov ?? {}, entity);
       drawer = detail.ok ? (
         <>
           <Drawer detail={detail.data} closeHref={closeHref} entityId={entity} correlationId={correlationId} />

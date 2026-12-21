@@ -11,6 +11,7 @@ import { apiGet, type ApiResult, type Identity } from "./client";
 import type { ServiceName } from "./config";
 import { explainRegisterError } from "./legal-registers";
 import { getOpsDetail, type OpsDetail, type OpsItem, type OpsKind, type OpsList, type OpsSection } from "./legal-ops";
+import { getPolicyDetail, isPolicyKind, type PolicyKind } from "./legal-policies";
 import { clauseCheckText, dateParam, reviewStanding, versionParam, windowParam, type GovParams } from "@/lib/legal-governance-commands";
 
 type Rec = Record<string, unknown>;
@@ -23,7 +24,7 @@ const list = (v: unknown): Rec[] => (Array.isArray(v) ? (v as Rec[]) : []);
 const strings = (v: unknown): string[] => (Array.isArray(v) ? (v as unknown[]).map(s).filter(Boolean) : []);
 
 /** The kinds of record this module opens in the drawer, on top of the ones legal-ops.ts opens. */
-export type GovKind = OpsKind | "review_policy";
+export type GovKind = OpsKind | "review_policy" | PolicyKind;
 
 type Read = { ok: true; data: Rec } | { ok: false; error: string };
 
@@ -243,7 +244,8 @@ async function policyDetail(identity: Identity, id: string): Promise<ApiResult<O
  * The drawer of a record, with the LEG-05 / LEG-06 / LEG-07 sections added to the ones legal-ops.ts reads. A section
  * that could not be read says so; the rest of the record still shows.
  */
-export async function getGovernedDetail(identity: Identity, kind: GovKind, id: string, gp: GovParams = {}): Promise<ApiResult<OpsDetail>> {
+export async function getGovernedDetail(identity: Identity, kind: GovKind, id: string, gp: GovParams = {}, entity = ""): Promise<ApiResult<OpsDetail>> {
+  if (isPolicyKind(kind)) return getPolicyDetail(identity, kind, id, entity);
   if (kind === "review_policy") return policyDetail(identity, id);
   const base = await getOpsDetail(identity, kind, id);
   if (!base.ok) return base;

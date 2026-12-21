@@ -30,8 +30,8 @@ function FieldInput({ f }: { f: Field }) {
       <label htmlFor={id} className={LABEL}>
         {f.label} {!f.required && <span className={OPTIONAL}>(optional)</span>}
       </label>
-      {f.kind === "textarea" ? (
-        <textarea id={id} name={f.name} rows={3} required={f.required} placeholder={f.placeholder} className={FIELD} />
+      {(f.kind === "textarea" || f.kind === "json") ? (
+        <textarea id={id} name={f.name} rows={f.kind === "json" ? 6 : 3} spellCheck={f.kind === "json" ? false : undefined} required={f.required} placeholder={f.placeholder} className={FIELD} />
       ) : f.kind === "select" ? (
         <select id={id} name={f.name} required={f.required} defaultValue="" className={FIELD}>
           <option value="" disabled={f.required}>{f.required ? "Choose…" : "—"}</option>
@@ -66,7 +66,7 @@ function CommandForm({ cmd, recordId, entityId, correlationId, subOptions, rowVe
       )}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         {cmd.fields.map((f) => (
-          <div key={f.name} className={f.kind === "textarea" ? "sm:col-span-2" : undefined}>
+          <div key={f.name} className={(f.kind === "textarea" || f.kind === "json") ? "sm:col-span-2" : undefined}>
             <FieldInput f={f} />
           </div>
         ))}

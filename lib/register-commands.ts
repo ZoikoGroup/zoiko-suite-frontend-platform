@@ -13,9 +13,11 @@ import { LEGAL_EXTRA_COMMANDS } from "@/lib/legal-extra-commands";
 import { GOVERNANCE_COMMANDS } from "@/lib/legal-governance-commands";
 import { LEGAL_RESOLUTION_COMMANDS } from "@/lib/legal-resolution-commands";
 import { SIGNATURE_COMMANDS } from "@/lib/legal-signature-commands";
+import { LEGAL_DIRECTIVE_COMMANDS } from "@/lib/legal-directive-commands";
+import { LEGAL_POLICY_COMMANDS } from "@/lib/legal-policy-commands";
 
-/** "list" is a comma- or line-separated list, sent as an array of strings. */
-export type FieldKind = "text" | "textarea" | "date" | "number" | "select" | "checkbox" | "list";
+/** "list" is a comma- or line-separated list, sent as an array of strings. "json" is parsed and sent as the structure it states. */
+export type FieldKind = "text" | "textarea" | "date" | "number" | "select" | "checkbox" | "list" | "json";
 
 export type Field = {
   name: string;
@@ -45,6 +47,8 @@ export type RegisterKind =
   | "feedrule"
   // contract review policies (lib/legal-governance-commands.ts)
   | "review_policy"
+  // voting policies, identity bindings, execution policies and IP review cadence policies (lib/legal-policy-commands.ts)
+  | "voting_policy" | "identity_binding" | "execution_policy" | "ip_review_policy"
   // parked outbox events of corporate-actions-svc
   | "outbox";
 
@@ -211,7 +215,7 @@ export const COMMANDS: readonly Command[] = [
   { key: "permit_evidence", kind: "permit", title: "Link evidence", description: "A supporting document.", service: "filingTracker", path: "/v1/permits/{id}/evidence", done: "Evidence linked.", fields: [{ name: "document_ref", label: "Document reference", required: true }, { name: "description", label: "Description" }] },
 ];
 
-const ALL_COMMANDS: readonly Command[] = [...COMMANDS, ...LEGAL_OPS_COMMANDS, ...LEGAL_EXTRA_COMMANDS, ...GOVERNANCE_COMMANDS, ...LEGAL_RESOLUTION_COMMANDS, ...SIGNATURE_COMMANDS];
+const ALL_COMMANDS: readonly Command[] = [...COMMANDS, ...LEGAL_OPS_COMMANDS, ...LEGAL_EXTRA_COMMANDS, ...GOVERNANCE_COMMANDS, ...LEGAL_RESOLUTION_COMMANDS, ...SIGNATURE_COMMANDS, ...LEGAL_DIRECTIVE_COMMANDS, ...LEGAL_POLICY_COMMANDS];
 
 export const COMMAND_BY_KEY: ReadonlyMap<string, Command> = new Map(ALL_COMMANDS.map((c) => [c.key, c]));
 
@@ -262,6 +266,15 @@ export function buildBody(cmd: Command, values: Record<string, string>, entityId
       const items = raw.split(/[\s,]+/).filter(Boolean);
       if (items.length === 0 && f.required) return { ok: false, message: `${f.label} is required.` };
       put(f, items);
+    } else if (f.kind === "json") {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        return { ok: false, message: `${f.label} must be valid JSON.` };
+      }
+      if (parsed === null || typeof parsed !== "object") return { ok: false, message: `${f.label} must be a JSON list or object.` };
+      put(f, parsed);
     } else if (f.kind === "number") {
       const n = Number(raw);
       if (!Number.isFinite(n)) return { ok: false, message: `${f.label} must be a number.` };
