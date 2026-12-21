@@ -19,6 +19,7 @@ import { LEGAL_DISPUTE_COMMANDS } from "@/lib/legal-dispute-commands";
 import { LEGAL_EVIDENCE_REVIEW_COMMANDS } from "@/lib/legal-evidence-review-commands";
 import { LEGAL_SHARE_FILING_COMMANDS } from "@/lib/legal-share-filing-commands";
 import { LEGAL_EVIDENCE_LINK_COMMANDS } from "@/lib/legal-evidence-link-commands";
+import { LEGAL_ROSTER_COMMANDS } from "@/lib/legal-roster-commands";
 
 /** "list" is a comma- or line-separated list, sent as an array of strings. "json" is parsed and sent as the structure it states. */
 export type FieldKind = "text" | "textarea" | "date" | "number" | "select" | "checkbox" | "list" | "json";
@@ -225,7 +226,7 @@ export const COMMANDS: readonly Command[] = [
   { key: "permit_evidence", kind: "permit", title: "Link evidence", description: "A supporting document.", service: "filingTracker", path: "/v1/permits/{id}/evidence", done: "Evidence linked.", fields: [{ name: "document_ref", label: "Document reference", required: true }, { name: "description", label: "Description" }] },
 ];
 
-const ALL_COMMANDS: readonly Command[] = [...COMMANDS, ...LEGAL_OPS_COMMANDS, ...LEGAL_EXTRA_COMMANDS, ...GOVERNANCE_COMMANDS, ...LEGAL_RESOLUTION_COMMANDS, ...SIGNATURE_COMMANDS, ...LEGAL_DIRECTIVE_COMMANDS, ...LEGAL_POLICY_COMMANDS, ...LEGAL_DISPUTE_COMMANDS, ...LEGAL_EVIDENCE_REVIEW_COMMANDS, ...LEGAL_SHARE_FILING_COMMANDS, ...LEGAL_EVIDENCE_LINK_COMMANDS];
+const ALL_COMMANDS: readonly Command[] = [...COMMANDS, ...LEGAL_OPS_COMMANDS, ...LEGAL_EXTRA_COMMANDS, ...GOVERNANCE_COMMANDS, ...LEGAL_RESOLUTION_COMMANDS, ...SIGNATURE_COMMANDS, ...LEGAL_DIRECTIVE_COMMANDS, ...LEGAL_POLICY_COMMANDS, ...LEGAL_DISPUTE_COMMANDS, ...LEGAL_EVIDENCE_REVIEW_COMMANDS, ...LEGAL_SHARE_FILING_COMMANDS, ...LEGAL_EVIDENCE_LINK_COMMANDS, ...LEGAL_ROSTER_COMMANDS];
 
 export const COMMAND_BY_KEY: ReadonlyMap<string, Command> = new Map(ALL_COMMANDS.map((c) => [c.key, c]));
 

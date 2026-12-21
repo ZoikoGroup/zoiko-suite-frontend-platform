@@ -294,6 +294,23 @@ export const evidenceLinkItem = (e: Rec): OpsItem => ({
   lines: join(s(e.document_check) && `document check ${s(e.document_check)}`, e.superseded_by_evidence_id && `superseded by ${s(e.superseded_by_evidence_id)}`, e.link_status && e.link_status !== "ACTIVE" && "no longer actively relied upon", `recorded by ${s(e.recorded_by)}${e.recorded_at ? ` on ${day(e.recorded_at)}` : ""}`, e.description && s(e.description), e.document_check_reason && `check: ${s(e.document_check_reason)}`, e.digest_sha256 && `digest ${s(e.digest_sha256)}`),
 });
 
+export function rosterSnapshotItem(r: Rec): OpsItem {
+  const voters = new Set(list(r.entries).map((e) => s(e.voter_id)).filter(Boolean)).size;
+  const failed = s(r.status) === "NOT_CHECKED";
+  return {
+    id: s(r.snapshot_id), title: failed ? `Register read failed (as of ${day(r.as_of)})` : `${voters} voters as of ${day(r.as_of)}`, status: s(r.status),
+    lines: join(
+      `${strings(r.include).map(words).join(" and ") || "Directors"} read by ${s(r.fetched_by)}${r.fetched_at ? ` on ${day(r.fetched_at)}` : ""}`,
+      failed && `reason: ${s(r.failure_reason) || "register could not be read"}`,
+      failed && "recorded as an attempt; it cannot be used to open voting",
+      r.roster_hash && `roster hash ${s(r.roster_hash)}`,
+      r.source_hash && `source hash ${s(r.source_hash)}`,
+      r.source_version && `register version ${s(r.source_version)}`,
+      `identity mapping ${s(r.identity_mapping) || "UNVERIFIED"}`,
+    ),
+  };
+}
+
 async function shareTxnSections(identity: Identity, id: string): Promise<OpsSection[]> {
   const filings = await read("corporateActions", `/v1/share-transactions/${enc(id)}/filings`, identity);
   const evidence = await read("corporateActions", `/v1/share-transactions/${enc(id)}/evidence-attachments`, identity);
@@ -340,7 +357,9 @@ export async function getGovernedDetail(identity: Identity, kind: GovKind, id: s
   if (kind === "resolution") {
     const proxies = await read("boardResolutions", `/v1/resolutions/${enc(id)}/proxy-delegations`, identity);
     const sec = sectionOf("Proxy delegations", proxies, (p) => list(p.proxy_delegations).map((x) => ({ id: s(x.delegation_id), title: `${s(x.proxy_party_id)} for entitlement ${s(x.entitlement_id)}`, status: s(x.verification_status), lines: join(`recorded by ${s(x.recorded_by)}`, `valid from ${day(x.valid_from)}${x.valid_to ? ` to ${day(x.valid_to)}` : ""}`, `instrument ${s(x.instrument_evidence_ref)} (not checked against a document store)`, x.verified_by && `verified by ${s(x.verified_by)}`, x.instruction), actionFor: s(x.verification_status) === "UNVERIFIED" ? ["resolution_proxy_verify"] : [] })), ["resolution_proxy_verify"]);
-    return { ok: true, data: { ...d, sections: [...d.sections, sec] } };
+    const roster = await read("boardResolutions", `/v1/resolutions/${enc(id)}/roster-snapshots`, identity);
+    const rsec = sectionOf("Roster snapshots read from the registers", roster, (r) => [{ id: "register", title: `Register: ${s(r.register) || "NOT_CONFIGURED"}`, lines: join(s(r.register) === "CONFIGURED" ? "A register is connected." : "No register is connected, so a roster given when voting opens stays UNVERIFIED.") }, ...list(r.snapshots).map(rosterSnapshotItem)]);
+    return { ok: true, data: { ...d, sections: [...d.sections, sec, rsec] } };
   }
   if (kind === "share_txn") return { ok: true, data: { ...d, sections: [...d.sections, ...(await shareTxnSections(identity, id))] } };
   if (kind === "obligation") {

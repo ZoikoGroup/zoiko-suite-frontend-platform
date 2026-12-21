@@ -10,8 +10,8 @@ const keys = (status: string) => commandsFor("resolution", status).map((c) => c.
 
 describe("resolution commands by status", () => {
   it("offers only what can apply at each step of the lifecycle", () => {
-    expect(keys("DRAFT")).toEqual(["resolution_propose", "resolution_amend_text", "resolution_external_adoption_record", "resolution_external_adoption_verify"]);
-    expect(keys("PROPOSED")).toEqual(["resolution_amend_text", "resolution_open_voting", "resolution_snapshot_create", "resolution_proxy_record", "resolution_entitlement_conflict", "resolution_external_adoption_record", "resolution_external_adoption_verify", "resolution_proxy_verify"]);
+    expect(keys("DRAFT")).toEqual(["resolution_propose", "resolution_amend_text", "resolution_external_adoption_record", "resolution_external_adoption_verify", "resolution_roster_sync"]);
+    expect(keys("PROPOSED")).toEqual(["resolution_amend_text", "resolution_open_voting", "resolution_snapshot_create", "resolution_proxy_record", "resolution_entitlement_conflict", "resolution_external_adoption_record", "resolution_external_adoption_verify", "resolution_proxy_verify", "resolution_roster_sync"]);
     expect(keys("OPEN")).toEqual(["resolution_amend_text", "resolution_vote", "resolution_consent", "resolution_conflict", "resolution_close_voting", "resolution_restart_voting", "resolution_proxy_record", "resolution_entitlement_conflict", "resolution_proxy_verify"]);
     expect(keys("PASSED")).toEqual(["resolution_approve_minutes", "resolution_execute", "resolution_supersede"]);
     expect(keys("FAILED")).toEqual(["resolution_approve_minutes", "resolution_archive"]);

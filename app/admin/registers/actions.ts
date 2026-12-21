@@ -16,6 +16,7 @@ import { withEntityQuery } from "@/lib/legal-governance-commands";
 import { describeSignatureResult, explainProviderRefusal } from "@/lib/legal-signature-commands";
 import { describeFilingResult } from "@/lib/legal-share-filing-commands";
 import { describeEvidenceLinkResult } from "@/lib/legal-evidence-link-commands";
+import { describeRosterResult } from "@/lib/legal-roster-commands";
 import { VERSION_CONFLICT_MESSAGE, isVersionConflict, withExpectedVersion } from "@/lib/versioned-commands";
 import type { CommandState } from "./state";
 
@@ -68,6 +69,6 @@ export async function runCommandAction(_prev: CommandState, formData: FormData):
   }
 
   refresh();
-  const note = describeSignatureResult(cmd.key, result.data) ?? describeFilingResult(cmd.key, result.data) ?? describeEvidenceLinkResult(cmd.key, result.data);
+  const note = describeSignatureResult(cmd.key, result.data) ?? describeFilingResult(cmd.key, result.data) ?? describeEvidenceLinkResult(cmd.key, result.data) ?? describeRosterResult(cmd.key, result.data);
   return note ? note : { status: "ok", message: cmd.done };
 }
