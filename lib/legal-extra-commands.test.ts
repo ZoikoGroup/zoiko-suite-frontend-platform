@@ -12,6 +12,7 @@ import { LEGAL_EVIDENCE_REVIEW_COMMANDS } from "./legal-evidence-review-commands
 import { LEGAL_SHARE_FILING_COMMANDS } from "./legal-share-filing-commands";
 import { LEGAL_EVIDENCE_LINK_COMMANDS } from "./legal-evidence-link-commands";
 import { LEGAL_ROSTER_COMMANDS } from "./legal-roster-commands";
+import { LEGAL_LICENCE_COMMANDS } from "./legal-licence-commands";
 import { ipFacts } from "./api/legal-registers";
 import { particularItems, recordFacts, transitionItem } from "./api/legal-ops";
 
@@ -20,7 +21,7 @@ const keys = (kind: Parameters<typeof commandsFor>[0], status: string) => comman
 
 describe("IP model, meeting and corporate record commands", () => {
   it("share no key with the other tables, and paths match what each acts on", () => {
-    expect(COMMAND_BY_KEY.size).toBe(COMMANDS.length + LEGAL_OPS_COMMANDS.length + LEGAL_EXTRA_COMMANDS.length + GOVERNANCE_COMMANDS.length + LEGAL_RESOLUTION_COMMANDS.length + SIGNATURE_COMMANDS.length + LEGAL_DIRECTIVE_COMMANDS.length + LEGAL_POLICY_COMMANDS.length + LEGAL_DISPUTE_COMMANDS.length + LEGAL_EVIDENCE_REVIEW_COMMANDS.length + LEGAL_SHARE_FILING_COMMANDS.length + LEGAL_EVIDENCE_LINK_COMMANDS.length + LEGAL_ROSTER_COMMANDS.length);
+    expect(COMMAND_BY_KEY.size).toBe(COMMANDS.length + LEGAL_OPS_COMMANDS.length + LEGAL_EXTRA_COMMANDS.length + GOVERNANCE_COMMANDS.length + LEGAL_RESOLUTION_COMMANDS.length + SIGNATURE_COMMANDS.length + LEGAL_DIRECTIVE_COMMANDS.length + LEGAL_POLICY_COMMANDS.length + LEGAL_DISPUTE_COMMANDS.length + LEGAL_EVIDENCE_REVIEW_COMMANDS.length + LEGAL_SHARE_FILING_COMMANDS.length + LEGAL_EVIDENCE_LINK_COMMANDS.length + LEGAL_ROSTER_COMMANDS.length + LEGAL_LICENCE_COMMANDS.length);
     for (const c of LEGAL_EXTRA_COMMANDS) {
       expect(c.path.includes("{id}")).toBe(c.kind !== "entity");
       expect(c.path.includes("{sub}")).toBe(!!c.needsSub);

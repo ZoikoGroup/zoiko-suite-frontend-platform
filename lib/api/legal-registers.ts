@@ -302,6 +302,62 @@ export function listCalendar(identity: Identity, entityId: string, view: "upcomi
   return apiGet("obligations", "/v1/obligation-calendar", { identity, query: { legal_entity_id: entityId, view, limit: 100 } });
 }
 
+export type LicenceEvaluation = {
+  evaluation_id: string;
+  jurisdiction_code: string;
+  licence_code: string;
+  issue_date?: string;
+  stated_expiry_date?: string;
+  as_of?: string;
+  outcome: string;
+  licence_status?: string;
+  valid_until?: string;
+  renewal_window_opens?: string;
+  grace_ends_on?: string;
+  days_to_expiry?: number;
+  explanation?: string[];
+  created_by?: string;
+  created_at?: string;
+  /** Always LEGACY_UNVERIFIED: the window is recorded as the jurisdiction service answered it. */
+  certification_status?: string;
+};
+
+export function listLicenceEvaluations(identity: Identity, entityId: string): Promise<ApiResult<{ items: LicenceEvaluation[] }>> {
+  return apiGet("obligations", "/v1/licence-evaluations", { identity, query: { legal_entity_id: entityId, limit: 100 } });
+}
+
+/** Dates only when the service gave them. A refusal or no rule is said as such, never shown as a blank window. */
+export function licenceEvaluationLines(e: LicenceEvaluation): string[] {
+  const dated = e.outcome === "LICENCE_EVALUATED";
+  return [
+    `issued ${(e.issue_date ?? "").slice(0, 10) || "—"}${e.stated_expiry_date ? `, stated expiry ${e.stated_expiry_date.slice(0, 10)}` : ""}, as of ${(e.as_of ?? "").slice(0, 10) || "—"}`,
+    dated ? `valid until ${(e.valid_until ?? "").slice(0, 10) || "—"}${e.renewal_window_opens ? `, renewal window opens ${e.renewal_window_opens.slice(0, 10)}` : ""}${e.grace_ends_on ? `, grace ends ${e.grace_ends_on.slice(0, 10)}` : ""}${typeof e.days_to_expiry === "number" ? ` (${e.days_to_expiry} days to expiry)` : ""}` : `no dates: ${e.outcome.replaceAll("_", " ").toLowerCase()}`,
+    ...(e.explanation ?? []),
+    `${e.certification_status ?? "LEGACY_UNVERIFIED"}${e.created_by ? `, recorded by ${e.created_by}` : ""}`,
+  ];
+}
+
+/** One evaluation in a permit's chain. A date is shown only for a CERTIFIED result: any other result states what is missing and who must act. */
+export function deadlineEvaluationItem(r: Rec): SubItem {
+  const certified = s(r.result) === "CERTIFIED";
+  const reasons = (Array.isArray(r.reasons) ? (r.reasons as Rec[]) : []).map((x) => `${s(x.code)}${x.field ? ` (${s(x.field)})` : ""}${x.detail ? `: ${s(x.detail)}` : ""}`);
+  const action = (r.action_required ?? null) as Rec | null;
+  const changes = Array.isArray(r.change_reasons) ? (r.change_reasons as unknown[]).map(s).join(", ") : "";
+  return {
+    id: s(r.evaluation_id), title: `Evaluation ${s(r.sequence)}: ${s(r.result)}`, status: s(r.result),
+    lines: join(
+      `${s(r.created_at).slice(0, 10)} by ${s(r.created_by)}`,
+      changes && `why: ${changes.toLowerCase().replace(/_/g, " ")}`,
+      certified ? `deadline ${s(r.due_instant)}${r.base_date ? ` counted from ${s(r.base_date)}` : ""}` : "no deadline certified",
+      certified && r.rule_hash && `rule hash ${s(r.rule_hash)}`,
+      `permit version ${s(r.permit_version)}, ${s(r.permit_status).toLowerCase()}`,
+      ...reasons.map((x) => `reason ${x}`),
+      action && `action: ${s(action.summary)} (route to ${s(action.assignee)})`,
+      r.note && `note: ${s(r.note)}`,
+    ),
+  };
+}
+
 // ── record detail (drawers) ─────────────────────────────────────────────────
 
 export type SubItem = {
@@ -319,6 +375,8 @@ export type RecordKind = "matter" | "ip" | "permit";
 export type RecordDetail = {
   /** The record's row_version when it was read; sent back as expected_version by commands that support it. */
   rowVersion?: number;
+  /** The `sequence` of the newest evaluation in the record's chain, sent back as expected_version by the evaluation command. Absent when there is none. */
+  chainVersion?: number;
   kind: RecordKind;
   id: string;
   title: string;
@@ -332,7 +390,7 @@ type Rec = Record<string, unknown>;
 const s = (v: unknown): string => (typeof v === "string" ? v : v == null ? "" : String(v));
 const join = (...p: unknown[]): string[] => p.map(s).filter(Boolean);
 
-async function list(service: "contracts" | "filingTracker", path: string, key: string, identity: Identity): Promise<{ rows: Rec[] } | { error: string }> {
+async function list(service: "contracts" | "filingTracker" | "obligations", path: string, key: string, identity: Identity): Promise<{ rows: Rec[] } | { error: string }> {
   const r = await apiGet<Rec>(service, path, { identity });
   if (!r.ok) return { error: explainRegisterError(r.error.message) };
   const v = r.data[key];
@@ -522,14 +580,17 @@ export async function getRecordDetail(identity: Identity, kind: RecordKind, id: 
   if (!head.ok) return head;
   const p = head.data;
   const [scope, conditions, evidence, events] = await Promise.all(["scope", "conditions", "evidence", "events"].map((x) => list("filingTracker", `${base}/${x}`, x, identity)));
+  const evaluations = await list("obligations", `/v1/licence-deadline-evaluations?legal_entity_id=${encodeURIComponent(s(p.legal_entity_id))}&permit_id=${e}&limit=50`, "items", identity);
+  const sequences = "rows" in evaluations ? evaluations.rows.map((r) => Number(r.sequence)).filter((n) => Number.isInteger(n) && n >= 1) : [];
   return {
     ok: true,
     data: {
-      kind, rowVersion: versionOf(head.data), id, title: s(p.title), status: s(p.effective_status) || s(p.status),
+      kind, rowVersion: versionOf(head.data), chainVersion: sequences.length ? Math.max(...sequences) : undefined, id, title: s(p.title), status: s(p.effective_status) || s(p.status),
       facts: [["Type", s(p.permit_type)], ["Authority", s(p.authority)], ["Jurisdiction", `${s(p.jurisdiction_id)} (${jurisdictionCheckText(p.jurisdiction_check).toLowerCase()})`], ["Permit no.", s(p.permit_no) || "—"], ["Expires", s(p.expires_on) || "—"], ["Authority check", "Not verified"]],
       sections: [
         section("Scope", scope, (r) => ({ id: s(r.scope_id), title: `${s(r.kind).toLowerCase()}: ${s(r.value)}`, status: s(r.effective_status), actionable: !r.ended_on, lines: join(r.detail, r.ended_on && `ended ${s(r.ended_on)}: ${s(r.end_reason)}`, "As stated, not checked with the authority") }), "permit_scope_end"),
         section("Conditions", conditions, (r) => ({ id: s(r.condition_id), title: s(r.description), status: s(r.effective_status), actionable: s(r.status) !== "MET", lines: join(r.due_date ? `due ${s(r.due_date)}` : "standing", r.met_on && `met ${s(r.met_on)}`) }), ["permit_condition_meet", "permit_condition_waive"]),
+        section("Certified deadline evaluations (only CERTIFIED carries a deadline)", evaluations, deadlineEvaluationItem),
         section("Evidence", evidence, evidenceItem),
         section("History", events, eventItem),
       ],

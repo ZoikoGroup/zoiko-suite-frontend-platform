@@ -28,11 +28,11 @@ function Shell({ title, status, closeHref, children }: { title: string; status?:
 }
 
 /** The commands that apply to the record as it stands, or a plain statement that none do. */
-function Actions({ status, commands, recordId, entityId, correlationId, subOptions, rowVersion }: { status: string; commands: ReturnType<typeof commandsFor>; recordId: string; entityId: string; correlationId: string; subOptions?: Record<string, SubOption[]>; rowVersion?: number }) {
+function Actions({ status, commands, recordId, entityId, correlationId, subOptions, rowVersion, chainVersion }: { status: string; commands: ReturnType<typeof commandsFor>; recordId: string; entityId: string; correlationId: string; subOptions?: Record<string, SubOption[]>; rowVersion?: number; chainVersion?: number }) {
   if (commands.length === 0) {
     return <p className="text-[12.5px] text-slate-500">No further action applies: this record is {words(status).toLowerCase()}.</p>;
   }
-  return <CommandPanel commands={commands} recordId={recordId} entityId={entityId} correlationId={correlationId} subOptions={subOptions} rowVersion={rowVersion} />;
+  return <CommandPanel commands={commands} recordId={recordId} entityId={entityId} correlationId={correlationId} subOptions={subOptions} rowVersion={rowVersion} chainVersion={chainVersion} />;
 }
 
 export function RecordDrawer({ detail, closeHref, entityId, correlationId }: { detail: RecordDetail; closeHref: string; entityId: string; correlationId: string }) {
@@ -87,7 +87,7 @@ export function RecordDrawer({ detail, closeHref, entityId, correlationId }: { d
         </div>
         <div className="border-t border-slate-100 pt-5 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0 dark:border-slate-800">
           <h3 className="mb-3 text-[12px] font-semibold uppercase tracking-wide text-slate-500">Act on this record</h3>
-          <Actions status={detail.status} commands={commands} recordId={detail.id} entityId={entityId} correlationId={correlationId} subOptions={subOptions} rowVersion={detail.rowVersion} />
+          <Actions status={detail.status} commands={commands} recordId={detail.id} entityId={entityId} correlationId={correlationId} subOptions={subOptions} rowVersion={detail.rowVersion} chainVersion={detail.chainVersion} />
         </div>
       </div>
     </Shell>

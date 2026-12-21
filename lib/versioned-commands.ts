@@ -28,7 +28,7 @@ export const VERSIONED_COMMANDS: ReadonlySet<string> = new Set([
   "voting_policy_approve", "voting_policy_retire", "identity_binding_verify", "identity_binding_revoke",
   "execution_policy_approve", "execution_policy_retire", "ip_review_policy_approve", "ip_review_policy_retire",
   "share_txn_approve", "share_txn_effect", "share_txn_register", "share_txn_reverse",
-  "evidence_link_restrict", "evidence_link_supersede", "evidence_link_supersession_approve", "share_txn_evidence_attach", "share_txn_filing_ack", "share_txn_filing_resolve", "share_txn_filing_review", "share_txn_filing_submit",
+  "evidence_link_restrict", "permit_deadline_evaluate", "evidence_link_supersede", "evidence_link_supersession_approve", "share_txn_evidence_attach", "share_txn_filing_ack", "share_txn_filing_resolve", "share_txn_filing_review", "share_txn_filing_submit",
   "template_approve", "template_archive", "template_update",
 ]);
 

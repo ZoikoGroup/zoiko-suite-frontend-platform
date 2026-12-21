@@ -17,6 +17,7 @@ import { describeSignatureResult, explainProviderRefusal } from "@/lib/legal-sig
 import { describeFilingResult } from "@/lib/legal-share-filing-commands";
 import { describeEvidenceLinkResult } from "@/lib/legal-evidence-link-commands";
 import { describeRosterResult } from "@/lib/legal-roster-commands";
+import { describeDeadlineResult } from "@/lib/legal-licence-commands";
 import { VERSION_CONFLICT_MESSAGE, isVersionConflict, withExpectedVersion } from "@/lib/versioned-commands";
 import type { CommandState } from "./state";
 
@@ -41,7 +42,7 @@ export async function runCommandAction(_prev: CommandState, formData: FormData):
   const entityId = String(formData.get("legal_entity_id") ?? "").trim() || session.legalEntityId || "";
   const values: Record<string, string> = {};
   for (const f of cmd.fields) values[f.name] = String(formData.get(f.name) ?? "");
-  const built = buildBody(cmd, values, entityId, session.principalId, sub);
+  const built = buildBody(cmd, values, entityId, session.principalId, sub, id);
   if (!built.ok) return { status: "error", message: built.message };
 
   const key = String(formData.get("correlation_id") ?? "").trim();
@@ -69,6 +70,6 @@ export async function runCommandAction(_prev: CommandState, formData: FormData):
   }
 
   refresh();
-  const note = describeSignatureResult(cmd.key, result.data) ?? describeFilingResult(cmd.key, result.data) ?? describeEvidenceLinkResult(cmd.key, result.data) ?? describeRosterResult(cmd.key, result.data);
+  const note = describeSignatureResult(cmd.key, result.data) ?? describeFilingResult(cmd.key, result.data) ?? describeEvidenceLinkResult(cmd.key, result.data) ?? describeRosterResult(cmd.key, result.data) ?? describeDeadlineResult(cmd.key, result.data);
   return note ? note : { status: "ok", message: cmd.done };
 }

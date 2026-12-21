@@ -45,11 +45,11 @@ function FieldInput({ f }: { f: Field }) {
   );
 }
 
-function CommandForm({ cmd, recordId, entityId, correlationId, subOptions, rowVersion }: { cmd: Command; recordId: string; entityId: string; correlationId: string; subOptions: SubOption[]; rowVersion?: number }) {
+function CommandForm({ cmd, recordId, entityId, correlationId, subOptions, rowVersion, chainVersion }: { cmd: Command; recordId: string; entityId: string; correlationId: string; subOptions: SubOption[]; rowVersion?: number; chainVersion?: number }) {
   const [state, action, pending] = useActionState<CommandState, FormData>(runCommandAction, IDLE);
   const [picked, setPicked] = useState("");
   // A command on a child item that is checked against the item's own version sends that, not the open record's.
-  const version = cmd.subVersioned ? subOptions.find((o) => o.value === picked)?.version : rowVersion;
+  const version = cmd.subVersioned ? subOptions.find((o) => o.value === picked)?.version : cmd.versionFrom === "chain" ? chainVersion : rowVersion;
   return (
     <form action={action} className="space-y-4">
       <input type="hidden" name="command" value={cmd.key} />
@@ -86,7 +86,7 @@ function CommandForm({ cmd, recordId, entityId, correlationId, subOptions, rowVe
   );
 }
 
-export function CommandPanel({ commands, recordId = "", entityId, correlationId, subOptions = {}, rowVersion }: { commands: readonly Command[]; recordId?: string; entityId: string; correlationId: string; subOptions?: Record<string, SubOption[]>; rowVersion?: number }) {
+export function CommandPanel({ commands, recordId = "", entityId, correlationId, subOptions = {}, rowVersion, chainVersion }: { commands: readonly Command[]; recordId?: string; entityId: string; correlationId: string; subOptions?: Record<string, SubOption[]>; rowVersion?: number; chainVersion?: number }) {
   const pickId = useId();
   const [key, setKey] = useState(commands[0]?.key ?? "");
   const cmd = commands.find((c) => c.key === key) ?? commands[0];
@@ -101,7 +101,7 @@ export function CommandPanel({ commands, recordId = "", entityId, correlationId,
           </select>
         </div>
       )}
-      <CommandForm key={cmd.key} cmd={cmd} recordId={recordId} entityId={entityId} correlationId={correlationId} subOptions={subOptions[cmd.key] ?? []} rowVersion={rowVersion} />
+      <CommandForm key={cmd.key} cmd={cmd} recordId={recordId} entityId={entityId} correlationId={correlationId} subOptions={subOptions[cmd.key] ?? []} rowVersion={rowVersion} chainVersion={chainVersion} />
     </div>
   );
 }

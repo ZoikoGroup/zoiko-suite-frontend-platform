@@ -18,6 +18,7 @@ import {
   PermitsTable,
 } from "@/components/admin/registers/tables";
 import { CommandPanel } from "@/components/admin/registers/CommandPanel";
+import { LicenceEvaluationsView } from "@/components/admin/registers/LicenceEvaluations";
 import { FeedIntakeView, FeedReevaluate, FeedRulesView, RegisterFeedGapsView } from "@/components/admin/registers/RegisterFeedGaps";
 import { versionOf } from "@/lib/versioned-commands";
 import { listFeedIntake, listFeedRules, listRegisterFeedGaps } from "@/lib/api/register-feed";
@@ -50,6 +51,7 @@ import {
   listPermits,
   openMatterCount,
   permitsNeedingAttention,
+  listLicenceEvaluations,
 } from "@/lib/api/legal-registers";
 
 export const metadata: Metadata = { title: "Corporate & Legal Registers | Zoiko Suite" };
@@ -73,7 +75,7 @@ const CREATE_ON: Partial<Record<TabKey, { label: string; keys: string[] }>> = {
   officers: { label: "Propose an appointment", keys: ["officer_propose"] },
   matters: { label: "Open a legal matter", keys: ["matter_open"] },
   ip: { label: "Add an IP asset", keys: ["ip_create"] },
-  permits: { label: "Add a permit or licence", keys: ["permit_create"] },
+  permits: { label: "Add a permit or licence, or evaluate a licence type", keys: ["permit_create", "licence_evaluate"] },
   calendar: { label: "Set notice lead times, or map a register event to a deadline rule", keys: ["permit_set_lead", "ip_set_lead", "officer_set_lead", "feed_rule_create"] },
 };
 
@@ -134,7 +136,7 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
   // so an ops tab does not pay for the ownership and calendar registers it never draws.
   const onOwnership = tab === "ownership";
   const onCalendar = tab === "calendar";
-  const [cap, owners, boReview, officers, board, matters, ip, permits, overdue, upcoming, matterDl, ipDl, ipFees, conditions, permitLeads, ipLeads, officerLeads, feedGaps, feedRules, feedIntake] = await Promise.all([
+  const [cap, owners, boReview, officers, board, matters, ip, permits, overdue, upcoming, matterDl, ipDl, ipFees, conditions, permitLeads, ipLeads, officerLeads, feedGaps, feedRules, feedIntake, licenceEvals] = await Promise.all([
     onOwnership ? getCapTable(identity, entity) : null,
     onOwnership ? listBeneficialOwners(identity, entity) : null,
     onOwnership ? reviewBeneficialOwners(identity, entity) : null,
@@ -155,6 +157,7 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
     onCalendar ? listRegisterFeedGaps(identity, entity) : null,
     onCalendar ? listFeedRules(identity) : null,
     onCalendar ? listFeedIntake(identity, entity) : null,
+    tab === "permits" ? listLicenceEvaluations(identity, entity) : null,
   ]);
   const legalCalendar = matterDl && ipDl && ipFees && conditions ? buildLegalCalendar({ matters: matterDl, ip: ipDl, fees: ipFees, conditions, permits, ipAssets: ip, officers, today: new Date().toISOString().slice(0, 10) }) : null;
 
@@ -290,6 +293,7 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
         {tab === "ip" && (ip.ok ? <IPTable assets={ip.data.assets ?? []} hrefFor={rowHref} /> : <Unavailable what="The IP register" error={ip.error} />)}
         {tab === "ip" && <IPEncumbranceRegister identity={identity} entity={entity} hrefFor={rowHref} />}
         {tab === "permits" && (permits.ok ? <PermitsTable permits={permits.data.permits ?? []} hrefFor={rowHref} /> : <Unavailable what="The permits register" error={permits.error} />)}
+        {tab === "permits" && <LicenceEvaluationsView evaluations={licenceEvals} />}
         {isOpsTab(tab) && (
           <OpsTab
             tab={tab}
