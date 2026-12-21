@@ -664,6 +664,7 @@ export async function transitionExtended(input: {
     not_applicable_reason?: string;
     breach_note?: string;
     dispute_reason?: string;
+    superseded_by_obligation_id?: string;
   };
 }): Promise<ApiWriteResult<Obligation>> {
   return apiPost<Obligation>(

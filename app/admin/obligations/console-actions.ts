@@ -234,6 +234,9 @@ export async function moveStatus(_prev: CommandState, fd: FormData): Promise<Com
           waiver_authority_reference: opt(fd, "waiver_authority_reference"),
           waiver_reason_code: opt(fd, "waiver_reason_code"),
           not_applicable_reason: opt(fd, "not_applicable_reason"),
+          breach_note: opt(fd, "breach_note"),
+          dispute_reason: opt(fd, "dispute_reason"),
+          superseded_by_obligation_id: opt(fd, "superseded_by_obligation_id"),
         },
       });
       if (!r.ok) return fail(r.error, "obligations-svc did not move the obligation");

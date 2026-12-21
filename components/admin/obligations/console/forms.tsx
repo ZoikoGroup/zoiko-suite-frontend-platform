@@ -343,6 +343,15 @@ export function MoveStatusForm({
       {lifecycle === "EXTENDED" && target === "NOT_APPLICABLE" && (
         <input name="not_applicable_reason" required placeholder="Why it does not apply" aria-label="Reason" className={FIELD} />
       )}
+      {lifecycle === "EXTENDED" && target === "BREACHED" && (
+        <input name="breach_note" required placeholder="What was breached (e.g. return not filed by the statutory date)" aria-label="Breach note" className={FIELD} />
+      )}
+      {lifecycle === "EXTENDED" && target === "DISPUTED" && (
+        <input name="dispute_reason" required placeholder="Why the breach is disputed" aria-label="Dispute reason" className={FIELD} />
+      )}
+      {lifecycle === "EXTENDED" && target === "SUPERSEDED" && (
+        <input name="superseded_by_obligation_id" required placeholder="Obligation id of the successor that replaces this one" aria-label="Successor obligation" className={FIELD} />
+      )}
       <Button type="submit" size="sm" loading={pending} disabled={!target}>Move status</Button>
       <Outcome state={state} />
     </form>
