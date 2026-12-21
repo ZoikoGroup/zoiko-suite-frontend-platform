@@ -17,6 +17,7 @@ import { LEGAL_DIRECTIVE_COMMANDS } from "@/lib/legal-directive-commands";
 import { LEGAL_POLICY_COMMANDS } from "@/lib/legal-policy-commands";
 import { LEGAL_DISPUTE_COMMANDS } from "@/lib/legal-dispute-commands";
 import { LEGAL_EVIDENCE_REVIEW_COMMANDS } from "@/lib/legal-evidence-review-commands";
+import { LEGAL_SHARE_FILING_COMMANDS } from "@/lib/legal-share-filing-commands";
 
 /** "list" is a comma- or line-separated list, sent as an array of strings. "json" is parsed and sent as the structure it states. */
 export type FieldKind = "text" | "textarea" | "date" | "number" | "select" | "checkbox" | "list" | "json";
@@ -77,6 +78,8 @@ export type Command = {
   /** Final or hard-to-reverse: the form asks for an explicit confirmation. */
   danger?: boolean;
   needsSub?: boolean;
+  /** The body field that carries the picked item's id (a filing's submission_id), so the form never asks for it twice. */
+  subAs?: string;
   /** HTTP method. POST unless the service takes the change as a PUT. */
   method?: "POST" | "PUT";
   /**
@@ -217,7 +220,7 @@ export const COMMANDS: readonly Command[] = [
   { key: "permit_evidence", kind: "permit", title: "Link evidence", description: "A supporting document.", service: "filingTracker", path: "/v1/permits/{id}/evidence", done: "Evidence linked.", fields: [{ name: "document_ref", label: "Document reference", required: true }, { name: "description", label: "Description" }] },
 ];
 
-const ALL_COMMANDS: readonly Command[] = [...COMMANDS, ...LEGAL_OPS_COMMANDS, ...LEGAL_EXTRA_COMMANDS, ...GOVERNANCE_COMMANDS, ...LEGAL_RESOLUTION_COMMANDS, ...SIGNATURE_COMMANDS, ...LEGAL_DIRECTIVE_COMMANDS, ...LEGAL_POLICY_COMMANDS, ...LEGAL_DISPUTE_COMMANDS, ...LEGAL_EVIDENCE_REVIEW_COMMANDS];
+const ALL_COMMANDS: readonly Command[] = [...COMMANDS, ...LEGAL_OPS_COMMANDS, ...LEGAL_EXTRA_COMMANDS, ...GOVERNANCE_COMMANDS, ...LEGAL_RESOLUTION_COMMANDS, ...SIGNATURE_COMMANDS, ...LEGAL_DIRECTIVE_COMMANDS, ...LEGAL_POLICY_COMMANDS, ...LEGAL_DISPUTE_COMMANDS, ...LEGAL_EVIDENCE_REVIEW_COMMANDS, ...LEGAL_SHARE_FILING_COMMANDS];
 
 export const COMMAND_BY_KEY: ReadonlyMap<string, Command> = new Map(ALL_COMMANDS.map((c) => [c.key, c]));
 
@@ -234,7 +237,7 @@ export function resolvePath(cmd: Command, id: string, sub: string): string {
 export type BodyResult = { ok: true; body: Record<string, unknown> } | { ok: false; message: string };
 
 /** Build a command's request body from submitted form values. Empty optional fields are left out. */
-export function buildBody(cmd: Command, values: Record<string, string>, entityId: string, principalId = ""): BodyResult {
+export function buildBody(cmd: Command, values: Record<string, string>, entityId: string, principalId = "", sub = ""): BodyResult {
   const body: Record<string, unknown> = {};
   if (cmd.actor) {
     if (!principalId) return { ok: false, message: "No signed-in principal: the service needs to know who is acting." };
@@ -245,6 +248,10 @@ export function buildBody(cmd: Command, values: Record<string, string>, entityId
     body.legal_entity_id = entityId;
   }
   if (cmd.fixed) Object.assign(body, cmd.fixed);
+  if (cmd.subAs) {
+    if (!sub) return { ok: false, message: "Pick the item this applies to." };
+    body[cmd.subAs] = sub;
+  }
   const put = (f: Field, v: unknown) => {
     if (!f.group) {
       body[f.name] = v;

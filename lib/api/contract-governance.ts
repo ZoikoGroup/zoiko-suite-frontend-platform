@@ -12,6 +12,7 @@ import type { ServiceName } from "./config";
 import { explainRegisterError } from "./legal-registers";
 import { getOpsDetail, type OpsDetail, type OpsItem, type OpsKind, type OpsList, type OpsSection } from "./legal-ops";
 import { getPolicyDetail, isPolicyKind, type PolicyKind } from "./legal-policies";
+import { FILING_KEYS, filingActions } from "@/lib/legal-share-filing-commands";
 import { clauseCheckText, dateParam, reviewStanding, versionParam, windowParam, type GovParams } from "@/lib/legal-governance-commands";
 
 type Rec = Record<string, unknown>;
@@ -269,6 +270,40 @@ async function obligationSections(identity: Identity, id: string): Promise<OpsSe
   ];
 }
 
+export function filingItem(f: Rec): OpsItem {
+  return {
+    id: s(f.filing_id), title: `${words(s(f.kind))}: ${words(s(f.outcome))}`, status: s(f.stage) || s(f.kind),
+    lines: join(
+      `${day(f.occurred_on)} recorded by ${s(f.recorded_by)}`,
+      f.registry_ref && `registry reference ${s(f.registry_ref)} (not verified)`,
+      f.answers_filing_id && `answers submission ${s(f.answers_filing_id)}`,
+      f.reason && `reason: ${s(f.reason)}`,
+      f.prepared_by && `prepared by ${s(f.prepared_by)}`,
+      f.form_code && `form ${s(f.form_code)}${f.due_date ? `, due ${day(f.due_date)}` : ""} (rule check ${s(f.rule_check) || "NOT_CHECKED"})`,
+      f.review_id && `review ${s(f.review_id)} by ${s(f.reviewed_by)}, authority reference ${s(f.authority_reference)}`,
+      f.source_artifact_ref && `source artifact ${s(f.source_artifact_ref)} (hash ${s(f.document_hash)})`,
+    ),
+    actionFor: filingActions(s(f.kind), s(f.stage)),
+  };
+}
+
+export const evidenceLinkItem = (e: Rec): OpsItem => ({
+  id: s(e.evidence_id), title: `${words(s(e.evidence_type))}: ${s(e.document_ref)}`, status: s(e.document_check) || "NOT_CHECKED",
+  lines: join(`recorded by ${s(e.recorded_by)}${e.recorded_at ? ` on ${day(e.recorded_at)}` : ""}`, e.description && s(e.description), e.document_check_reason && `check: ${s(e.document_check_reason)}`, e.digest_sha256 && `digest ${s(e.digest_sha256)}`),
+});
+
+async function shareTxnSections(identity: Identity, id: string): Promise<OpsSection[]> {
+  const filings = await read("corporateActions", `/v1/share-transactions/${enc(id)}/filings`, identity);
+  const evidence = await read("corporateActions", `/v1/share-transactions/${enc(id)}/evidence-attachments`, identity);
+  return [
+    sectionOf("Registry filings (recorded receipts; no registry is connected)", filings, (d) => [
+      { id: "standing", title: `Legal effectiveness: ${s(d.legal_effectiveness) || "UNVERIFIED"}`, lines: join(`registry adapter: ${s(d.registry_adapter) || "NOT_CONNECTED"}`, "A registry reference is carried as given and not verified.") },
+      ...list(d.filings).map(filingItem),
+    ], FILING_KEYS),
+    sectionOf("Evidence attached", evidence, (d) => list(d.evidence).map(evidenceLinkItem)),
+  ];
+}
+
 // ── review policy drawer ────────────────────────────────────────────────────
 
 const policyTitle = (p: Rec): string => `${words(s(p.review_kind))} review for ${p.contract_type ? `${s(p.contract_type)} contracts` : "every contract type"}${p.min_value != null ? ` of ${Number(p.min_value).toLocaleString("en-GB")} or more` : ""}`;
@@ -305,6 +340,7 @@ export async function getGovernedDetail(identity: Identity, kind: GovKind, id: s
     const sec = sectionOf("Proxy delegations", proxies, (p) => list(p.proxy_delegations).map((x) => ({ id: s(x.delegation_id), title: `${s(x.proxy_party_id)} for entitlement ${s(x.entitlement_id)}`, status: s(x.verification_status), lines: join(`recorded by ${s(x.recorded_by)}`, `valid from ${day(x.valid_from)}${x.valid_to ? ` to ${day(x.valid_to)}` : ""}`, `instrument ${s(x.instrument_evidence_ref)} (not checked against a document store)`, x.verified_by && `verified by ${s(x.verified_by)}`, x.instruction), actionFor: s(x.verification_status) === "UNVERIFIED" ? ["resolution_proxy_verify"] : [] })), ["resolution_proxy_verify"]);
     return { ok: true, data: { ...d, sections: [...d.sections, sec] } };
   }
+  if (kind === "share_txn") return { ok: true, data: { ...d, sections: [...d.sections, ...(await shareTxnSections(identity, id))] } };
   if (kind === "obligation") {
     const extra = await obligationSections(identity, id);
     const open = extra.some((sec) => sec.items.some((i) => (i.actionFor?.length ?? 0) > 0 && sec.subCommand === DISPUTE_KEYS));

@@ -4,8 +4,9 @@
 //
 // Only commands listed here send it: those whose service route, per its openapi.yaml, checks the version of the
 // very record the drawer shows. A command on a child item ({sub}) is never listed, so a child is never checked
-// against its parent's version. The one exception is contract_execution_review: the service checks the CONTRACT's
-// version there (the evidence is stale if the contract changed), so the drawer's own version is the right one.
+// against its parent's version. The exceptions are contract_execution_review (the service checks the CONTRACT's
+// version there: the evidence is stale if the contract changed) and the share-transaction filing review, acknowledgement and
+// resolution (the service checks the TRANSACTION's version, not the filing's), so the drawer's own version is the right one.
 
 export const VERSIONED_COMMANDS: ReadonlySet<string> = new Set([
   "bo_cease", "bo_confirm", "caction_update",
@@ -26,6 +27,7 @@ export const VERSIONED_COMMANDS: ReadonlySet<string> = new Set([
   "voting_policy_approve", "voting_policy_retire", "identity_binding_verify", "identity_binding_revoke",
   "execution_policy_approve", "execution_policy_retire", "ip_review_policy_approve", "ip_review_policy_retire",
   "share_txn_approve", "share_txn_effect", "share_txn_register", "share_txn_reverse",
+  "share_txn_evidence_attach", "share_txn_filing_ack", "share_txn_filing_resolve", "share_txn_filing_review", "share_txn_filing_submit",
   "template_approve", "template_archive", "template_update",
 ]);
 

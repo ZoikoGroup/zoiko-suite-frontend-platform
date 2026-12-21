@@ -8,7 +8,7 @@ describe("expected_version", () => {
       const c = COMMAND_BY_KEY.get(key);
       expect(c !== undefined).toBe(true);
       // The one picked-child command checked against the parent contract's version.
-      const parentChecked = key === "contract_execution_review";
+      const parentChecked = key === "contract_execution_review" || key.startsWith("share_txn_filing_");
       expect(c!.path.includes("{id}") && (parentChecked || !c!.path.includes("{sub}")) && c!.kind !== "entity").toBe(true);
     }
   });
