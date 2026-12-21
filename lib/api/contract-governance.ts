@@ -13,6 +13,7 @@ import { explainRegisterError } from "./legal-registers";
 import { getOpsDetail, type OpsDetail, type OpsItem, type OpsKind, type OpsList, type OpsSection } from "./legal-ops";
 import { getPolicyDetail, isPolicyKind, type PolicyKind } from "./legal-policies";
 import { FILING_KEYS, filingActions } from "@/lib/legal-share-filing-commands";
+import { EVIDENCE_LINK_KEYS, evidenceLinkActions } from "@/lib/legal-evidence-link-commands";
 import { clauseCheckText, dateParam, reviewStanding, versionParam, windowParam, type GovParams } from "@/lib/legal-governance-commands";
 
 type Rec = Record<string, unknown>;
@@ -288,8 +289,9 @@ export function filingItem(f: Rec): OpsItem {
 }
 
 export const evidenceLinkItem = (e: Rec): OpsItem => ({
-  id: s(e.evidence_id), title: `${words(s(e.evidence_type))}: ${s(e.document_ref)}`, status: s(e.document_check) || "NOT_CHECKED",
-  lines: join(`recorded by ${s(e.recorded_by)}${e.recorded_at ? ` on ${day(e.recorded_at)}` : ""}`, e.description && s(e.description), e.document_check_reason && `check: ${s(e.document_check_reason)}`, e.digest_sha256 && `digest ${s(e.digest_sha256)}`),
+  id: s(e.evidence_id), title: `${words(s(e.evidence_type))}: ${s(e.document_ref)}`, status: s(e.link_status) || s(e.document_check) || "NOT_CHECKED",
+  actionFor: evidenceLinkActions(s(e.link_status)), version: typeof e.link_version === "number" ? e.link_version : undefined,
+  lines: join(s(e.document_check) && `document check ${s(e.document_check)}`, e.superseded_by_evidence_id && `superseded by ${s(e.superseded_by_evidence_id)}`, e.link_status && e.link_status !== "ACTIVE" && "no longer actively relied upon", `recorded by ${s(e.recorded_by)}${e.recorded_at ? ` on ${day(e.recorded_at)}` : ""}`, e.description && s(e.description), e.document_check_reason && `check: ${s(e.document_check_reason)}`, e.digest_sha256 && `digest ${s(e.digest_sha256)}`),
 });
 
 async function shareTxnSections(identity: Identity, id: string): Promise<OpsSection[]> {
@@ -300,7 +302,7 @@ async function shareTxnSections(identity: Identity, id: string): Promise<OpsSect
       { id: "standing", title: `Legal effectiveness: ${s(d.legal_effectiveness) || "UNVERIFIED"}`, lines: join(`registry adapter: ${s(d.registry_adapter) || "NOT_CONNECTED"}`, "A registry reference is carried as given and not verified.") },
       ...list(d.filings).map(filingItem),
     ], FILING_KEYS),
-    sectionOf("Evidence attached", evidence, (d) => list(d.evidence).map(evidenceLinkItem)),
+    sectionOf("Evidence attached", evidence, (d) => list(d.evidence).map(evidenceLinkItem), EVIDENCE_LINK_KEYS),
   ];
 }
 

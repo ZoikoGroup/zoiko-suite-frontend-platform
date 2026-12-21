@@ -59,9 +59,9 @@ describe("legal operations commands", () => {
   });
 
   it("walk a share transaction through its steps, and send counterparty writes with a purpose", () => {
-    expect(commandsFor("share_txn", "PROPOSED").map((c) => c.key)).toEqual(["share_txn_approve", "share_txn_evidence_attach"]);
-    expect(commandsFor("share_txn", "APPROVED").map((c) => c.key)).toEqual(["share_txn_effect", "share_txn_evidence_attach"]);
-    expect(commandsFor("share_txn", "EFFECTIVE").map((c) => c.key)).toEqual(["share_txn_register", "share_txn_reverse", "share_txn_filing_submit", "share_txn_filing_review", "share_txn_filing_ack", "share_txn_filing_resolve", "share_txn_evidence_attach"]);
+    expect(commandsFor("share_txn", "PROPOSED").map((c) => c.key)).toEqual(["share_txn_approve", "share_txn_evidence_attach", "evidence_link_supersede", "evidence_link_supersession_approve", "evidence_link_restrict"]);
+    expect(commandsFor("share_txn", "APPROVED").map((c) => c.key)).toEqual(["share_txn_effect", "share_txn_evidence_attach", "evidence_link_supersede", "evidence_link_supersession_approve", "evidence_link_restrict"]);
+    expect(commandsFor("share_txn", "EFFECTIVE").map((c) => c.key)).toEqual(["share_txn_register", "share_txn_reverse", "share_txn_filing_submit", "share_txn_filing_review", "share_txn_filing_ack", "share_txn_filing_resolve", "share_txn_evidence_attach", "evidence_link_supersede", "evidence_link_supersession_approve", "evidence_link_restrict"]);
     for (const c of LEGAL_OPS_COMMANDS.filter((x) => x.service === "counterparty")) expect(c.purpose).toBe("legal.counterparty.maintenance");
   });
 

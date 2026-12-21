@@ -14,7 +14,7 @@ import type { Command, Field } from "@/lib/register-commands";
 
 const TONE = { ok: "success", refused: "warning", conflict: "warning", unauthorized: "error", error: "error", idle: "neutral" } as const;
 
-export type SubOption = { value: string; label: string };
+export type SubOption = { value: string; label: string; version?: number };
 
 function FieldInput({ f }: { f: Field }) {
   const id = `f-${f.name}`;
@@ -47,18 +47,21 @@ function FieldInput({ f }: { f: Field }) {
 
 function CommandForm({ cmd, recordId, entityId, correlationId, subOptions, rowVersion }: { cmd: Command; recordId: string; entityId: string; correlationId: string; subOptions: SubOption[]; rowVersion?: number }) {
   const [state, action, pending] = useActionState<CommandState, FormData>(runCommandAction, IDLE);
+  const [picked, setPicked] = useState("");
+  // A command on a child item that is checked against the item's own version sends that, not the open record's.
+  const version = cmd.subVersioned ? subOptions.find((o) => o.value === picked)?.version : rowVersion;
   return (
     <form action={action} className="space-y-4">
       <input type="hidden" name="command" value={cmd.key} />
       <input type="hidden" name="record_id" value={recordId} />
-      <input type="hidden" name="expected_version" value={rowVersion ?? ""} />
+      <input type="hidden" name="expected_version" value={version ?? ""} />
       <input type="hidden" name="legal_entity_id" value={entityId} />
       <input type="hidden" name="correlation_id" value={`${correlationId}:${cmd.key}`} />
       <p className="text-[12.5px] text-slate-500 dark:text-slate-400">{cmd.description}</p>
       {cmd.needsSub && (
         <div>
           <label htmlFor="sub_id" className={LABEL}>Applies to</label>
-          <select id="sub_id" name="sub_id" required defaultValue="" className={FIELD}>
+          <select id="sub_id" name="sub_id" required value={picked} onChange={(e) => setPicked(e.target.value)} className={FIELD}>
             <option value="" disabled>{subOptions.length ? "Choose…" : "Nothing is open"}</option>
             {subOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>

@@ -18,6 +18,7 @@ import { LEGAL_POLICY_COMMANDS } from "@/lib/legal-policy-commands";
 import { LEGAL_DISPUTE_COMMANDS } from "@/lib/legal-dispute-commands";
 import { LEGAL_EVIDENCE_REVIEW_COMMANDS } from "@/lib/legal-evidence-review-commands";
 import { LEGAL_SHARE_FILING_COMMANDS } from "@/lib/legal-share-filing-commands";
+import { LEGAL_EVIDENCE_LINK_COMMANDS } from "@/lib/legal-evidence-link-commands";
 
 /** "list" is a comma- or line-separated list, sent as an array of strings. "json" is parsed and sent as the structure it states. */
 export type FieldKind = "text" | "textarea" | "date" | "number" | "select" | "checkbox" | "list" | "json";
@@ -34,6 +35,8 @@ export type Field = {
   group?: string;
   /** A date field the service reads as a timestamp (RFC 3339): sent as midnight UTC of the chosen day. */
   timestamp?: boolean;
+  /** Not sent in the body: it fills the `{name}` of the path (the id of a proposal the route is under). */
+  inPath?: boolean;
 };
 
 export type RegisterKind =
@@ -80,6 +83,8 @@ export type Command = {
   needsSub?: boolean;
   /** The body field that carries the picked item's id (a filing's submission_id), so the form never asks for it twice. */
   subAs?: string;
+  /** The version sent is the picked item's own (a link's link_version), not the open record's. */
+  subVersioned?: boolean;
   /** HTTP method. POST unless the service takes the change as a PUT. */
   method?: "POST" | "PUT";
   /**
@@ -220,7 +225,7 @@ export const COMMANDS: readonly Command[] = [
   { key: "permit_evidence", kind: "permit", title: "Link evidence", description: "A supporting document.", service: "filingTracker", path: "/v1/permits/{id}/evidence", done: "Evidence linked.", fields: [{ name: "document_ref", label: "Document reference", required: true }, { name: "description", label: "Description" }] },
 ];
 
-const ALL_COMMANDS: readonly Command[] = [...COMMANDS, ...LEGAL_OPS_COMMANDS, ...LEGAL_EXTRA_COMMANDS, ...GOVERNANCE_COMMANDS, ...LEGAL_RESOLUTION_COMMANDS, ...SIGNATURE_COMMANDS, ...LEGAL_DIRECTIVE_COMMANDS, ...LEGAL_POLICY_COMMANDS, ...LEGAL_DISPUTE_COMMANDS, ...LEGAL_EVIDENCE_REVIEW_COMMANDS, ...LEGAL_SHARE_FILING_COMMANDS];
+const ALL_COMMANDS: readonly Command[] = [...COMMANDS, ...LEGAL_OPS_COMMANDS, ...LEGAL_EXTRA_COMMANDS, ...GOVERNANCE_COMMANDS, ...LEGAL_RESOLUTION_COMMANDS, ...SIGNATURE_COMMANDS, ...LEGAL_DIRECTIVE_COMMANDS, ...LEGAL_POLICY_COMMANDS, ...LEGAL_DISPUTE_COMMANDS, ...LEGAL_EVIDENCE_REVIEW_COMMANDS, ...LEGAL_SHARE_FILING_COMMANDS, ...LEGAL_EVIDENCE_LINK_COMMANDS];
 
 export const COMMAND_BY_KEY: ReadonlyMap<string, Command> = new Map(ALL_COMMANDS.map((c) => [c.key, c]));
 
@@ -230,8 +235,10 @@ export function commandsFor(kind: RegisterKind, status?: string): Command[] {
 }
 
 /** Fill `{id}` and `{sub}` in a command's path. Both are encoded, so an id cannot carry a path of its own. */
-export function resolvePath(cmd: Command, id: string, sub: string): string {
-  return cmd.path.replace("{id}", encodeURIComponent(id)).replace("{sub}", encodeURIComponent(sub));
+export function resolvePath(cmd: Command, id: string, sub: string, values: Record<string, string> = {}): string {
+  let p = cmd.path.replace("{id}", encodeURIComponent(id)).replace("{sub}", encodeURIComponent(sub));
+  for (const f of cmd.fields) if (f.inPath) p = p.replace(`{${f.name}}`, encodeURIComponent((values[f.name] ?? "").trim()));
+  return p;
 }
 
 export type BodyResult = { ok: true; body: Record<string, unknown> } | { ok: false; message: string };
@@ -265,6 +272,10 @@ export function buildBody(cmd: Command, values: Record<string, string>, entityId
     const raw = (values[f.name] ?? "").trim();
     if (f.kind === "checkbox") {
       put(f, raw === "on");
+      continue;
+    }
+    if (f.inPath) {
+      if (!raw) return { ok: false, message: `${f.label} is required.` };
       continue;
     }
     if (!raw) {

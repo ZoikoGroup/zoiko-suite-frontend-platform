@@ -34,6 +34,8 @@ export type OpsItem = {
   status?: string;
   /** The commands this item can be the target of. Left out, the item is not a target. */
   actionFor?: string[];
+  /** The item's own version, for a command that checks the item and not the open record (an evidence link). */
+  version?: number;
 };
 export type OpsSection = { label: string; items: OpsItem[]; error?: string; subCommand?: string[] };
 export type OpsDetail = {

@@ -133,7 +133,7 @@ function Drawer({ detail, closeHref, entityId, correlationId }: { detail: OpsDet
   const unreadable = new Set<string>();
   for (const sec of detail.sections) {
     for (const key of sec.subCommand ?? []) {
-      subOptions[key] = sec.items.filter((i) => i.actionFor?.includes(key)).map((i) => ({ value: i.id, label: i.title }));
+      subOptions[key] = sec.items.filter((i) => i.actionFor?.includes(key)).map((i) => ({ value: i.id, label: i.title, version: i.version }));
       if (sec.error) unreadable.add(key);
     }
   }

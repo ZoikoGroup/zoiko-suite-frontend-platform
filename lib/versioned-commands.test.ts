@@ -7,9 +7,10 @@ describe("expected_version", () => {
     for (const key of VERSIONED_COMMANDS) {
       const c = COMMAND_BY_KEY.get(key);
       expect(c !== undefined).toBe(true);
-      // The one picked-child command checked against the parent contract's version.
-      const parentChecked = key === "contract_execution_review" || key.startsWith("share_txn_filing_");
-      expect(c!.path.includes("{id}") && (parentChecked || !c!.path.includes("{sub}")) && c!.kind !== "entity").toBe(true);
+      // Commands on a picked child: checked against the parent's version, or (evidence links) the picked link's own, which is sent from the picked item.
+      const parentChecked = key === "contract_execution_review" || key.startsWith("share_txn_filing_") || key.startsWith("evidence_link_");
+      const linkChecked = key.startsWith("evidence_link_");
+      expect((c!.path.includes("{id}") || linkChecked) && (parentChecked || !c!.path.includes("{sub}")) && c!.kind !== "entity").toBe(true);
     }
   });
   it("reads the version of a record, flat or wrapped", () => {
