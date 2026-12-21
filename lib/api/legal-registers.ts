@@ -274,6 +274,48 @@ export type LeadProfile = {
   set_by: string;
   set_at: string;
 };
+export type RenewalScheduleItem = {
+  permit_id: string;
+  title: string;
+  authority: string;
+  jurisdiction_id: string;
+  status: string;
+  expires_on: string;
+  days_to_expiry: number;
+  lead_days: number;
+  /** JURISDICTION_PROFILE, ENTITY_PROFILE or DEFAULT: where the lead time came from. */
+  lead_source: string;
+  notice_from: string;
+  renewal_applied: boolean;
+  renewal_application_ref?: string;
+  /** Always DATE_ONLY: the stored expiry date, not the authority's word. */
+  date_basis?: string;
+};
+export type RenewalSchedule = { schedule: RenewalScheduleItem[]; count: number; authority_verified?: boolean };
+
+export function listPermitRenewalSchedule(identity: Identity, entityId: string): Promise<ApiResult<RenewalSchedule>> {
+  return apiGet("filingTracker", "/v1/permit-renewal-schedule", { identity, query: { legal_entity_id: entityId } });
+}
+
+const LEAD_SOURCE: Record<string, string> = { JURISDICTION_PROFILE: "your setting for this jurisdiction", ENTITY_PROFILE: "your setting for the entity", DEFAULT: "the default, no setting made" };
+
+/** Whether the renewal notice is still ahead, due today, or already past, from the dates the register holds. */
+export function renewalNoticeText(i: Pick<RenewalScheduleItem, "notice_from" | "expires_on" | "days_to_expiry" | "renewal_applied">, today = new Date().toISOString().slice(0, 10)): string {
+  if (i.days_to_expiry < 0) return `expired ${-i.days_to_expiry} days ago`;
+  if (i.renewal_applied) return "renewal applied for";
+  if (i.notice_from < today) return "notice date passed";
+  return i.notice_from === today ? "notice due today" : `notice from ${i.notice_from}`;
+}
+
+export function renewalScheduleLines(i: RenewalScheduleItem): string[] {
+  return [
+    `expires ${i.expires_on}${i.days_to_expiry >= 0 ? ` (${i.days_to_expiry} days)` : ""}`,
+    `notice ${i.lead_days} days ahead, from ${i.notice_from}: ${LEAD_SOURCE[i.lead_source] ?? i.lead_source}`,
+    i.renewal_applied ? `renewal applied for${i.renewal_application_ref ? `, reference ${i.renewal_application_ref} (not verified)` : ""}` : "no renewal application recorded",
+    "date as stored, not verified with the authority",
+  ];
+}
+
 export type LeadProfiles = { profiles: LeadProfile[]; count: number; default_renewal_lead_days?: number };
 
 export function listPermitLeadProfiles(identity: Identity, entityId: string): Promise<ApiResult<LeadProfiles>> {

@@ -19,6 +19,7 @@ import {
 } from "@/components/admin/registers/tables";
 import { CommandPanel } from "@/components/admin/registers/CommandPanel";
 import { LicenceEvaluationsView } from "@/components/admin/registers/LicenceEvaluations";
+import { PermitRenewalScheduleView } from "@/components/admin/registers/PermitRenewalSchedule";
 import { FeedIntakeView, FeedReevaluate, FeedRulesView, RegisterFeedGapsView } from "@/components/admin/registers/RegisterFeedGaps";
 import { versionOf } from "@/lib/versioned-commands";
 import { listFeedIntake, listFeedRules, listRegisterFeedGaps } from "@/lib/api/register-feed";
@@ -52,6 +53,7 @@ import {
   openMatterCount,
   permitsNeedingAttention,
   listLicenceEvaluations,
+  listPermitRenewalSchedule,
 } from "@/lib/api/legal-registers";
 
 export const metadata: Metadata = { title: "Corporate & Legal Registers | Zoiko Suite" };
@@ -136,7 +138,7 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
   // so an ops tab does not pay for the ownership and calendar registers it never draws.
   const onOwnership = tab === "ownership";
   const onCalendar = tab === "calendar";
-  const [cap, owners, boReview, officers, board, matters, ip, permits, overdue, upcoming, matterDl, ipDl, ipFees, conditions, permitLeads, ipLeads, officerLeads, feedGaps, feedRules, feedIntake, licenceEvals] = await Promise.all([
+  const [cap, owners, boReview, officers, board, matters, ip, permits, overdue, upcoming, matterDl, ipDl, ipFees, conditions, permitLeads, ipLeads, officerLeads, feedGaps, feedRules, feedIntake, licenceEvals, renewalSchedule] = await Promise.all([
     onOwnership ? getCapTable(identity, entity) : null,
     onOwnership ? listBeneficialOwners(identity, entity) : null,
     onOwnership ? reviewBeneficialOwners(identity, entity) : null,
@@ -158,6 +160,7 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
     onCalendar ? listFeedRules(identity) : null,
     onCalendar ? listFeedIntake(identity, entity) : null,
     tab === "permits" ? listLicenceEvaluations(identity, entity) : null,
+    onCalendar ? listPermitRenewalSchedule(identity, entity) : null,
   ]);
   const legalCalendar = matterDl && ipDl && ipFees && conditions ? buildLegalCalendar({ matters: matterDl, ip: ipDl, fees: ipFees, conditions, permits, ipAssets: ip, officers, today: new Date().toISOString().slice(0, 10) }) : null;
 
@@ -338,6 +341,12 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
                 <ListChecks className="h-4 w-4" /> Feed rules
               </h3>
               <FeedRulesView rules={feedRules} entityId={entity} correlationId={correlationId} />
+            </div>
+            <div>
+              <h3 className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-navy-950 dark:text-slate-100">
+                <BellRing className="h-4 w-4" /> Permit renewal schedule
+              </h3>
+              <PermitRenewalScheduleView schedule={renewalSchedule} hrefFor={(id) => href(entity, "permits", id)} />
             </div>
             <div>
               <h3 className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-navy-950 dark:text-slate-100">
