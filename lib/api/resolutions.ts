@@ -12,7 +12,8 @@ import type { OpsDetail, OpsItem, OpsSection } from "./legal-ops";
 
 type Rec = Record<string, unknown>;
 const s = (v: unknown): string => (typeof v === "string" ? v : v == null ? "" : String(v));
-const join = (...p: unknown[]): string[] => p.map(s).filter(Boolean);
+// A false or empty part is left out, so `condition && "text"` never prints the word false.
+const join = (...p: unknown[]): string[] => p.filter((x) => x !== false && x !== true).map(s).filter(Boolean);
 const day = (v: unknown): string => s(v).slice(0, 10);
 const arr = (v: unknown): Rec[] => (Array.isArray(v) ? (v as Rec[]) : []);
 const rec = (v: unknown): Rec => (v && typeof v === "object" ? (v as Rec) : {});

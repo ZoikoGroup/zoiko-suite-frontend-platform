@@ -50,6 +50,7 @@ describe("evidence link corrections", () => {
   it("carries the link's version and standing into the drawer item", () => {
     const i = evidenceLinkItem({ evidence_id: "E5", evidence_type: "CONSENT", document_ref: "d1", document_check: "NOT_CHECKED", link_status: "ACTIVE", link_version: 4, recorded_by: "u1" });
     expect(i.version).toBe(4);
+    expect(i.lines).not.toContain("false");
     expect(i.actionFor).toEqual(EVIDENCE_LINK_KEYS);
     const old = evidenceLinkItem({ evidence_id: "E6", evidence_type: "CONSENT", document_ref: "d0", link_status: "SUPERSEDED", link_version: 5, superseded_by_evidence_id: "E7" });
     expect(old.actionFor).toEqual([]);

@@ -430,7 +430,8 @@ export type RecordDetail = {
 
 type Rec = Record<string, unknown>;
 const s = (v: unknown): string => (typeof v === "string" ? v : v == null ? "" : String(v));
-const join = (...p: unknown[]): string[] => p.map(s).filter(Boolean);
+// A false or empty part is left out, so `condition && "text"` never prints the word false.
+const join = (...p: unknown[]): string[] => p.filter((x) => x !== false && x !== true).map(s).filter(Boolean);
 
 async function list(service: "contracts" | "filingTracker" | "obligations", path: string, key: string, identity: Identity): Promise<{ rows: Rec[] } | { error: string }> {
   const r = await apiGet<Rec>(service, path, { identity });
