@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { COMMAND_BY_KEY, buildBody, resolvePath } from "./register-commands";
 import { VERSIONED_COMMANDS, withExpectedVersion } from "./versioned-commands";
 import { describeEvidenceLinkResult, evidenceLinkActions, EVIDENCE_LINK_KEYS } from "./legal-evidence-link-commands";
-import { evidenceLinkItem } from "./api/contract-governance";
+import { evidenceLinkItem, supersessionItem } from "./api/contract-governance";
 
 const get = (k: string) => COMMAND_BY_KEY.get(k)!;
 
@@ -61,5 +61,18 @@ describe("evidence link corrections", () => {
     expect(describeEvidenceLinkResult("evidence_link_supersede", { supersession_id: "S9" })?.message).toContain("S9");
     expect(describeEvidenceLinkResult("evidence_link_supersede", {})).toBeNull();
     expect(describeEvidenceLinkResult("evidence_link_restrict", { supersession_id: "S9" })).toBeNull();
+  });
+
+  it("lists a waiting proposal with the id the approver must enter, and says nothing has changed", () => {
+    const w = supersessionItem({ supersession_id: "lev-1", evidence_id: "E5", status: "PROPOSED", disposition: "SUPERSEDED", prior_document_ref: "d0", proposed_by: "u1", recorded_at: "2026-12-20T10:00:00Z", reason: "wrong file", source: "audit", effective_date: "2026-12-21", successor: { document_ref: "d1" }, successor_document_check: "VERIFIED" });
+    expect(w.id).toBe("lev-1");
+    expect(w.status).toBe("WAITING_FOR_APPROVAL");
+    const text = w.lines.join(" ");
+    expect(text).toContain("proposal id lev-1");
+    expect(text).toContain("the link has not changed until a different person approves");
+    expect(text).not.toContain("false");
+    const done = supersessionItem({ supersession_id: "lev-2", evidence_id: "E6", status: "APPROVED", disposition: "DISPUTED", prior_document_ref: "d2", approved_by: "u2", approved_at: "2026-12-21T09:00:00Z" });
+    expect(done.status).toBe("APPROVED");
+    expect(done.lines.join(" ")).toContain("approved by u2 on 2026-12-21");
   });
 });

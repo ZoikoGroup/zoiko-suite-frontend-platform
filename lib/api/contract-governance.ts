@@ -312,6 +312,16 @@ export function rosterSnapshotItem(r: Rec): OpsItem {
   };
 }
 
+/** A correction proposal as recorded. The id is what the approver must enter. Waiting means nothing about the link has changed yet. */
+export function supersessionItem(r: Rec): OpsItem {
+  const waiting = s(r.status) === "PROPOSED";
+  const succ = (r.successor ?? null) as Rec | null;
+  return {
+    id: s(r.supersession_id), title: `${words(s(r.disposition))}: ${s(r.prior_document_ref)}`, status: waiting ? "WAITING_FOR_APPROVAL" : s(r.status),
+    lines: join(`proposal id ${s(r.supersession_id)} for evidence ${s(r.evidence_id)}`, `proposed by ${s(r.proposed_by)}${r.recorded_at ? ` on ${day(r.recorded_at)}` : ""}`, `reason: ${s(r.reason)}, source: ${s(r.source)}, effective ${s(r.effective_date)}`, succ && `successor ${s(succ.document_ref)} (document check ${s(r.successor_document_check) || "NOT_CHECKED"})`, waiting ? "the link has not changed until a different person approves" : `approved by ${s(r.approved_by)}${r.approved_at ? ` on ${day(r.approved_at)}` : ""}`),
+  };
+}
+
 /** A second-person review as recorded. The id is what the acknowledgement must cite. Nothing here says the registry accepted anything. */
 export function filingReviewItem(r: Rec): OpsItem {
   return {
@@ -324,12 +334,14 @@ async function shareTxnSections(identity: Identity, id: string): Promise<OpsSect
   const filings = await read("corporateActions", `/v1/share-transactions/${enc(id)}/filings`, identity);
   const evidence = await read("corporateActions", `/v1/share-transactions/${enc(id)}/evidence-attachments`, identity);
   const reviews = await read("corporateActions", `/v1/share-transactions/${enc(id)}/acknowledgement-reviews`, identity);
+  const corrections = await read("corporateActions", `/v1/share-transactions/${enc(id)}/evidence-supersessions`, identity);
   return [
     sectionOf("Registry filings (recorded receipts; no registry is connected)", filings, (d) => [
       { id: "standing", title: `Legal effectiveness: ${s(d.legal_effectiveness) || "UNVERIFIED"}`, lines: join(`registry adapter: ${s(d.registry_adapter) || "NOT_CONNECTED"}`, "A registry reference is carried as given and not verified.") },
       ...list(d.filings).map(filingItem),
     ], FILING_KEYS),
     sectionOf("Reviews of the registry\u0027s answer (a review is not an acknowledgement)", reviews, (d) => list(d.reviews).map(filingReviewItem)),
+    sectionOf("Corrections proposed to attached evidence (a second person must approve)", corrections, (d) => list(d.supersessions).map(supersessionItem)),
     sectionOf("Evidence attached", evidence, (d) => list(d.evidence).map(evidenceLinkItem), EVIDENCE_LINK_KEYS),
   ];
 }
