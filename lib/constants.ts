@@ -7,7 +7,6 @@ import {
   ShieldCheck,
   ShoppingCart,
   ClipboardList,
-  Sliders,
   Lock,
   Plug,
   CircleDollarSign,
@@ -374,13 +373,12 @@ export const PRIMARY_NAV = [
   ...DOMAINS.map((d) => ({ label: d.label, href: d.href, icon: d.icon })),
 ];
 
-export const PLATFORM_NAV = [
-  { label: "Service Inputs", href: "/admin/service-inputs", icon: Sliders },
-];
+export type NavItem = { label: string; href: string; icon: LucideIcon };
 
-export const SECONDARY_NAV = [
-  { label: "Service Inputs", href: "/admin/service-inputs", icon: Sliders },
-];
+// Service inputs live on each Blocks 6-10 domain page, not in a page of their own.
+export const PLATFORM_NAV: NavItem[] = [];
+
+export const SECONDARY_NAV: NavItem[] = [];
 
 /**
  * Domains 1 and 2 of the service register (Zoiko-Suite Microservices Domain
@@ -520,7 +518,6 @@ export const NAV_SECTIONS: { title: string; icon: LucideIcon; items: typeof SECO
       // Every domain and service with its owner, port and live readiness
       // (Architecture & Services Control Center design v2.2).
       { label: "Services Control Center", href: "/admin/platform/control-center", icon: Network },
-      { label: "Service Inputs", href: "/admin/service-inputs", icon: Sliders },
     ],
   },
 ];

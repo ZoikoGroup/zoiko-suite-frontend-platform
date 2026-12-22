@@ -17,7 +17,7 @@ export type HealthQuery = {
   domain?: string;
 };
 
-const STATES: readonly DomainState[] = ["operational", "degraded", "unavailable", "unmonitored"];
+const STATES: readonly DomainState[] = ["operational", "degraded", "config-required", "unavailable", "not-deployed", "unmonitored"];
 
 export function queryOf(sp: Record<string, string | string[] | undefined>): HealthQuery {
   const one = (k: string) => {

@@ -189,7 +189,7 @@ export function summarize(domains: RegisterDomain[], services: RegisterService[]
       owners.set(o.name, cur);
     }
   }
-  const monitored = services.filter((s) => s.state !== "unconfigured");
+  const monitored = services.filter((s) => s.state !== "unconfigured" && s.state !== "not-deployed");
   return {
     domains: domains.length,
     services: services.length,

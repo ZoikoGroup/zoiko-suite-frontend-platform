@@ -56,7 +56,9 @@ export function DomainRegistry({ q, domains, selected }: { q: HealthQuery; domai
               ["", "All statuses"],
               ["operational", "Operational"],
               ["degraded", "Degraded"],
+              ["config-required", "Config required"],
               ["unavailable", "Unavailable"],
+              ["not-deployed", "Not deployed"],
               ["unmonitored", "Not monitored"],
             ]}
             selectClassName="h-8 bg-slate-50 text-[12px] font-semibold text-navy-900 dark:bg-slate-800"
@@ -132,7 +134,14 @@ export function DomainRegistry({ q, domains, selected }: { q: HealthQuery; domai
 
 // ── inspector ────────────────────────────────────────────────────────────────
 
-const PROBE_ORDER: Record<Probe["state"], number> = { unreachable: 0, "not-ready": 1, unconfigured: 2, ready: 3 };
+const PROBE_ORDER: Record<Probe["state"], number> = {
+  unreachable: 0,
+  "not-ready": 1,
+  "config-required": 2,
+  ready: 3,
+  "not-deployed": 4,
+  unconfigured: 5,
+};
 
 function ProbeStatus({ p }: { p: Probe }) {
   switch (p.state) {
@@ -157,11 +166,25 @@ function ProbeStatus({ p }: { p: Probe }) {
           Unreachable
         </span>
       );
-    case "unconfigured":
+    case "config-required":
       return (
         <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-amber-600 dark:text-amber-400">
           <CircleAlert className="h-3.5 w-3.5" />
-          Unknown
+          Config required
+        </span>
+      );
+    case "not-deployed":
+      return (
+        <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-slate-500 dark:text-slate-400">
+          <CircleAlert className="h-3.5 w-3.5" />
+          Not deployed
+        </span>
+      );
+    case "unconfigured":
+      return (
+        <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-slate-500 dark:text-slate-400">
+          <CircleAlert className="h-3.5 w-3.5" />
+          Out of scope
         </span>
       );
   }
@@ -171,6 +194,9 @@ function probeCaption(p: Probe): string {
   switch (p.state) {
     case "unconfigured":
       return `${p.service} · no probe address in this console`;
+    case "not-deployed":
+    case "config-required":
+      return `${p.service} · ${p.reason ?? ""}`;
     case "unreachable":
       return `${p.service} · ${p.reason ?? "no answer"}`;
     case "not-ready":
@@ -194,7 +220,7 @@ export function DependencyInspector({ domain }: { domain?: DomainReading }) {
   const tint =
     domain.state === "unavailable"
       ? "border-rose-200 bg-rose-50/50 dark:border-rose-500/30 dark:bg-rose-500/5"
-      : domain.state === "degraded"
+      : domain.state === "degraded" || domain.state === "config-required"
         ? "border-amber-200 bg-amber-50/50 dark:border-amber-500/30 dark:bg-amber-500/5"
         : "border-slate-200 bg-slate-50/60 dark:border-slate-700 dark:bg-slate-800/40";
 
@@ -235,7 +261,7 @@ export function DependencyInspector({ domain }: { domain?: DomainReading }) {
       <p className="mt-5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-500 dark:text-slate-400">
         <span>Service dependencies</span>
         <span className="normal-case tracking-normal">
-          {domain.ready} of {domain.monitored} ready
+          {domain.ready} of {domain.monitored} ready{domain.notDeployed ? ` · ${domain.notDeployed} not deployed` : ""}
         </span>
       </p>
       <ul className="mt-2 min-h-0 flex-1 divide-y divide-slate-100 overflow-y-auto border-t border-slate-100 scrollbar-thin dark:divide-slate-800 dark:border-slate-800">
