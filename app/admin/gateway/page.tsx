@@ -27,6 +27,7 @@ import {
 import { SignInAgain } from "@/components/admin/authorization/kit";
 import { SessionChip } from "@/components/admin/authorization/console/SessionChip";
 import { GatewayVerifyForm } from "@/components/admin/gateway/GatewayVerifyForm";
+import { TrafficRegister } from "@/components/admin/gateway/traffic";
 import { Badge } from "@/components/ui";
 import { formatDateTime } from "@/lib/format";
 import {
@@ -53,6 +54,7 @@ const TABS = [
   { key: "reasons", label: "Denial reasons" },
   { key: "verify", label: "Verify my session" },
   { key: "keys", label: "Signing keys" },
+  { key: "traffic", label: "Live traffic" },
 ] as const;
 
 type TabKey = (typeof TABS)[number]["key"];
@@ -506,6 +508,7 @@ export default async function GatewayPage({
           </div>
         )}
         {tab === "keys" && <KeysRegister health={health} q={q} />}
+        {tab === "traffic" && <TrafficRegister q={q} tenantId={current.identity.tenantId ?? ""} />}
       </RegisterCard>
 
       <ControlsFooter right="gateway-auth-svc · live probes">
