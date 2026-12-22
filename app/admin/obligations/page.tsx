@@ -146,6 +146,11 @@ export default async function ObligationsPage({ searchParams }: { searchParams: 
           {data.entityErrors.map((e) => `${e.name} (${e.error.status === 403 ? "no read grant" : e.error.message})`).join("; ")}.
         </Notice>
       )}
+      {!readError && data.ownedOnly.length > 0 && (
+        <Notice tone="slate">
+          Showing only the obligations you own on {data.ownedOnly.join(", ")}: your grants do not allow reading the whole register there.
+        </Notice>
+      )}
       {data.scopedToSession && !readError && (
         <Notice tone="slate">Showing your session&apos;s legal entity only: the tenant-wide summary needs OBLIGATION_READ at platform scope.</Notice>
       )}

@@ -28,7 +28,9 @@ import {
   EditAttributesForm,
   EndLinkForm,
   LinkControlForm,
+  MoveFilingForm,
   MoveStatusForm,
+  RecordApplicabilityForm,
 } from "@/components/admin/obligations/console/forms";
 import { FILING_TYPES, SUBMISSION_CHANNELS } from "../state";
 
@@ -68,6 +70,23 @@ function Section({ title, children, id }: { title: string; children: ReactNode; 
     </Card>
   );
 }
+
+const APPLICABILITY_TONE: Record<string, "neutral" | "success" | "warning" | "danger" | "info"> = {
+  APPLICABLE: "success",
+  NOT_APPLICABLE: "neutral",
+  UNCERTAIN: "warning",
+  UNASSESSED: "warning",
+};
+
+const FILING_TONE: Record<string, "neutral" | "success" | "warning" | "danger" | "info"> = {
+  SUBMITTED: "info",
+  ACCEPTED: "success",
+  CONFIRMED: "success",
+  REJECTED: "danger",
+  OVERDUE: "danger",
+  DRAFT_READY: "warning",
+  SCHEDULED: "warning",
+};
 
 function Empty({ children }: { children: ReactNode }) {
   return <p className="rounded-lg border border-dashed border-slate-200 px-4 py-6 text-center text-[12.5px] text-slate-500 dark:border-slate-700">{children}</p>;
@@ -145,6 +164,17 @@ export default async function ObligationRecordPage({
     // tenant's first 200 reviews filtered here could leave them out.
     listWorkflows(identity, { workflowType: "OBLIGATION_REVIEW", subjectType: "obligation", subjectId: id, limit: 200 }),
   ]);
+  // The decision in force for the obligation's own pair, read only on its tab.
+  const currentApplicability =
+    tab === "applicability" && jur.ok
+      ? await O.getCurrentApplicability(id, caller, { jurisdictionCode: jur.data.jurisdiction_code, entityRef: o.legal_entity_id })
+      : null;
+  // Each filing's recorded moves, read only when its tab is open.
+  const filingHistory = new Map<string, ApiResult<O.FilingTransition[]>>();
+  if (tab === "filings" && filings.ok) {
+    const reads = await Promise.all(filings.data.map((f) => O.listFilingTransitions(id, f.filing_requirement_id, caller)));
+    filings.data.forEach((f, i) => filingHistory.set(f.filing_requirement_id, reads[i]));
+  }
   const names = new Map<string, string>();
   const people: { value: string; label: string }[] = [];
   if (principals.ok) {
@@ -211,7 +241,9 @@ export default async function ObligationRecordPage({
         ))}
       </nav>
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
+      {/* Right column 28rem (was 22rem): the Status form's trigger and
+          calculation boxes were too narrow to read (hand walkthrough 22 Dec 2026). */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_28rem]">
         <div className="min-w-0 space-y-4">
           {tab === "overview" && (
             <Section title="Stored record">
@@ -264,13 +296,73 @@ export default async function ObligationRecordPage({
               ) : filings.data.length === 0 ? (
                 <Empty>No filing requirement is recorded under this obligation.</Empty>
               ) : (
-                <ul className="divide-y divide-slate-100 text-[13px] dark:divide-slate-800">
-                  {filings.data.map((f) => (
-                    <li key={f.filing_requirement_id} className="flex items-center justify-between py-2">
-                      <span>{f.filing_type.replace(/_/g, " ")} · {f.filing_authority} · {f.submission_channel}</span>
-                      <Badge tone={f.filing_status === "CONFIRMED" || f.filing_status === "ACCEPTED" ? "success" : "neutral"}>{f.filing_status}</Badge>
-                    </li>
-                  ))}
+                <ul className="space-y-3 text-[13px]">
+                  {filings.data.map((f) => {
+                    const targets = O.FILING_NEXT[f.filing_status] ?? [];
+                    const history = filingHistory.get(f.filing_requirement_id);
+                    return (
+                      <li key={f.filing_requirement_id} className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-navy-950 dark:text-slate-100">{f.filing_type.replace(/_/g, " ")} · {f.filing_authority} · {f.submission_channel}</span>
+                          <Badge tone={FILING_TONE[f.filing_status] ?? "neutral"}>{f.filing_status.replace(/_/g, " ")}</Badge>
+                        </div>
+                        <p className="mt-1 text-[12px] text-slate-500">
+                          Recorded {formatDateTime(f.created_at)}
+                          {f.period_key && ` · period ${f.period_key}`}
+                          {f.due_date && ` · due ${fmt(f.due_date)}`}
+                        </p>
+                        {(f.submission_reference || f.confirmation_reference || f.rejection_reason) && (
+                          <dl className="mt-1.5 grid grid-cols-[9rem_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-[12.5px]">
+                            {f.submission_reference && (
+                              <>
+                                <dt className="text-slate-500">Submitted</dt>
+                                <dd className="break-words"><span className="font-mono">{f.submission_reference}</span>{f.submitted_at && ` · ${formatDateTime(f.submitted_at)}`}{f.submitted_by && ` by ${nameOf(f.submitted_by)}`}</dd>
+                              </>
+                            )}
+                            {f.confirmation_reference && (
+                              <>
+                                <dt className="text-slate-500">Confirmed</dt>
+                                <dd className="break-words"><span className="font-mono">{f.confirmation_reference}</span>{f.confirmed_at && ` · ${formatDateTime(f.confirmed_at)}`}</dd>
+                              </>
+                            )}
+                            {f.rejection_reason && (
+                              <>
+                                <dt className="text-slate-500">Rejected because</dt>
+                                <dd className="break-words">{f.rejection_reason}</dd>
+                              </>
+                            )}
+                          </dl>
+                        )}
+                        {!row.archived && targets.length > 0 && f.row_version ? (
+                          <div className="mt-2 border-t border-slate-100 pt-2 dark:border-slate-800">
+                            <MoveFilingForm obligationId={id} entityId={o.legal_entity_id} filingId={f.filing_requirement_id} version={f.row_version} targets={[...targets]} />
+                          </div>
+                        ) : targets.length === 0 ? (
+                          <p className="mt-1 text-[12px] text-slate-500">{f.filing_status.replace(/_/g, " ")} is final: no further move.</p>
+                        ) : null}
+                        <details className="mt-2 text-[12.5px]">
+                          <summary className="cursor-pointer text-slate-600 dark:text-slate-300">
+                            History{history?.ok ? ` (${history.data.length} ${history.data.length === 1 ? "move" : "moves"})` : ""}
+                          </summary>
+                          {!history ? null : !history.ok ? (
+                            <Unread what="The history" message={history.error.message} />
+                          ) : history.data.length === 0 ? (
+                            <p className="mt-1 text-slate-500">No move recorded yet: created {f.filing_status.replace(/_/g, " ")}.</p>
+                          ) : (
+                            <ol className="mt-1 space-y-1">
+                              {history.data.map((t) => (
+                                <li key={t.transition_id}>
+                                  {t.from_status.replace(/_/g, " ")} → <span className="font-medium">{t.to_status.replace(/_/g, " ")}</span>
+                                  {" · "}{formatDateTime(t.created_at)} by {nameOf(t.actor_principal_id)}
+                                  {t.reason && <span className="text-slate-500">: {t.reason}</span>}
+                                </li>
+                              ))}
+                            </ol>
+                          )}
+                        </details>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
               {!row.archived && (
@@ -283,19 +375,64 @@ export default async function ObligationRecordPage({
 
           {tab === "applicability" && (
             <Section title="Applicability decisions">
+              {currentApplicability && (
+                <div className="mb-4 rounded-lg border border-slate-200 p-3 text-[13px] dark:border-slate-700" data-testid="ob-applicability-current">
+                  {!currentApplicability.ok ? (
+                    <Unread what="The decision in force" message={currentApplicability.error.message} />
+                  ) : (
+                    <>
+                      <p className="flex flex-wrap items-center gap-2">
+                        <span className="text-slate-500">In force now for {currentApplicability.data.jurisdiction_code} · {row.entityName}:</span>
+                        <Badge tone={APPLICABILITY_TONE[currentApplicability.data.status] ?? "neutral"}>
+                          {currentApplicability.data.status === "UNASSESSED" ? "Not yet decided" : currentApplicability.data.status.replace(/_/g, " ")}
+                        </Badge>
+                      </p>
+                      {currentApplicability.data.decision ? (
+                        <p className="mt-1 text-[12.5px] text-slate-600 dark:text-slate-400">
+                          Rule {currentApplicability.data.decision.source_rule_ref}
+                          {currentApplicability.data.decision.source_rule_version && ` v${currentApplicability.data.decision.source_rule_version}`}
+                          {currentApplicability.data.decision.effective_from && ` · from ${fmt(currentApplicability.data.decision.effective_from)}`}
+                          {currentApplicability.data.decision.effective_to && ` until ${fmt(currentApplicability.data.decision.effective_to)}`}
+                          {" · decided by "}
+                          {currentApplicability.data.decision.decided_by_principal_id ? nameOf(currentApplicability.data.decision.decided_by_principal_id) : currentApplicability.data.decision.decided_by_system}
+                          {currentApplicability.data.decision.confidence != null && ` · confidence ${Math.round(currentApplicability.data.decision.confidence * 100)}%`}
+                          {currentApplicability.data.decision.review_required && " · needs review"}
+                          {currentApplicability.data.decision.uncertainty_notes && ` · ${currentApplicability.data.decision.uncertainty_notes}`}
+                        </p>
+                      ) : (
+                        <p className="mt-1 text-[12.5px] text-slate-500">No decision has been recorded for this jurisdiction and entity, so applicability has not been assessed.</p>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
               {!applicability.ok ? (
                 <Unread what="The decisions" message={applicability.error.message} />
               ) : applicability.data.length === 0 ? (
-                <Empty>No applicability decision is recorded: the obligation is treated as applicable as raised.</Empty>
+                <Empty>No applicability decision is recorded yet.</Empty>
               ) : (
                 <ul className="divide-y divide-slate-100 text-[13px] dark:divide-slate-800">
                   {applicability.data.map((d) => (
                     <li key={d.applicability_decision_id} className="py-2">
-                      <Badge tone={d.decision === "APPLICABLE" ? "success" : d.decision === "NOT_APPLICABLE" ? "neutral" : "warning"}>{d.decision}</Badge>{" "}
-                      {d.jurisdiction_code} · {d.entity_ref === o.legal_entity_id ? row.entityName : d.entity_ref} · {d.decided_by_principal_id ? nameOf(d.decided_by_principal_id) : d.decided_by_system} · {formatDateTime(d.created_at)}
+                      <Badge tone={APPLICABILITY_TONE[d.decision] ?? "neutral"}>{d.decision.replace(/_/g, " ")}</Badge>{" "}
+                      {d.jurisdiction_code} · {d.entity_ref === o.legal_entity_id ? row.entityName : d.entity_ref}
+                      {d.source_rule_ref && ` · rule ${d.source_rule_ref}${d.source_rule_version ? ` v${d.source_rule_version}` : ""}`}
+                      {d.effective_from && ` · from ${fmt(d.effective_from)}`}
+                      {" · "}{d.decided_by_principal_id ? nameOf(d.decided_by_principal_id) : d.decided_by_system} · recorded {formatDateTime(d.created_at)}
                     </li>
                   ))}
                 </ul>
+              )}
+              {!row.archived && jur.ok && (
+                <div className="mt-4 border-t border-slate-100 pt-4 dark:border-slate-800">
+                  <RecordApplicabilityForm
+                    obligationId={id}
+                    entityId={o.legal_entity_id}
+                    jurisdictionCode={jur.data.jurisdiction_code}
+                    defaultRuleRef={o.obligation_source_id}
+                    today={new Date().toISOString().slice(0, 10)}
+                  />
+                </div>
               )}
             </Section>
           )}
@@ -378,22 +515,30 @@ export default async function ObligationRecordPage({
           <Section title="Status">
             <MoveStatusForm obligationId={id} entityId={o.legal_entity_id} lifecycle={lifecycle} current={o.obligation_status} targets={targets} />
           </Section>
-          {!row.archived &&
-            (pendingReview ? (
-              // One review at a time, as on the console's card.
-              <span
-                className="flex h-11 items-center justify-center gap-1.5 rounded-lg bg-amber-50 text-[14px] font-medium text-amber-800 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/30"
-                title={`Requested ${pendingReview.started_at ? fmt(pendingReview.started_at) : ""} · ${pendingReview.workflow_instance_id}`}
-                data-testid="ob-review-pending"
-              >
-                <Clock3 className="h-4 w-4" aria-hidden />
-                Review pending
-              </span>
-            ) : (
-              <Link href={`/admin/obligations?id=${id}&pane=review`} className="flex h-11 items-center justify-center rounded-lg bg-gold-500 text-[14px] font-medium text-white shadow-sm hover:bg-gold-600">
-                Request Review
-              </Link>
-            ))}
+          {/* Its own section: right under Status, the bare gold link was
+              taken for the status form's submit (hand walkthrough 22 Dec 2026). */}
+          {!row.archived && (
+            <Section title="Review">
+              {pendingReview ? (
+                // One review at a time, as on the console's card.
+                <span
+                  className="flex h-11 items-center justify-center gap-1.5 rounded-lg bg-amber-50 text-[14px] font-medium text-amber-800 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/30"
+                  title={`Requested ${pendingReview.started_at ? fmt(pendingReview.started_at) : ""} · ${pendingReview.workflow_instance_id}`}
+                  data-testid="ob-review-pending"
+                >
+                  <Clock3 className="h-4 w-4" aria-hidden />
+                  Review pending
+                </span>
+              ) : (
+                <>
+                  <p className="mb-3 text-[13px] text-slate-500">Ask someone else to review this obligation. The request opens in the Obligations Console.</p>
+                  <Link href={`/admin/obligations?id=${id}&pane=review`} className="flex h-11 items-center justify-center rounded-lg bg-gold-500 text-[14px] font-medium text-white shadow-sm hover:bg-gold-600">
+                    Request Review
+                  </Link>
+                </>
+              )}
+            </Section>
+          )}
         </div>
       </div>
     </div>

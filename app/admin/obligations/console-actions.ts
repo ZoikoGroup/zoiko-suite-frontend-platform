@@ -316,3 +316,78 @@ export async function addFiling(_prev: CommandState, fd: FormData): Promise<Comm
     return { status: "done", obligationId, message: `Filing requirement ${what} recorded (${f.filing_status}).` };
   });
 }
+
+/**
+ * Record an applicability decision for the obligation's own jurisdiction and
+ * entity. The signed-in person is the decider; dates are calendar days, the
+ * decision taking effect at the start of the day (UTC).
+ */
+export async function recordApplicabilityAction(_prev: CommandState, fd: FormData): Promise<CommandState> {
+  return run(async (identity) => {
+    const obligationId = need(fd, "obligation_id", "The obligation");
+    const entity = need(fd, "legal_entity_id", "The legal entity");
+    const decision = need(fd, "decision", "The decision");
+    const from = need(fd, "effective_from", "The effective date");
+    const to = opt(fd, "effective_to");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || (to && !/^\d{4}-\d{2}-\d{2}$/.test(to))) throw new FormProblem("Dates must be calendar dates.");
+    if (to && to <= from) throw new FormProblem("The end date must be after the effective date.");
+    const confidenceRaw = opt(fd, "confidence");
+    const confidence = confidenceRaw === undefined ? undefined : Number(confidenceRaw) / 100;
+    if (confidence !== undefined && (!Number.isFinite(confidence) || confidence < 0 || confidence > 1)) throw new FormProblem("Confidence is a percentage from 0 to 100.");
+    const notes = opt(fd, "uncertainty_notes");
+    if (decision === "UNCERTAIN" && !notes) throw new FormProblem("Say what makes the answer uncertain.");
+    const r = await O.recordApplicability({
+      obligationId,
+      principalId: identity.principalId,
+      jurisdictionCode: need(fd, "jurisdiction_code", "The jurisdiction"),
+      entityRef: entity,
+      decision,
+      sourceRuleRef: need(fd, "source_rule_ref", "The rule the decision rests on"),
+      sourceRuleVersion: need(fd, "source_rule_version", "The rule version"),
+      effectiveFrom: `${from}T00:00:00Z`,
+      effectiveTo: to ? `${to}T00:00:00Z` : undefined,
+      confidence,
+      uncertaintyNotes: notes,
+      reviewRequired: fd.get("review_required") === "on",
+      identity: { ...identity, legalEntityId: entity },
+      idempotencyKey: opt(fd, "draft_key"),
+    });
+    if (!r.ok) return fail(r.error, "obligations-svc did not record the decision");
+    if (r.status === 200) return { status: "unchanged", obligationId, message: "This decision was already recorded; nothing new was written." };
+    return { status: "done", obligationId, message: `Recorded: ${r.data.decision.replace(/_/g, " ")} from ${from}.` };
+  });
+}
+
+/**
+ * Move a filing requirement along its lifecycle: submit (with the submission
+ * reference), confirm (with the authority's confirmation reference), or any
+ * other allowed move (a rejection or withdrawal says why). Sent with the
+ * row_version the page read, so a move on a filing someone changed meanwhile
+ * is refused instead of applied to the wrong state.
+ */
+export async function moveFilingAction(_prev: CommandState, fd: FormData): Promise<CommandState> {
+  return run(async (identity) => {
+    const obligationId = need(fd, "obligation_id", "The obligation");
+    const entity = need(fd, "legal_entity_id", "The legal entity");
+    const filingId = need(fd, "filing_requirement_id", "The filing requirement");
+    const target = need(fd, "target", "The new filing status");
+    const version = Number(need(fd, "row_version", "The filing's version"));
+    if (!Number.isInteger(version) || version < 1) throw new FormProblem("Reload the page: the filing's version is missing.");
+    const text = opt(fd, "text");
+    if ((target === "SUBMITTED" || target === "CONFIRMED" || target === "REJECTED" || target === "WITHDRAWN") && !text) {
+      throw new FormProblem(
+        target === "SUBMITTED" ? "Enter the submission reference the authority gave."
+          : target === "CONFIRMED" ? "Enter the authority's confirmation reference."
+          : "Say why the filing is " + (target === "REJECTED" ? "rejected." : "withdrawn."),
+      );
+    }
+    const r = await O.moveFiling({ obligationId, filingId, target, version, text, identity: { ...identity, legalEntityId: entity } });
+    if (!r.ok && (r.error.status === 412 || r.error.message.includes("version_mismatch"))) {
+      return { status: "refused", message: "Someone moved this filing since you opened the page, so nothing was changed. Reload and make the move again." };
+    }
+    if (!r.ok) return fail(r.error, "obligations-svc did not move the filing");
+    const f = r.data;
+    const what = `${f.filing_type.replace(/_/g, " ")} · ${f.filing_authority} · ${f.submission_channel}`;
+    return { status: "done", obligationId, message: `${what} is now ${f.filing_status.replace(/_/g, " ")}.` };
+  });
+}

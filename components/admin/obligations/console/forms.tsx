@@ -18,7 +18,9 @@ import {
   editAttributes,
   endLinkAction,
   linkControlAction,
+  moveFilingAction,
   moveStatus,
+  recordApplicabilityAction,
   requestReview,
 } from "@/app/admin/obligations/console-actions";
 import { IDLE, type CommandState } from "@/app/admin/obligations/console-state";
@@ -490,7 +492,15 @@ export function MoveStatusForm({
   targets: string[];
 }) {
   const [state, action, pending] = useActionState<CommandState, FormData>(moveStatus, IDLE);
-  const [target, setTarget] = useState(targets[0] ?? "");
+  const [picked, setPicked] = useState(targets[0] ?? "");
+  // After a move the page re-renders with the new status's targets but this
+  // form keeps its state, so the last pick (e.g. VALIDATE) may no longer be
+  // offered. The select then shows its first option while the extra fields
+  // followed the stale pick: after Validate it showed ACTIVE without the
+  // trigger and calculation boxes (hand walkthrough 22 Dec 2026). Fall back to
+  // what the select shows.
+  const target = targets.includes(picked) ? picked : (targets[0] ?? "");
+  const moveLabel = target === "VALIDATE" ? "Validate candidate" : `Move to ${target.replace(/_/g, " ")}`;
   // A final status still renders this form, so the answer to the move that
   // made it final stays on screen after the page re-renders.
   if (targets.length === 0) {
@@ -509,12 +519,14 @@ export function MoveStatusForm({
       <input type="hidden" name="current" value={current} />
       <div>
         <label htmlFor="mv_target" className={LABEL}>Move to</label>
-        <select id="mv_target" name="target" value={target} onChange={(e) => setTarget(e.target.value)} className={FIELD}>
+        <select id="mv_target" name="target" value={target} onChange={(e) => setPicked(e.target.value)} className={FIELD}>
           {targets.map((t) => <option key={t} value={t}>{t === "VALIDATE" ? "Validate (CANDIDATE → PLANNED)" : t.replace(/_/g, " ")}</option>)}
         </select>
       </div>
+      {/* One box per row: this form sits in the record's side column, where two
+          side by side were too narrow to read (hand walkthrough 22 Dec 2026). */}
       {lifecycle === "EXTENDED" && target === "ACTIVE" && (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3">
           <input name="trigger_description" required placeholder="What started the clock (e.g. year end 31 March)" aria-label="Trigger" className={FIELD} />
           <input name="calculation_method" required placeholder="How the due date was derived" aria-label="Calculation method" className={FIELD} />
         </div>
@@ -523,7 +535,7 @@ export function MoveStatusForm({
         <input name="fulfillment_evidence_ref" required placeholder="Evidence reference (filing receipt, document id…)" aria-label="Evidence" className={FIELD} />
       )}
       {lifecycle === "EXTENDED" && target === "WAIVED" && (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3">
           <input name="waiver_authority_reference" required placeholder="Approval reference" aria-label="Authority" className={FIELD} />
           <input name="waiver_reason_code" required placeholder="Reason code" aria-label="Reason code" className={FIELD} />
         </div>
@@ -540,7 +552,141 @@ export function MoveStatusForm({
       {lifecycle === "EXTENDED" && target === "SUPERSEDED" && (
         <input name="superseded_by_obligation_id" required placeholder="Obligation id of the successor that replaces this one" aria-label="Successor obligation" className={FIELD} />
       )}
-      <Button type="submit" size="sm" loading={pending} disabled={!target}>Move status</Button>
+      {/* Names the move, full width: the gold Request Review link below was
+          taken for this form's submit (hand walkthrough 22 Dec 2026). */}
+      <Button type="submit" size="sm" loading={pending} disabled={!target} className="w-full">{moveLabel}</Button>
+      <Outcome state={state} />
+    </form>
+  );
+}
+
+/**
+ * Record an applicability decision for the obligation's own jurisdiction and
+ * entity. The person signed in is the decider (the service refuses anyone
+ * else); UNCERTAIN asks what makes it uncertain.
+ */
+export function RecordApplicabilityForm({
+  obligationId,
+  entityId,
+  jurisdictionCode,
+  defaultRuleRef,
+  today,
+}: {
+  obligationId: string;
+  entityId: string;
+  jurisdictionCode: string;
+  defaultRuleRef: string;
+  today: string;
+}) {
+  const [state, action, pending] = useActionState<CommandState, FormData>(recordApplicabilityAction, IDLE);
+  const draftKey = useDraftKey(state);
+  const [decision, setDecision] = useState("APPLICABLE");
+  return (
+    <form action={action} className="space-y-3">
+      <input type="hidden" name="obligation_id" value={obligationId} />
+      <input type="hidden" name="legal_entity_id" value={entityId} />
+      <input type="hidden" name="jurisdiction_code" value={jurisdictionCode} />
+      <input type="hidden" name="draft_key" value={draftKey} />
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div>
+          <label htmlFor="ap_decision" className={LABEL}>Decision</label>
+          <select id="ap_decision" name="decision" value={decision} onChange={(e) => setDecision(e.target.value)} className={FIELD}>
+            <option value="APPLICABLE">Applicable</option>
+            <option value="NOT_APPLICABLE">Not applicable</option>
+            <option value="UNCERTAIN">Uncertain</option>
+          </select>
+        </div>
+        <div>
+          <label htmlFor="ap_rule" className={LABEL}>Rule it rests on</label>
+          <input id="ap_rule" name="source_rule_ref" required maxLength={200} defaultValue={defaultRuleRef} placeholder="e.g. HMRC-VAT-MTD" className={FIELD} />
+        </div>
+        <div>
+          <label htmlFor="ap_version" className={LABEL}>Rule version</label>
+          <input id="ap_version" name="source_rule_version" required maxLength={64} placeholder="e.g. 1 or 2026-04" className={FIELD} />
+        </div>
+        <div>
+          <label htmlFor="ap_from" className={LABEL}>In force from</label>
+          <input id="ap_from" name="effective_from" type="date" required defaultValue={today} className={FIELD} />
+        </div>
+        <div>
+          <label htmlFor="ap_to" className={LABEL}>Until <span className={OPTIONAL}>(optional)</span></label>
+          <input id="ap_to" name="effective_to" type="date" className={FIELD} />
+        </div>
+        <div>
+          <label htmlFor="ap_conf" className={LABEL}>Confidence % <span className={OPTIONAL}>(optional)</span></label>
+          <input id="ap_conf" name="confidence" type="number" min={0} max={100} step={1} placeholder="0–100" className={FIELD} />
+        </div>
+      </div>
+      {decision === "UNCERTAIN" && (
+        <div>
+          <label htmlFor="ap_notes" className={LABEL}>What makes it uncertain</label>
+          <input id="ap_notes" name="uncertainty_notes" required maxLength={1000} placeholder="e.g. turnover is close to the registration threshold" className={FIELD} />
+        </div>
+      )}
+      <label className="flex items-center gap-2 text-[13px] text-slate-700 dark:text-slate-300">
+        <input type="checkbox" name="review_required" /> Needs a second person&apos;s review
+      </label>
+      <p className={HINT}>Recorded as your decision. A new decision replaces the one in force from its date; earlier ones stay in the history.</p>
+      <Button type="submit" size="sm" loading={pending}>Record decision</Button>
+      <Outcome state={state} />
+    </form>
+  );
+}
+
+/** What the one text box of a filing move asks for, by target status (none: no box). */
+const FILING_TEXT: Record<string, { label: string; placeholder: string }> = {
+  SUBMITTED: { label: "Submission reference", placeholder: "Reference the authority gave on submission (e.g. MTD receipt id)" },
+  CONFIRMED: { label: "Confirmation reference", placeholder: "The authority's confirmation reference" },
+  REJECTED: { label: "Why it was rejected", placeholder: "What the authority rejected and why" },
+  WITHDRAWN: { label: "Why it is withdrawn", placeholder: "Why this filing is no longer made" },
+};
+
+/**
+ * Move one filing requirement: the next statuses obligations-svc allows from
+ * the current one, with the reference or reason that move must record. The
+ * row_version travels with it, so a stale page is refused, not applied.
+ */
+export function MoveFilingForm({
+  obligationId,
+  entityId,
+  filingId,
+  version,
+  targets,
+}: {
+  obligationId: string;
+  entityId: string;
+  filingId: string;
+  version: number;
+  targets: string[];
+}) {
+  const [state, action, pending] = useActionState<CommandState, FormData>(moveFilingAction, IDLE);
+  const [picked, setPicked] = useState(targets[0] ?? "");
+  // After a move the page re-renders with the new status's targets: fall back
+  // to what the select shows (the same rule as the obligation's Status form).
+  const target = targets.includes(picked) ? picked : (targets[0] ?? "");
+  const ask = FILING_TEXT[target];
+  if (targets.length === 0) return <Outcome state={state} />;
+  return (
+    <form action={action} className="space-y-2">
+      <input type="hidden" name="obligation_id" value={obligationId} />
+      <input type="hidden" name="legal_entity_id" value={entityId} />
+      <input type="hidden" name="filing_requirement_id" value={filingId} />
+      <input type="hidden" name="row_version" value={version} />
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="min-w-[11rem]">
+          <label htmlFor={`fm_${filingId}`} className={LABEL}>Move to</label>
+          <select id={`fm_${filingId}`} name="target" value={target} onChange={(e) => setPicked(e.target.value)} className={FIELD}>
+            {targets.map((t) => <option key={t} value={t}>{t.replace(/_/g, " ")}</option>)}
+          </select>
+        </div>
+        {ask && (
+          <div className="min-w-[16rem] flex-1">
+            <label htmlFor={`ft_${filingId}`} className={LABEL}>{ask.label}</label>
+            <input id={`ft_${filingId}`} name="text" required maxLength={500} placeholder={ask.placeholder} className={FIELD} />
+          </div>
+        )}
+        <Button type="submit" size="sm" loading={pending} disabled={!target}>{`Move to ${target.replace(/_/g, " ")}`}</Button>
+      </div>
       <Outcome state={state} />
     </form>
   );

@@ -42,9 +42,11 @@
 // obligation's own legal entity, and fail closed. There was no authorization of
 // any kind before: every write succeeded for any caller the gateway admitted.
 //
-// One thing this service still does NOT have, which the page must not imply:
-// there is no endpoint that advances filing_status. Every filing requirement is
-// created PENDING and stays PENDING. Create and read are the whole surface.
+// Filing requirements move through their own lifecycle (FILING_NEXT below):
+// SUBMITTED only through …/submit (records the submission reference),
+// CONFIRMED only through …/confirm (records the authority's confirmation
+// reference), every other move through …/status, where REJECTED and WITHDRAWN
+// must say why. Each move names the row_version it was read at (If-Match).
 
 import { apiGet, apiPatch, apiPost, type ApiResult, type ApiWriteResult, type Identity } from "./client";
 
@@ -93,10 +95,49 @@ export type FilingRequirement = {
   filing_type: string;
   filing_authority: string;
   submission_channel: string;
-  /** Always "PENDING" in practice — nothing in this service advances it. */
+  /** Moves along FILING_NEXT; created PENDING. */
   filing_status: string;
   created_at: string;
+  updated_at?: string;
   row_version?: number;
+  period_key?: string | null;
+  due_date?: string | null;
+  submission_reference?: string | null;
+  submitted_at?: string | null;
+  submitted_by?: string | null;
+  confirmation_reference?: string | null;
+  confirmed_at?: string | null;
+  rejection_reason?: string | null;
+  notes?: string | null;
+};
+
+/**
+ * The filing lifecycle exactly as obligations-svc enforces it
+ * (domain.FilingStatuses). CONFIRMED and WITHDRAWN are final.
+ */
+export const FILING_NEXT: Record<string, readonly string[]> = {
+  PENDING: ["IN_PREPARATION", "SUBMITTED", "SCHEDULED", "WITHDRAWN"],
+  IN_PREPARATION: ["SUBMITTED", "SCHEDULED", "WITHDRAWN"],
+  SCHEDULED: ["DRAFT_READY", "SUBMITTED", "OVERDUE", "WITHDRAWN"],
+  DRAFT_READY: ["SUBMITTED", "OVERDUE", "WITHDRAWN"],
+  OVERDUE: ["DRAFT_READY", "SUBMITTED", "WITHDRAWN"],
+  SUBMITTED: ["ACCEPTED", "REJECTED", "CONFIRMED"],
+  REJECTED: ["IN_PREPARATION", "SUBMITTED", "WITHDRAWN"],
+  ACCEPTED: ["CONFIRMED"],
+  CONFIRMED: [],
+  WITHDRAWN: [],
+};
+
+/** One recorded move of a filing requirement (GET …/transitions). */
+export type FilingTransition = {
+  transition_id: string;
+  filing_requirement_id: string;
+  from_status: string;
+  to_status: string;
+  reason?: string | null;
+  actor_principal_id: string;
+  correlation_id: string;
+  created_at: string;
 };
 
 /**
@@ -169,15 +210,6 @@ export type ApplicabilityDecision = {
   reason: string;
   checked_at: string;
   checked_by_principal_id: string;
-};
-
-/** Current applicability state for an obligation. */
-export type CurrentApplicability = {
-  obligation_id: string;
-  applicable: boolean;
-  last_checked_at: string | null;
-  last_checked_by: string | null;
-  next_check_due: string | null;
 };
 
 /** Obligation definition from the registry. */
@@ -430,6 +462,44 @@ export async function addFilingRequirement(input: {
   );
 }
 
+const filingPath = (obligationId: string, filingId: string) =>
+  `/v1/obligations/${encodeURIComponent(obligationId)}/filing-requirements/${encodeURIComponent(filingId)}`;
+
+/** One filing requirement as stored now (its ETag is the row_version). */
+export async function getFilingRequirement(obligationId: string, filingId: string, identity: Identity): Promise<ApiResult<FilingRequirement>> {
+  return apiGet<FilingRequirement>("obligations", filingPath(obligationId, filingId), { identity });
+}
+
+/** Every recorded move of one filing requirement, oldest first. */
+export async function listFilingTransitions(obligationId: string, filingId: string, identity: Identity): Promise<ApiResult<FilingTransition[]>> {
+  const r = await apiGet<FilingTransition[]>("obligations", `${filingPath(obligationId, filingId)}/transitions`, { identity });
+  if (!r.ok) return r;
+  if (!Array.isArray(r.data)) return { ok: false, error: { kind: "malformed", message: "obligations returned a non-array filing history" } };
+  return { ok: true, data: r.data };
+}
+
+/**
+ * Move a filing requirement. SUBMITTED goes through …/submit with the
+ * submission reference, CONFIRMED through …/confirm with the confirmation
+ * reference, everything else through …/status (REJECTED and WITHDRAWN with a
+ * reason). `version` is the row_version the caller read: a stale one is 409.
+ */
+export async function moveFiling(input: {
+  obligationId: string;
+  filingId: string;
+  target: string;
+  version: number;
+  /** Submission reference (SUBMITTED), confirmation reference (CONFIRMED) or reason (REJECTED, WITHDRAWN). */
+  text?: string;
+  identity: Identity;
+}): Promise<ApiWriteResult<FilingRequirement>> {
+  const base = filingPath(input.obligationId, input.filingId);
+  const options = { identity: input.identity, ifMatch: `"${input.version}"` };
+  if (input.target === "SUBMITTED") return apiPost<FilingRequirement>("obligations", `${base}/submit`, { submission_reference: input.text ?? "" }, options);
+  if (input.target === "CONFIRMED") return apiPost<FilingRequirement>("obligations", `${base}/confirm`, { confirmation_reference: input.text ?? "" }, options);
+  return apiPost<FilingRequirement>("obligations", `${base}/status`, { filing_status: input.target, ...(input.text ? { reason: input.text } : {}) }, options);
+}
+
 // ── Deadline clocks (WFC-05) ─────────────────────────────────────────────────
 //
 // The wire shape of obligations-svc's clocks since migration 000016. A clock's
@@ -642,8 +712,73 @@ export type ApplicabilityRecord = {
   decided_by_principal_id?: string | null;
   decided_by_system?: string | null;
   review_required?: boolean;
+  source_rule_version?: string;
+  uncertainty_notes?: string | null;
+  created_by_principal_id?: string;
   created_at: string;
 };
+
+/** The answer in force for one (jurisdiction, entity) pair; UNASSESSED when nothing was ever decided. */
+export type CurrentApplicability = {
+  obligation_id: string;
+  jurisdiction_code: string;
+  entity_ref: string;
+  status: "UNASSESSED" | "APPLICABLE" | "NOT_APPLICABLE" | "UNCERTAIN" | string;
+  decision?: ApplicabilityRecord | null;
+};
+
+export async function getCurrentApplicability(
+  obligationId: string,
+  identity: Identity,
+  scope: { jurisdictionCode: string; entityRef: string },
+): Promise<ApiResult<CurrentApplicability>> {
+  return apiGet<CurrentApplicability>("obligations", `/v1/obligations/${encodeURIComponent(obligationId)}/applicability`, {
+    identity,
+    query: { jurisdiction_code: scope.jurisdictionCode, entity_ref: scope.entityRef },
+  });
+}
+
+/**
+ * Record an applicability decision (append-only: a new one supersedes the one
+ * in force from its effective_from). The caller is both recorder and decider:
+ * obligations-svc refuses a decision attributed to anyone else.
+ */
+export async function recordApplicability(input: {
+  obligationId: string;
+  principalId: string;
+  jurisdictionCode: string;
+  entityRef: string;
+  decision: string;
+  sourceRuleRef: string;
+  sourceRuleVersion: string;
+  effectiveFrom: string;
+  effectiveTo?: string;
+  confidence?: number;
+  uncertaintyNotes?: string;
+  reviewRequired?: boolean;
+  identity: Identity;
+  idempotencyKey?: string;
+}): Promise<ApiWriteResult<ApplicabilityRecord>> {
+  return apiPost<ApplicabilityRecord>(
+    "obligations",
+    `/v1/obligations/${encodeURIComponent(input.obligationId)}/applicability-decisions`,
+    {
+      jurisdiction_code: input.jurisdictionCode,
+      entity_ref: input.entityRef,
+      decision: input.decision,
+      source_rule_ref: input.sourceRuleRef,
+      source_rule_version: input.sourceRuleVersion,
+      effective_from: input.effectiveFrom,
+      ...(input.effectiveTo ? { effective_to: input.effectiveTo } : {}),
+      ...(input.confidence !== undefined ? { confidence: input.confidence } : {}),
+      ...(input.uncertaintyNotes ? { uncertainty_notes: input.uncertaintyNotes } : {}),
+      ...(input.reviewRequired ? { review_required: true } : {}),
+      decided_by_principal_id: input.principalId,
+      created_by_principal_id: input.principalId,
+    },
+    { identity: input.identity, idempotencyKey: input.idempotencyKey },
+  );
+}
 
 /**
  * The applicability decisions for one (jurisdiction, entity) pair of an
@@ -704,6 +839,8 @@ export async function listAllObligations(
   legalEntityId: string,
   identity: Identity,
   cap = 2000,
+  /** Only this owner's rows: obligations-svc lets an owner list their own without a read grant. */
+  ownerPrincipalId?: string,
 ): Promise<ApiResult<{ obligations: Obligation[]; truncated: boolean }>> {
   const obligations: Obligation[] = [];
   let cursor: string | undefined;
@@ -711,7 +848,7 @@ export async function listAllObligations(
     let headers: Headers | undefined;
     const r = await apiGet<Obligation[]>("obligations", "/v1/obligations", {
       identity,
-      query: { legal_entity_id: legalEntityId, limit: 200, cursor },
+      query: { legal_entity_id: legalEntityId, owner_principal_id: ownerPrincipalId, limit: 200, cursor },
       onHeaders: (h) => {
         headers = h;
       },
