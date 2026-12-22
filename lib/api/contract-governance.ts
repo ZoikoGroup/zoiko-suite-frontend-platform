@@ -312,14 +312,24 @@ export function rosterSnapshotItem(r: Rec): OpsItem {
   };
 }
 
+/** A second-person review as recorded. The id is what the acknowledgement must cite. Nothing here says the registry accepted anything. */
+export function filingReviewItem(r: Rec): OpsItem {
+  return {
+    id: s(r.review_id), title: `Review of submission ${s(r.submission_id)}`, status: s(r.document_check) || "NOT_CHECKED",
+    lines: join(`review id ${s(r.review_id)}`, `reviewed by ${s(r.reviewed_by)}${r.recorded_at ? ` on ${day(r.recorded_at)}` : ""}`, `authority reference ${s(r.authority_reference)}, scope ${s(r.scope)}`, r.received_at && `answer received ${s(r.received_at)}`, `source ${s(r.source_artifact_ref)}, document check ${s(r.document_check) || "NOT_CHECKED"}`, r.document_hash && `digest ${s(r.document_hash)}`),
+  };
+}
+
 async function shareTxnSections(identity: Identity, id: string): Promise<OpsSection[]> {
   const filings = await read("corporateActions", `/v1/share-transactions/${enc(id)}/filings`, identity);
   const evidence = await read("corporateActions", `/v1/share-transactions/${enc(id)}/evidence-attachments`, identity);
+  const reviews = await read("corporateActions", `/v1/share-transactions/${enc(id)}/acknowledgement-reviews`, identity);
   return [
     sectionOf("Registry filings (recorded receipts; no registry is connected)", filings, (d) => [
       { id: "standing", title: `Legal effectiveness: ${s(d.legal_effectiveness) || "UNVERIFIED"}`, lines: join(`registry adapter: ${s(d.registry_adapter) || "NOT_CONNECTED"}`, "A registry reference is carried as given and not verified.") },
       ...list(d.filings).map(filingItem),
     ], FILING_KEYS),
+    sectionOf("Reviews of the registry\u0027s answer (a review is not an acknowledgement)", reviews, (d) => list(d.reviews).map(filingReviewItem)),
     sectionOf("Evidence attached", evidence, (d) => list(d.evidence).map(evidenceLinkItem), EVIDENCE_LINK_KEYS),
   ];
 }

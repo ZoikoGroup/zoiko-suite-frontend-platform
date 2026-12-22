@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { COMMAND_BY_KEY, buildBody, resolvePath } from "./register-commands";
 import { VERSIONED_COMMANDS, withExpectedVersion } from "./versioned-commands";
 import { describeFilingResult, filingActions } from "./legal-share-filing-commands";
-import { filingItem } from "./api/contract-governance";
+import { filingReviewItem, filingItem } from "./api/contract-governance";
 
 const get = (k: string) => COMMAND_BY_KEY.get(k)!;
 const ATTEST = { scope: "Transfer T1 and its filing", authority_reference: "AUTH-9", received_at: "2026-12-01", document_hash: "a".repeat(64), source_artifact_ref: "doc-7" };
@@ -63,5 +63,15 @@ describe("share-transaction filings", () => {
     const i = filingItem({ filing_id: "F2", kind: "SUBMISSION", outcome: "SUBMITTED", stage: "SUBMISSION_ATTEMPT", occurred_on: "2026-12-01", recorded_by: "u1", registry_ref: "R-1" });
     expect(i.actionFor).toEqual(["share_txn_filing_review", "share_txn_filing_ack"]);
     expect(i.lines.join(" ")).toContain("not verified");
+  });
+
+  it("lists a recorded review with the id an acknowledgement must cite, and claims nothing about the registry", () => {
+    const i = filingReviewItem({ review_id: "srv-1", submission_id: "sfl-1", scope: "SHARE_ISSUE", authority_reference: "AUTH-1", reviewed_by: "u2", recorded_at: "2026-12-20T10:00:00Z", document_check: "VERIFIED", source_artifact_ref: "vault://d", document_hash: "ab" });
+    expect(i.id).toBe("srv-1");
+    const text = i.lines.join(" ");
+    expect(text).toContain("review id srv-1");
+    expect(text).toContain("reviewed by u2 on 2026-12-20");
+    expect(text).not.toMatch(/accepted|effective/i);
+    expect(text).not.toContain("false");
   });
 });
