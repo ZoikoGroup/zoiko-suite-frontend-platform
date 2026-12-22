@@ -12,6 +12,7 @@ import { cookies } from "next/headers";
 import { refresh } from "next/cache";
 import { SESSION_COOKIE, SESSION_MAX_AGE_SECONDS, decodeSession, encodeSession, toIdentity, type SessionPayload } from "@/lib/auth";
 import {
+  changeOwnPassword,
   endMySupport,
   requestSupportForMe,
   activateTotp,
@@ -247,6 +248,29 @@ export async function securityCommand(_prev: AuthzResult, fd: FormData): Promise
  * grant you are part of (command "support_end"). identity-context-svc reads
  * who you are from the session envelope, never from this form.
  */
+/** Change the signed-in person's own password (the current one proves it is them). */
+export async function changePasswordCommand(_prev: AuthzResult, fd: FormData): Promise<AuthzResult> {
+  const session = await currentSession();
+  if (!session?.envelopeJwt) return { status: "signin", message: "Your session has ended. Sign in again to continue." };
+  const current = String(fd.get("current_password") ?? "");
+  const next = String(fd.get("next_password") ?? "");
+  const confirm = String(fd.get("confirm_password") ?? "");
+  if (!current) return { status: "error", message: "Enter your current password." };
+  if (!next) return { status: "error", message: "Choose a new password." };
+  if (next !== confirm) return { status: "error", message: "The two new passwords don't match." };
+  if (next === current) return { status: "error", message: "The new password must differ from the current one." };
+  const r = await changeOwnPassword(toIdentity(session), current, next);
+  if (r.ok) return { status: "done", message: "Your password is changed, and your other sessions are signed out. Use the new password next time you sign in." };
+  const code = identityProblemCode(r.error);
+  // A wrong current password is 401 bad_credential: not an ended session.
+  if (code === "bad_credential") return { status: "refused", message: "Your current password is not right." };
+  if (r.error.status === 401) return { status: "signin", message: "Sign in again to continue." };
+  if (r.error.status === 429) return { status: "refused", message: "Too many attempts. Wait a few minutes, then try again." };
+  const detail = (r.error.body as { detail?: unknown } | undefined)?.detail;
+  if (code === "password_policy") return { status: "refused", message: typeof detail === "string" && detail ? `Choose another password: ${detail}.` : "Choose another password." };
+  return { status: r.error.status && r.error.status < 500 ? "refused" : "error", message: typeof detail === "string" && detail ? detail : r.error.message };
+}
+
 export async function supportCommand(_prev: AuthzResult, fd: FormData): Promise<AuthzResult> {
   const session = await currentSession();
   if (!session?.envelopeJwt) return { status: "signin", message: "Your session has ended. Sign in again to continue." };

@@ -26,8 +26,8 @@ import { SessionChip } from "@/components/admin/authorization/console/SessionChi
 import { AddPasskeyButton, SetUpAuthenticatorButton } from "@/components/admin/account/SecurityControls";
 import { identityProblem } from "@/components/admin/identity/console/registers";
 import { ago } from "@/components/admin/identity/console/data";
-import { securityCommand, supportCommand } from "../actions";
-import { SelectField, TextArea } from "@/components/admin/authorization/ui";
+import { changePasswordCommand, securityCommand, supportCommand } from "../actions";
+import { Field, SelectField, TextArea } from "@/components/admin/authorization/ui";
 import { SUPPORT_DURATIONS, SUPPORT_REASONS, endedBy, supportStatus } from "@/lib/support-access";
 import {
   listAuthenticationEvents,
@@ -429,6 +429,19 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
         meta={<SessionChip session={current.session} now={now} returnTo="/admin/account/security" />}
         actions={
           <>
+            <ActionDialog
+              label="Change password"
+              icon={<LockKeyhole className="h-4 w-4" />}
+              tone="secondary"
+              title="Change your password"
+              description="Your current password proves it is you. Your sessions on other devices are signed out when it changes."
+              action={changePasswordCommand}
+              submitLabel="Change password"
+            >
+              <Field name="current_password" label="Current password" type="password" autoComplete="current-password" required />
+              <Field name="next_password" label="New password" type="password" autoComplete="new-password" required minLength={12} hint="At least 12 characters; it may not contain your name." />
+              <Field name="confirm_password" label="New password again" type="password" autoComplete="new-password" required />
+            </ActionDialog>
             <GetSupportButton agents={agents} />
             <SetUpAuthenticatorButton hasAuthenticator={app} />
             <AddPasskeyButton />

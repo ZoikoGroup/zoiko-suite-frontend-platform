@@ -31,7 +31,9 @@ const COPY: Record<Purpose, { title: string; subtitle: string; submit: string; d
   },
   reset: {
     title: "Choose a new password",
-    subtitle: "A second administrator approved this reset.",
+    // The link comes from either path: your own "Forgot password?" request or
+    // an administrator's reset that a second administrator approved.
+    subtitle: "Choose the password you will sign in with from now on.",
     submit: "Set new password",
     done: "Password changed",
     doneBody: "Every session you had open has been signed out. Sign in with the new password.",
