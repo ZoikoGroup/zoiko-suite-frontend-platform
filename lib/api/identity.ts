@@ -1168,6 +1168,104 @@ export type FederationVersion = {
 
 export type FederationConnectionDetail = FederationConnection & { versions: FederationVersion[] };
 
+/** The trust configuration a connection version is proposed with (POST /v1/federation/connections). */
+export type FederationConfigInput = {
+  issuer: string;
+  audience: string;
+  jwks_uri: string;
+  allowed_algs: string[];
+  mfa_amr_values?: string[];
+  max_token_age_seconds?: number;
+  outage_behavior?: "FAIL_CLOSED" | "CACHED_KEYS";
+  key_grace_seconds?: number;
+  jit_enabled?: boolean;
+};
+
+/** One federated sign-in attempt, admitted or refused, as the connection recorded it. */
+export type FederationLogin = {
+  log_id: string;
+  connection_id: string;
+  config_version: number;
+  issuer: string;
+  subject: string;
+  principal_id?: string;
+  outcome: string;
+  reason: string;
+  key_id?: string;
+  mfa_asserted: boolean;
+  degraded_keys: boolean;
+  created_at: string;
+};
+
+/** A person bound to a subject at an identity provider. Ended by deprovisioning, never deleted. */
+export type FederationLink = {
+  link_id: string;
+  connection_id: string;
+  issuer: string;
+  subject: string;
+  principal_id: string;
+  status: string;
+  link_source: string;
+  linked_by: string;
+  created_at: string;
+  last_login_at?: string | null;
+  deprovisioned_at?: string | null;
+  username?: string;
+};
+
+const fed = (id: string) => `/v1/federation/connections/${encodeURIComponent(id)}`;
+
+/** Propose a connection (no connectionId) or its next version: 202, it waits for an independent approver. */
+export function configureFederation(identity: CallerIdentity, input: { connectionId?: string; name?: string; config: FederationConfigInput }): Promise<ApiWriteResult<FederationConnectionDetail>> {
+  return apiPost<FederationConnectionDetail>(
+    "identityContext",
+    "/v1/federation/connections",
+    { ...(input.connectionId ? { connection_id: input.connectionId } : { name: input.name }), config: input.config },
+    { identity },
+  );
+}
+
+/** Approve a pending version against the fingerprint the approver was shown (never by its proposer). */
+export function approveFederationVersion(identity: CallerIdentity, connectionId: string, version: number, fingerprint: string, reason: string): Promise<ApiWriteResult<FederationConnectionDetail>> {
+  return apiPost<FederationConnectionDetail>("identityContext", `${fed(connectionId)}/versions/${version}/approve`, { fingerprint, reason }, { identity });
+}
+
+export function rejectFederationVersion(identity: CallerIdentity, connectionId: string, version: number, reason: string): Promise<ApiWriteResult<FederationConnectionDetail>> {
+  return apiPost<FederationConnectionDetail>("identityContext", `${fed(connectionId)}/versions/${version}/reject`, { reason }, { identity });
+}
+
+/** suspend | resume | revoke, with a reason. Revoke is final and suspends the connection's links. */
+export function moveFederationConnection(identity: CallerIdentity, connectionId: string, move: "suspend" | "resume" | "revoke", reason: string): Promise<ApiWriteResult<FederationConnection>> {
+  return apiPost<FederationConnection>("identityContext", `${fed(connectionId)}/${move}`, { reason }, { identity });
+}
+
+/** Point the connection at a new signing-key location: a new version, approved like any other. */
+export function rotateFederationMetadata(identity: CallerIdentity, connectionId: string, jwksUri: string): Promise<ApiWriteResult<FederationConnectionDetail>> {
+  return apiPost<FederationConnectionDetail>("identityContext", `${fed(connectionId)}/rotate-metadata`, { jwks_uri: jwksUri }, { identity });
+}
+
+/** Fetch the signing keys now from the approved location. */
+export function refreshFederationKeys(identity: CallerIdentity, connectionId: string): Promise<ApiWriteResult<{ keys?: number; [k: string]: unknown }>> {
+  return apiPost<{ keys?: number; [k: string]: unknown }>("identityContext", `${fed(connectionId)}/keys/refresh`, {}, { identity });
+}
+
+export function listFederationLogins(identity: CallerIdentity, connectionId: string, limit = 20): Promise<ApiResult<FederationLogin[]>> {
+  return apiGet<FederationLogin[]>("identityContext", `${fed(connectionId)}/logins`, { identity, query: { limit } });
+}
+
+export function listFederationLinks(identity: CallerIdentity, q: { issuer?: string; principalId?: string; limit?: number }): Promise<ApiResult<FederationLink[]>> {
+  return apiGet<FederationLink[]>("identityContext", "/v1/federation/links", { identity, query: { issuer: q.issuer, principal_id: q.principalId, limit: q.limit ?? 100 } });
+}
+
+export function getFederationLink(identity: CallerIdentity, linkId: string): Promise<ApiResult<FederationLink>> {
+  return apiGet<FederationLink>("identityContext", `/v1/federation/links/${encodeURIComponent(linkId)}`, { identity });
+}
+
+/** Bind a person to their subject at the connection's identity provider. */
+export function createFederationLink(identity: CallerIdentity, input: { connectionId: string; subject: string; principalId: string }): Promise<ApiWriteResult<FederationLink>> {
+  return apiPost<FederationLink>("identityContext", "/v1/federation/links", { connection_id: input.connectionId, subject: input.subject, principal_id: input.principalId }, { identity });
+}
+
 /** OIDC discovery (RFC 8414 / OIDC Discovery), as the hosted login publishes it. */
 export type OidcDiscovery = {
   issuer: string;
@@ -1336,6 +1434,15 @@ export function decidePasswordReset(
 }
 
 /**
+ * Change one's own password (POST /v1/account/password): the current password
+ * proves possession, so no administrator grant is needed. 204 on success; a
+ * wrong current password and a refused new one are both 400.
+ */
+export function changeOwnPassword(identity: CallerIdentity, currentPassword: string, nextPassword: string): Promise<ApiWriteResult<unknown>> {
+  return apiPost<unknown>("identityContext", "/v1/account/password", { current_password: currentPassword, next_password: nextPassword }, { identity });
+}
+
+/**
  * Redeem an activation or reset link: POST /v1/account/activate or
  * /v1/account/password/reset. Pre-session (no caller yet): the token names the
  * person and their tenant; X-Tenant-Id only scopes the service's per-address
@@ -1358,6 +1465,15 @@ export function redeemCredentialLink(
 
 export function getPasswordReset(identity: CallerIdentity, requestId: string): Promise<ApiResult<PasswordResetRequest>> {
   return apiGet<PasswordResetRequest>("identityContext", `/v1/password-resets/${encodeURIComponent(requestId)}`, { identity });
+}
+
+/**
+ * Record that a person reconciled an ended support access (the review half of
+ * the break-glass invariant). Never by its helper or its approver (403
+ * sod_conflict). 204 on success.
+ */
+export function reviewSupportContext(identity: CallerIdentity, supportContextId: string): Promise<ApiWriteResult<unknown>> {
+  return apiPost<unknown>("identityContext", `/v1/context/support/${encodeURIComponent(supportContextId)}/review`, {}, { identity });
 }
 
 export function approveSupportContext(identity: CallerIdentity, supportContextId: string, version: number): Promise<ApiWriteResult<SupportContext>> {

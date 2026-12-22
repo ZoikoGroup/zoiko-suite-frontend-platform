@@ -12,9 +12,11 @@ import { currentSession } from "@/lib/authz-inbox";
 import { formatDateTime } from "@/lib/format";
 import { person } from "@/lib/directory";
 import { listEntities } from "@/lib/api/tenants";
-import { decisionTitle, explainDecisionError } from "@/lib/api/governance";
+import { decisionTitle, explainDecisionError, getDecisionSummary, statusView } from "@/lib/api/governance";
 import { BASE, entityName, href, loadDetail } from "@/components/admin/governance/console/data";
 import { PriorityMark, StatusBadge } from "@/components/admin/governance/console/register";
+import { EvaluationFacts } from "@/components/admin/governance/console/EvaluationFacts";
+import { jurisdictionName, whoOf } from "@/components/admin/governance/console/who";
 
 export const metadata: Metadata = { title: "Governance Decision | Zoiko Suite" };
 
@@ -49,15 +51,18 @@ export default async function DecisionRecordPage({ params }: { params: Promise<{
     );
   }
   const identity = current.identity;
-  const [detail, entities] = await Promise.all([
+  const [detail, entities, summary] = await Promise.all([
     loadDetail(decodeURIComponent(id), identity),
     identity.tenantId ? listEntities(identity.tenantId, identity) : Promise.resolve(null),
+    // Only for the domain catalogue (code → label); any window lists it whole.
+    getDecisionSummary({ days: 1 }, identity),
   ]);
+  const domainLabel = new Map((summary.ok ? summary.data.facets.domains : []).map((x) => [x.code, x.label] as const));
   const entityMap = new Map((entities && entities.ok ? entities.data : []).map((e) => [e.legal_entity_id, e] as const));
   const d = detail.decision.data;
 
   const back = (
-    <Link href={BASE} className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-navy-900 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+    <Link href={BASE} className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-navy-900 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white">
       <ArrowLeft className="h-4 w-4" />
       Governance Log
     </Link>
@@ -75,7 +80,7 @@ export default async function DecisionRecordPage({ params }: { params: Promise<{
   }
 
   const ev = detail.evidence.data;
-  const owner = person(d.actor_id);
+  const who = whoOf(d);
   return (
     <div className="space-y-5">
       <PageHeader
@@ -90,11 +95,26 @@ export default async function DecisionRecordPage({ params }: { params: Promise<{
             <Row label="Status"><StatusBadge decision={d} /> <span className="ml-2 text-slate-500">recorded outcome {d.outcome}</span></Row>
             <Row label="Decision id"><span className={MONO}>{d.decision_id}</span></Row>
             <Row label="Action type">{d.action_type}</Row>
-            <Row label="Domain">{d.domain}</Row>
+            <Row label="Domain">{domainLabel.get(d.domain) ?? d.domain}</Row>
             <Row label="Priority"><PriorityMark priority={d.priority} /></Row>
             <Row label="Legal entity">{entityName(entityMap, d.legal_entity_id)} <span className={`${MONO} text-slate-500`}>({d.legal_entity_id})</span></Row>
-            <Row label="Jurisdiction">{d.jurisdiction_context || "—"}</Row>
-            <Row label="Decision owner">{owner.known ? `${owner.name} (${d.actor_id})` : d.actor_id}</Row>
+            <Row label="Jurisdiction">
+              {jurisdictionName(d.jurisdiction_context)}
+              {d.jurisdiction_context && jurisdictionName(d.jurisdiction_context) !== d.jurisdiction_context && (
+                <span className={`${MONO} text-slate-500`}>{" "}({d.jurisdiction_context})</span>
+              )}
+            </Row>
+            {/* The person first, then the service that recorded it for them. */}
+            <Row label="Decision owner">
+              {who.person ? (
+                <>
+                  {who.person.name} <span className={`${MONO} text-slate-500`}>({who.person.principalId})</span>
+                  {who.service && <span className="block text-[12px] text-slate-500">recorded by {who.service}</span>}
+                </>
+              ) : (
+                d.actor_id
+              )}
+            </Row>
             <Row label="Decided">{formatDateTime(d.decided_at)}</Row>
             <Row label="Recorded">{formatDateTime(d.recorded_at)}</Row>
             <Row label="Rule basis"><span className={MONO}>{d.rule_basis}</span></Row>
@@ -106,9 +126,13 @@ export default async function DecisionRecordPage({ params }: { params: Promise<{
             <Row label="Workflow instance">{d.workflow_instance_id ? <span className={MONO}>{d.workflow_instance_id}</span> : "—"}</Row>
             <Row label="Follows up">
               {detail.causedBy ? (
-                <Link className="text-navy-600 hover:underline dark:text-navy-300" href={`${BASE}/decisions/${encodeURIComponent(detail.causedBy.decision_id)}`}>
-                  {detail.causedBy.display_ref} — {decisionTitle(detail.causedBy)}
-                </Link>
+                <>
+                  <Link className="font-mono text-[12px] font-semibold text-navy-600 underline underline-offset-2 dark:text-navy-300" title="Open this record"
+                    href={`${BASE}/decisions/${encodeURIComponent(detail.causedBy.decision_id)}`}>
+                    {detail.causedBy.display_ref}
+                  </Link>
+                  {" · "}{decisionTitle(detail.causedBy)}{" · "}{statusView(detail.causedBy).label}
+                </>
               ) : (
                 d.causation_id || "—"
               )}
@@ -176,10 +200,12 @@ export default async function DecisionRecordPage({ params }: { params: Promise<{
               <ul className="space-y-2 text-[13px]">
                 {detail.followUps.data.records.map((f) => (
                   <li key={f.decision_id}>
-                    <Link className="text-navy-600 hover:underline dark:text-navy-300" href={`${BASE}/decisions/${encodeURIComponent(f.decision_id)}`}>
+                    {/* Read-only: the reference opens the record; the outcome is a word. */}
+                    <Link className="font-mono text-[12px] font-semibold text-navy-600 underline underline-offset-2 dark:text-navy-300" title="Open this record"
+                      href={`${BASE}/decisions/${encodeURIComponent(f.decision_id)}`}>
                       {f.display_ref}
-                    </Link>{" "}
-                    <StatusBadge decision={f} /> {decisionTitle(f)}
+                    </Link>
+                    {" · "}{decisionTitle(f)}{" · "}{statusView(f).label}{" · "}{formatDateTime(f.decided_at)}{" · "}{whoOf(f).label}
                   </li>
                 ))}
               </ul>
@@ -190,11 +216,9 @@ export default async function DecisionRecordPage({ params }: { params: Promise<{
         </div>
       </div>
 
-      <Section title="Evaluation context">
+      <Section title="How it was decided">
         {d.evaluation_context !== undefined && d.evaluation_context !== null ? (
-          <pre className="max-h-96 overflow-auto rounded-lg bg-slate-50 p-3 text-[12px] text-slate-700 dark:bg-slate-800/60 dark:text-slate-300">
-            {JSON.stringify(d.evaluation_context, null, 2)}
-          </pre>
+          <EvaluationFacts context={d.evaluation_context} entities={entityMap} />
         ) : (
           <p className="text-[13px] text-slate-500">None recorded.</p>
         )}

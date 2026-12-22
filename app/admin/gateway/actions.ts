@@ -8,9 +8,10 @@
 // carries only the documented identity headers the gateway set, not the token.
 
 import { cookies } from "next/headers";
-import { SESSION_COOKIE, decodeSession } from "@/lib/auth";
+import { SESSION_COOKIE, decodeSession, toIdentity } from "@/lib/auth";
 import { DENIAL_REASONS, verifyThroughGateway } from "@/lib/api/gateway-auth";
 import type { GatewayVerifyState } from "./state";
+import { gatewayAccess } from "./access";
 
 const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 
@@ -21,6 +22,11 @@ export async function verifySessionAction(
   const store = await cookies();
   const session = decodeSession(store.get(SESSION_COOKIE)?.value);
   if (!session?.email) return { status: "error", message: "Your session has expired — sign in again." };
+
+  // The same gate as the page: a form posted without it is refused here too.
+  const access = await gatewayAccess(toIdentity(session));
+  if (access.kind === "denied") return { status: "error", message: "Checking a session through the gateway is for platform and security operators." };
+  if (access.kind === "unavailable") return { status: "error", message: "Your access could not be checked — the authorization service did not answer. Try again in a moment." };
 
   const method = String(formData.get("forwarded_method") ?? "GET").toUpperCase();
   let uri = String(formData.get("forwarded_uri") ?? "").trim();

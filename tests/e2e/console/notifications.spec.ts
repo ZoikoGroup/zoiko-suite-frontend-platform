@@ -441,7 +441,15 @@ test.describe("Notifications & Communications (live)", () => {
     await open(legal, P);
     await legal.getByTestId("nt-details-close").click();
     await legal.waitForURL(/id=none/);
-    await expect(legal.getByTestId("nt-details")).toContainText("Choose a notice");
+    // Closed means gone: no empty card (18 Dec 2026). The health card stays.
+    await expect(legal.getByTestId("nt-details")).toHaveCount(0);
+    await expect(legal.getByTestId("nt-health")).toBeVisible();
+    // An empty tab has nothing to show, so no card either.
+    await open(legal, `${P}?tab=finance&q=zzzz-no-such-notice`);
+    await expect(legal.getByTestId("nt-details")).toHaveCount(0);
+    // A link to a notice that is not in the inbox still says so.
+    await open(legal, `${P}?id=00000000-0000-0000-0000-000000000000`);
+    await expect(legal.getByTestId("nt-details")).toContainText("not in your inbox");
 
     await open(legal, `${P}?q=zzzz-no-such-notice`);
     await expect(legal.getByTestId("nt-empty")).toContainText("Nothing matches");

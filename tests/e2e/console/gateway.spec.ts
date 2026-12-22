@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
+import { person } from "./kit";
 
 // Gateway Authentication console (/admin/gateway), against the live stack:
 // gateway-auth-svc, identity-context-svc (JWKS, session) and
@@ -127,6 +128,68 @@ test.describe("Gateway Authentication console (/admin/gateway)", () => {
     await open(authedPage, "?tab=reasons&q=nonexistent_reason_xyz");
     await expect(authedPage.getByText(/No refusal matches/)).toBeVisible();
     await screenshot(authedPage, "gateway-reasons-empty");
+  });
+
+  // 15 Dec 2026: the page explains how the edge decides (trusted headers, when
+  // checks fail open), so it needs GATEWAY_DIAGNOSTICS_READ. tax.officer@
+  // holds the operator role only at platform scope, so on entity 2222 it is
+  // refused: no probes, no reference, no verify tool.
+  test("a person without gateway diagnostics access sees the page closed", async ({ browser }) => {
+    const page = await person(browser, "tax");
+    const body = await open(page);
+    expect(body).toContain("This page is for platform and security operators");
+    expect(body).toContain("GATEWAY_DIAGNOSTICS_READ");
+    expect(body).not.toContain("Gateway process");
+    expect(body).not.toContain("Who may set an identity header");
+    await expect(page.locator("main table")).toHaveCount(0);
+    const verify = await open(page, "?tab=verify");
+    expect(verify).not.toContain("Check my session");
+    await screenshot(page, "gateway-closed-for-non-operator");
+    await page.context().close();
+  });
+
+  test("the reasons register shows 10 rows and scrolls the rest inside the card", async ({ authedPage }) => {
+    await open(authedPage, "?tab=reasons");
+    await expect(registers(authedPage).getByRole("link", { name: /^Denial reasons \(18\)/ })).toBeVisible();
+    await expect(rows(authedPage)).toHaveCount(18);
+    const m = await authedPage.evaluate(() => {
+      const table = [...document.querySelectorAll("main table")].find((t) => t.querySelector("tbody tr"))!;
+      const box = table.parentElement!;
+      const bb = box.getBoundingClientRect();
+      const visible = [...table.querySelectorAll("tbody tr")].filter((r) => r.getBoundingClientRect().bottom <= bb.bottom + 1).length;
+      return { visible, scrolls: box.scrollHeight > box.clientHeight + 1, sticky: getComputedStyle(table.querySelector("th")!).position };
+    });
+    expect(m.visible).toBe(10);
+    expect(m.scrolls).toBe(true);
+    expect(m.sticky).toBe("sticky");
+    await screenshot(authedPage, "gateway-reasons-ten-rows");
+  });
+
+  test("the exchange failure has its own reason, and the pipeline resolves the tenant before scoring risk", async ({ authedPage }) => {
+    await open(authedPage, "?tab=reasons&q=token_exchange_unavailable");
+    await expect(rows(authedPage)).toHaveCount(1);
+    await expect(rows(authedPage).first()).toContainText("503");
+    const body = await open(authedPage);
+    const at = (s: string) => body.indexOf(s);
+    expect(at("Tenant")).toBeGreaterThan(-1);
+    expect(at("Tenant")).toBeLessThan(at("Risk"));
+  });
+
+  test("an answer that decided nothing is never labelled refused", async ({ authedPage }) => {
+    // POST is a material write: with carta-svc down it is 503 carta_unavailable
+    // (nothing decided); with carta-svc up it is allowed. Either way a 503 must
+    // read "not decided".
+    await open(authedPage, "?tab=verify");
+    await authedPage.locator("#forwarded_method").selectOption("POST");
+    await authedPage.getByRole("button", { name: /Check my session/ }).click();
+    await expect(authedPage.getByText("Gateway answer")).toBeVisible({ timeout: 60_000 });
+    const text = await authedPage.locator("main").innerText();
+    if (/\b503\b/.test(text)) {
+      expect(text).toContain("503 — not decided");
+      expect(text).not.toContain("503 — refused");
+    } else {
+      expect(text).toContain("— allowed");
+    }
   });
 
   test("a guessed signing-key id opens nothing", async ({ authedPage }) => {

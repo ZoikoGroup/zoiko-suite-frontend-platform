@@ -11,6 +11,7 @@ import { formatDate, formatDateTime } from "@/lib/format";
 import { humanizeCode } from "@/lib/humanize";
 import type { RegisterFilter } from "@/components/admin/console";
 import { BASE, href, isFiltered, type DeadlineKey, type Directory, type Query, type Row } from "./data";
+import { LiveSearchInput } from "@/components/admin/console/LiveSearchInput";
 
 type Tone = "success" | "warning" | "danger" | "neutral" | "info";
 
@@ -116,13 +117,11 @@ export function WorkflowToolbar({ filters, query }: { filters: RegisterFilter[];
         <label className="relative min-w-52 flex-1 lg:min-w-0">
           <span className="sr-only">Search workflows</span>
           <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            type="search"
+          <LiveSearchInput
             name="q"
             defaultValue={query.q ?? ""}
             maxLength={200}
             placeholder="Search by ID, title, or description…"
-            autoComplete="off"
             className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-[12.5px] text-slate-900 outline-none placeholder:text-slate-400 focus:border-navy-500 focus:ring-2 focus:ring-navy-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
           />
         </label>

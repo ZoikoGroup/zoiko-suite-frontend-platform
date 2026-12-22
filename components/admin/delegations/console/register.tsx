@@ -33,6 +33,7 @@ import {
 } from "@/lib/delegated-authority";
 import { ClickRow, RowMenu, RowsPerPage } from "./client";
 import { CHIP, INK, LINK, MUTED, STATE_TONE, type Tone } from "./palette";
+import { LiveSearchInput } from "@/components/admin/console/LiveSearchInput";
 
 const fmt = (v: string) => new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric" }).format(new Date(v));
 const fmtTime = (v: string) =>
@@ -103,10 +104,8 @@ export function Toolbar({
           <input key={k} type="hidden" name={k} value={v} />
         ))}
         <Search aria-hidden className="pointer-events-none absolute left-[12px] top-1/2 h-[14px] w-[14px] -translate-y-1/2 text-[#8a93a0]" />
-        <input
-          type="search"
+        <LiveSearchInput
           name="q"
-          key={query.q ?? ""}
           defaultValue={query.q ?? ""}
           aria-label="Search the register"
           placeholder="Find delegate, delegator, authority or ID"

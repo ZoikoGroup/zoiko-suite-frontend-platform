@@ -6,7 +6,9 @@ import { ChevronLeft, ChevronRight, MoreHorizontal, Search, SlidersHorizontal, X
 import { Badge, Card } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import { FilterSelect } from "./FilterSelect";
+import { LiveSearchInput } from "./LiveSearchInput";
 import { RegisterRow } from "./RegisterRow";
+import { RowWindow } from "./RowWindow";
 
 // The tabbed register at the foot of every console page: tabs with counts, a
 // search-and-filter toolbar, a table, a pager, and a detail drawer for the
@@ -91,7 +93,9 @@ export function RegisterToolbar({
   action: string;
   /** Query params carried through a search (the open tab). */
   keep: Record<string, string>;
-  search: { name: string; value: string; placeholder: string };
+  /** Searches as the person types (LiveSearchInput); `announce` is read out
+   * when a search settles, e.g. "12 roles found". */
+  search: { name: string; value: string; placeholder: string; announce?: string };
   filters?: RegisterFilter[];
   /** Shown when anything is filtered. */
   clearHref?: string;
@@ -104,12 +108,11 @@ export function RegisterToolbar({
       <label className="relative min-w-50 flex-1">
         <span className="sr-only">Search</span>
         <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-        <input
-          type="search"
+        <LiveSearchInput
           name={search.name}
           defaultValue={search.value}
           placeholder={search.placeholder}
-          autoComplete="off"
+          announce={search.announce}
           className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-[12.5px] text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-navy-500 focus:ring-2 focus:ring-navy-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
         />
       </label>
@@ -151,71 +154,94 @@ export type RegisterRowView = {
   cells: ReactNode[];
 };
 
-export function RegisterTable({ columns, rows, empty }: { columns: RegisterColumn[]; rows: RegisterRowView[]; empty: ReactNode }) {
+export function RegisterTable({
+  columns,
+  rows,
+  empty,
+  maxRows,
+}: {
+  columns: RegisterColumn[];
+  rows: RegisterRowView[];
+  empty: ReactNode;
+  /** Show at most this many rows and scroll the rest inside the card, under a header that stays put. */
+  maxRows?: number;
+}) {
   if (rows.length === 0) {
     return <div className="px-5 py-14 text-center text-[13px] text-slate-500 dark:text-slate-400">{empty}</div>;
   }
-  return (
-    <div className="overflow-x-auto scrollbar-thin">
-      <table className="min-w-full text-[12.5px]">
-        <thead>
-          <tr className="border-b border-slate-100 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-800/30">
-            {columns.map((c) => (
-              <th
-                key={c.label}
-                scope="col"
-                className={cn(
-                  "whitespace-nowrap px-4 py-2.5 text-[11.5px] font-semibold text-slate-500 first:pl-5 dark:text-slate-400",
-                  c.align === "right" ? "text-right" : "text-left",
-                  c.className,
-                )}
-              >
-                {c.label}
-              </th>
-            ))}
-            <th scope="col" className="w-12 pr-5">
-              <span className="sr-only">Open</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-          {rows.map((r) => (
-            <RegisterRow
-              key={r.key}
-              href={r.href}
-              selected={r.selected}
+  // A sticky header cell needs its own opaque background (the row's is
+  // translucent) and draws its rule as a shadow: a collapsed table border
+  // would scroll away with the rows.
+  const sticky = maxRows
+    ? "sticky top-0 z-10 bg-slate-50 shadow-[inset_0_-1px_0_var(--color-slate-100)] dark:bg-slate-900 dark:shadow-[inset_0_-1px_0_var(--color-slate-800)]"
+    : undefined;
+  const table = (
+    <table className="min-w-full text-[12.5px]">
+      <thead>
+        <tr className="border-b border-slate-100 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-800/30">
+          {columns.map((c) => (
+            <th
+              key={c.label}
+              scope="col"
               className={cn(
-                "align-middle transition-colors",
-                r.selected ? "bg-navy-50/60 dark:bg-navy-500/10" : "hover:bg-slate-50/70 dark:hover:bg-slate-800/30",
+                "whitespace-nowrap px-4 py-2.5 text-[11.5px] font-semibold text-slate-500 first:pl-5 dark:text-slate-400",
+                c.align === "right" ? "text-right" : "text-left",
+                sticky,
+                c.className,
               )}
             >
-              {r.cells.map((cell, i) => (
-                <td
-                  key={i}
-                  className={cn(
-                    "px-4 py-3 text-slate-700 first:pl-5 dark:text-slate-300",
-                    columns[i]?.align === "right" && "text-right",
-                    columns[i]?.className,
-                  )}
-                >
-                  {cell}
-                </td>
-              ))}
-              <td className="pr-5 text-right">
-                <Link
-                  href={r.href}
-                  scroll={false}
-                  aria-label="Open details"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-navy-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                >
-                  <MoreHorizontal className="h-4 w-4" />
-                </Link>
-              </td>
-            </RegisterRow>
+              {c.label}
+            </th>
           ))}
-        </tbody>
-      </table>
-    </div>
+          <th scope="col" className={cn("w-12 pr-5", sticky)}>
+            <span className="sr-only">Open</span>
+          </th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+        {rows.map((r) => (
+          <RegisterRow
+            key={r.key}
+            href={r.href}
+            selected={r.selected}
+            className={cn(
+              "align-middle transition-colors",
+              r.selected ? "bg-navy-50/60 dark:bg-navy-500/10" : "hover:bg-slate-50/70 dark:hover:bg-slate-800/30",
+            )}
+          >
+            {r.cells.map((cell, i) => (
+              <td
+                key={i}
+                className={cn(
+                  "px-4 py-3 text-slate-700 first:pl-5 dark:text-slate-300",
+                  columns[i]?.align === "right" && "text-right",
+                  columns[i]?.className,
+                )}
+              >
+                {cell}
+              </td>
+            ))}
+            <td className="pr-5 text-right">
+              <Link
+                href={r.href}
+                scroll={false}
+                aria-label="Open details"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-navy-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </Link>
+            </td>
+          </RegisterRow>
+        ))}
+      </tbody>
+    </table>
+  );
+  return maxRows ? (
+    <RowWindow rows={maxRows} className="overflow-auto scrollbar-thin">
+      {table}
+    </RowWindow>
+  ) : (
+    <div className="overflow-x-auto scrollbar-thin">{table}</div>
   );
 }
 

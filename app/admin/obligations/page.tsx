@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Info, Plus, Upload } from "lucide-react";
+import { BookOpen, Calculator, Info, Plus, Upload } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Breadcrumbs } from "@/components/admin/shared/Breadcrumbs";
 import { ControlsFooter } from "@/components/admin/console";
@@ -18,7 +18,7 @@ import {
   queryOf,
   type Query,
 } from "@/components/admin/obligations/console/data";
-import { filterRows, inTab, tabCounts, tabOf } from "@/components/admin/obligations/console/model";
+import { TABS, filterRows, inTab, tabCounts, tabOf } from "@/components/admin/obligations/console/model";
 import { ObligationKpis, ObligationPanels } from "@/components/admin/obligations/console/overview";
 import {
   EXPORT_FORM,
@@ -30,7 +30,8 @@ import {
   jurisdictionOptions,
 } from "@/components/admin/obligations/console/register";
 import { DetailsCard, MissingCard } from "@/components/admin/obligations/console/drawer";
-import { AddObligationPanel } from "@/components/admin/obligations/console/create";
+import { AddObligationPanel, EvaluatePanel } from "@/components/admin/obligations/console/create";
+import { listEscalationPolicies, listObligationDefinitions } from "@/lib/api/obligations";
 
 export const metadata: Metadata = { title: "Obligations | Zoiko Suite" };
 
@@ -62,6 +63,15 @@ export default async function ObligationsPage({ searchParams }: { searchParams: 
   }
   const identity = current.identity;
   const data = await loadConsole(identity);
+  // The catalogue, read only while the Evaluate panel is open.
+  const [definitions, policies] =
+    query.new === "evaluate" ? await Promise.all([listObligationDefinitions(identity), listEscalationPolicies(identity)]) : [null, null];
+  const policyOptions = policies?.ok
+    ? policies.data.items
+        .filter((p) => p.status === "ACTIVE")
+        .sort((a, b) => a.policy_code.localeCompare(b.policy_code))
+        .map((p) => ({ value: p.escalation_policy_id, label: `${p.policy_code} v${p.version} (${p.milestones?.length ?? 0} steps)` }))
+    : [];
   const { model } = data;
 
   // Tabs count over the search and filters; the table shows the chosen tab.
@@ -69,6 +79,7 @@ export default async function ObligationsPage({ searchParams }: { searchParams: 
   const counts = tabCounts(filtered);
   const tab = tabOf(query.tab);
   const rows = filtered.filter((r) => inTab(r, tab));
+  const elsewhere = isFiltered(query) && rows.length === 0 ? TABS.filter((t) => t.key !== tab && counts[t.key] > 0) : [];
   const { page, size } = pageOf(query);
   const pages = Math.max(1, Math.ceil(rows.length / size));
   const at = Math.min(page, pages);
@@ -124,6 +135,21 @@ export default async function ObligationsPage({ searchParams }: { searchParams: 
               </button>
             </form>
             <Link
+              href="/admin/obligations/catalogue"
+              className="inline-flex h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 text-[15px] font-medium text-navy-950 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <BookOpen className="h-4 w-4" />
+              Catalogue
+            </Link>
+            <Link
+              href={href(query, { new: query.new === "evaluate" ? undefined : "evaluate" })}
+              scroll={false}
+              className="inline-flex h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 text-[15px] font-medium text-navy-950 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <Calculator className="h-4 w-4" />
+              Evaluate from Rule
+            </Link>
+            <Link
               href={href(query, { new: query.new === "1" ? undefined : "1" })}
               scroll={false}
               className="inline-flex h-11 items-center gap-2 rounded-lg bg-gold-500 px-5 text-[15px] font-semibold text-white shadow-sm shadow-gold-600/20 hover:bg-gold-600"
@@ -137,12 +163,18 @@ export default async function ObligationsPage({ searchParams }: { searchParams: 
       </header>
 
       <AddObligationPanel data={data} query={query} defaultEntity={identity.legalEntityId} />
+      <EvaluatePanel data={data} query={query} definitions={definitions} defaultEntity={identity.legalEntityId} policies={policyOptions} />
 
       {readError && <Notice><span className="font-semibold">The obligation register could not be read.</span> {readError.message}</Notice>}
       {!readError && data.entityErrors.length > 0 && (
         <Notice>
           <span className="font-semibold">Part of the register could not be read:</span>{" "}
           {data.entityErrors.map((e) => `${e.name} (${e.error.status === 403 ? "no read grant" : e.error.message})`).join("; ")}.
+        </Notice>
+      )}
+      {!readError && data.ownedOnly.length > 0 && (
+        <Notice tone="slate">
+          Showing only the obligations you own on {data.ownedOnly.join(", ")}: your grants do not allow reading the whole register there.
         </Notice>
       )}
       {data.scopedToSession && !readError && (
@@ -170,13 +202,34 @@ export default async function ObligationsPage({ searchParams }: { searchParams: 
               </>
             ) : (
               <div className="px-5 py-14 text-center text-[13px] text-slate-500 dark:text-slate-400" data-testid="ob-empty">
-                {readError
-                  ? "Nothing to show: the register could not be read."
-                  : isFiltered(query)
-                    ? "No obligation matches this search and these filters."
-                    : tab === "all"
-                      ? "No open obligation is recorded yet. Start with Add Obligation."
-                      : "Nothing in this view."}
+                {readError ? (
+                  "Nothing to show: the register could not be read."
+                ) : elsewhere.length > 0 ? (
+                  // The match is in another view (a closed obligation is only
+                  // under Archived): say where, rather than "no match".
+                  <>
+                    Nothing in this view matches. Found in{" "}
+                    {elsewhere.map((t, i) => (
+                      <span key={t.key}>
+                        {i > 0 && ", "}
+                        <Link
+                          href={href(query, { tab: t.key === "all" ? undefined : t.key, page: undefined, id: undefined, pane: undefined })}
+                          scroll={false}
+                          className="font-medium text-blue-600 hover:underline dark:text-blue-300"
+                        >
+                          {t.label} ({counts[t.key]})
+                        </Link>
+                      </span>
+                    ))}
+                    .
+                  </>
+                ) : isFiltered(query) ? (
+                  "No obligation matches this search and these filters."
+                ) : tab === "all" ? (
+                  "No open obligation is recorded yet. Start with Add Obligation."
+                ) : (
+                  "Nothing in this view."
+                )}
               </div>
             )}
           </section>

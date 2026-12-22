@@ -20,6 +20,8 @@ import type {
   AuthenticationEvent,
   FederationConnection,
   FederationConnectionDetail,
+  FederationLink,
+  FederationLogin,
   FederationVersion,
   PasswordResetRequest,
   PrincipalDetail,
@@ -30,6 +32,7 @@ import type {
 import { ago, elevated, latestEventBy, latestSessionBy, supportState, type IdentityData } from "./data";
 import { canApproveSupport } from "@/lib/support-access";
 import { connectionState, nameOf } from "./federation";
+import { ConnectionActivity, ConnectionCommands } from "./federation-ui";
 
 export const BASE = "/admin/identity";
 
@@ -625,6 +628,24 @@ function SupportDrawer({ s, ctx, close, names }: { s: SupportRow; ctx: Ctx; clos
         submitLabel="Approve"
       />
     );
+  } else if ((st === "EXPIRED" || st === "REVOKED") && !s.reviewed_at) {
+    // Ended and not yet reconciled: anyone holding the review grant except the
+    // helper and the approver (identity-context-svc refuses them as sod_conflict).
+    actions =
+      s.support_principal_id === ctx.me || s.approver_principal_id === ctx.me ? (
+        <DrawerNote>Ended. Someone other than the helper and the approver reviews it.</DrawerNote>
+      ) : (
+        <ActionDialog
+          label="Mark reviewed"
+          tone="accent"
+          title="Review this ended support access"
+          description="Confirms you checked what the helper did while it was open. Recorded with your name and the time; it cannot be undone."
+          action={identityCommand}
+          refreshOnClose
+          hidden={{ command: "support_review", id: s.support_context_id }}
+          submitLabel="Mark reviewed"
+        />
+      );
   } else if (st === "ACTIVE" || st === "PENDING_APPROVAL") {
     actions = (
       <>
@@ -825,7 +846,12 @@ const CONNECTION_FILTER: [string, string][] = [
   ["REVOKED", "Revoked"],
 ];
 
-export function federationRegister(data: IdentityData, ctx: Ctx, detail?: ApiResult<FederationConnectionDetail>): RegisterSpec {
+export function federationRegister(
+  data: IdentityData,
+  ctx: Ctx,
+  detail?: ApiResult<FederationConnectionDetail>,
+  activity?: { logins: ApiResult<FederationLogin[]> | null; links: ApiResult<FederationLink[]> | null },
+): RegisterSpec {
   const f = data.federation;
   const people = new Map(data.principals.rows.map((p) => [p.principal_id, p.display_name]));
   const rows: Row[] = f.rows.map((c) => {
@@ -872,7 +898,21 @@ export function federationRegister(data: IdentityData, ctx: Ctx, detail?: ApiRes
       const c = f.rows.find((x) => x.connection_id === id);
       if (!c) return null;
       const d = detail?.ok && detail.data.connection_id === id ? detail.data : null;
-      return <ConnectionDrawer c={c} d={d} unreadable={detail && !detail.ok ? detail.error : null} people={people} close={links.close} />;
+      const options = data.principals.rows
+        .filter((p) => p.principal_type === "HUMAN")
+        .map((p) => [p.principal_id, p.display_name || p.email || p.principal_id] as const)
+        .sort((a, b) => a[1].localeCompare(b[1]));
+      return (
+        <ConnectionDrawer
+          c={c}
+          d={d}
+          unreadable={detail && !detail.ok ? detail.error : null}
+          people={people}
+          close={links.close}
+          me={ctx.me}
+          activity={activity && { ...activity, options }}
+        />
+      );
     },
   };
 }
@@ -883,12 +923,16 @@ function ConnectionDrawer({
   unreadable,
   people,
   close,
+  me,
+  activity,
 }: {
   c: FederationConnection;
   d: FederationConnectionDetail | null;
   unreadable: ApiError | null;
   people: Map<string, string>;
   close: string;
+  me: string;
+  activity?: { logins: ApiResult<FederationLogin[]> | null; links: ApiResult<FederationLink[]> | null; options: (readonly [string, string])[] };
 }) {
   const st = connectionState(c);
   const versions = d?.versions ?? [];
@@ -900,12 +944,7 @@ function ConnectionDrawer({
       title={c.name}
       subtitle={c.connection_id}
       status={{ label: st.label, tone: st.tone }}
-      actions={
-        <DrawerNote>
-          Configuration and approval are governed at the federation API: a second person approves each version against the fingerprint shown
-          here.
-        </DrawerNote>
-      }
+      actions={<ConnectionCommands c={c} d={d} me={me} />}
     >
       <DrawerFacts
         items={[
@@ -950,6 +989,7 @@ function ConnectionDrawer({
           </section>
         ))
       )}
+      {activity && <ConnectionActivity c={c} logins={activity.logins} links={activity.links} people={people} options={activity.options} />}
     </DetailDrawer>
   );
 }

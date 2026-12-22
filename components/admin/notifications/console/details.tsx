@@ -14,10 +14,13 @@ import {
   deliveryOf,
   guidanceOf,
   href,
+  isUnreadCopy,
   linkOf,
+  readStateOf,
   stepsOf,
   timelineOf,
   utcTime,
+  type AttemptsByCopy,
   type ChannelHealth,
   type Message,
   type Query,
@@ -84,6 +87,7 @@ export function DetailsCard({
   entityName,
   closeHref,
   receiptHref,
+  attempts = {},
   now,
 }: {
   m: Message;
@@ -92,14 +96,16 @@ export function DetailsCard({
   entityName: (id: string) => string;
   closeHref: string;
   receiptHref: string;
+  /** Delivery attempts per copy, when the reader may read them (data.ts loadAttempts). */
+  attempts?: AttemptsByCopy;
   now: number;
 }) {
   const guide = guidanceOf(m, now);
   const link = linkOf(m);
   const primary = deliveryOf(m.primary, now);
   const steps = stepsOf(m, now);
-  const unreadIds = m.copies.filter((c) => c.channel === "IN_APP" && !c.read_at).map((c) => c.notification_id);
-  const hasInApp = m.copies.some((c) => c.channel === "IN_APP");
+  const unreadIds = m.copies.filter(isUnreadCopy).map((c) => c.notification_id);
+  const read = readStateOf(m);
 
   return (
     <section aria-label="Notification details" className={cn(CARD, "flex flex-col @min-[80rem]:min-h-[822px]")} data-testid="nt-details">
@@ -166,7 +172,7 @@ export function DetailsCard({
               <Fact label="Entity / tenant">{entityName(m.entityId)}</Fact>
               <Fact label="Priority">{PRIORITY_LABEL[m.priority]}</Fact>
               <Fact label="Received">{utcTime(m.createdAt)}</Fact>
-              <Fact label="Read">{m.readAt ? utcTime(m.readAt) : hasInApp ? "Not yet" : "Not tracked for email"}</Fact>
+              <Fact label="Read">{m.readAt ? utcTime(m.readAt) : read === "unread" ? "Not yet" : read === "not_delivered" ? "Not delivered in-app" : "Not tracked for email"}</Fact>
               <Fact label="Source event">{m.primary.source_event_type || "—"}</Fact>
               <Fact label="Linked record">{m.primary.source_reference || "—"}</Fact>
               <Fact label="Correlation ID">
@@ -207,14 +213,9 @@ export function DetailsCard({
                         <dt className={cn("w-[96px] shrink-0", MUTED)}>Attempts</dt>
                         <dd className={INK}>{c.delivery_attempts ?? 0}</dd>
                       </div>
-                      {c.provider_response && (
-                        <div className="flex gap-2">
-                          <dt className={cn("w-[96px] shrink-0", MUTED)}>Provider note</dt>
-                          <dd className={cn("min-w-0 truncate", INK)} title={`${c.provider_response} — acceptance only, not proof it was read`}>
-                            {c.provider_response}
-                          </dd>
-                        </div>
-                      )}
+                      {/* No provider note here (18 Dec 2026): the provider's raw
+                          answer names internal hosts and message ids. Operators
+                          see it in the delivery register; the receipt keeps it. */}
                       {c.failure_reason && (
                         <div className="flex gap-2">
                           <dt className={cn("w-[96px] shrink-0", MUTED)}>Last problem</dt>
@@ -230,7 +231,7 @@ export function DetailsCard({
 
           {pane === "audit" && (
             <ol className="relative ml-[5px] border-l border-[#e4e9f0] dark:border-slate-700" data-testid="nt-timeline">
-              {timelineOf(m).map((e, i) => (
+              {timelineOf(m, attempts).map((e, i) => (
                 <li key={i} className="relative pb-[11px] pl-[16px]">
                   <span className={cn("absolute -left-[5px] top-[5px] h-[9px] w-[9px] rounded-full ring-2 ring-white dark:ring-slate-900", DOT[e.tone])} aria-hidden />
                   <p className={cn("text-[13px] font-semibold leading-[18px]", INK)}>{e.what}</p>
@@ -290,12 +291,16 @@ export function DetailsCard({
             <span
               className={cn("inline-flex h-[44px] items-center justify-center gap-[6px] rounded-[9px] border border-dashed border-[#dfe4ec] text-[13px] font-medium dark:border-slate-700", MUTED)}
               data-testid="nt-read-state"
-              title={m.readAt ? `Opened ${utcTime(m.readAt)}` : "Email cannot report whether it was opened."}
+              title={
+                m.readAt ? `Opened ${utcTime(m.readAt)}` : read === "not_delivered" ? "The in-app copy was not delivered, so there is nothing to mark." : "Email cannot report whether it was opened."
+              }
             >
               {m.readAt ? (
                 <>
                   <Check className="h-[14px] w-[14px] text-[#2f9a6b]" strokeWidth={2.6} aria-hidden /> Read
                 </>
+              ) : read === "not_delivered" ? (
+                "Not delivered in-app"
               ) : (
                 "No read status for email"
               )}

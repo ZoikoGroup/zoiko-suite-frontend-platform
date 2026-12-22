@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useDeferredValue, useEffect, useMemo, useState, useTransition } from "react";
 import { Clock, Layers, ShieldAlert, Users } from "lucide-react";
 import { Badge, Card, CardContent, StatCard } from "@/components/ui";
 import type {
@@ -974,6 +974,9 @@ export function PayrollConsole({
   const [period, setPeriod] = useState<string>(periods[0] ?? "all");
   const [entity, setEntity] = useState("");
   const [search, setSearch] = useState("");
+  // Filter on a deferred copy: the box updates on every key, the list
+  // re-filters when React has time, so typing never stutters on a long list.
+  const deferredSearch = useDeferredValue(search);
   const [status, setStatus] = useState("");
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
@@ -1053,7 +1056,7 @@ export function PayrollConsole({
   const kpis = specKpis(inScope, allExceptions);
   const filtered = inScope.filter(
     (r) =>
-      matchesRunSearch(r, search) &&
+      matchesRunSearch(r, deferredSearch) &&
       (!status ||
         validationPill(r, openBlockersFor(r.payroll_run_id, allExceptions))
           .state === status),

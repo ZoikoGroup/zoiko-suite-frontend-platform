@@ -13,7 +13,16 @@ import { cookies } from "next/headers";
 import { SESSION_COOKIE, decodeSession, toIdentity, type SessionIdentity } from "@/lib/auth";
 import type { ApiError } from "@/lib/api/client";
 import {
+  approveFederationVersion,
   approveSupportContext,
+  configureFederation,
+  createFederationLink,
+  moveFederationConnection,
+  refreshFederationKeys,
+  rejectFederationVersion,
+  reviewSupportContext,
+  rotateFederationMetadata,
+  type FederationConfigInput,
   createSubject,
   decidePasswordReset,
   explainIdentityError,
@@ -190,6 +199,11 @@ export async function identityCommand(_prev: AuthzResult, fd: FormData): Promise
       if (!r.ok) return fail(r.error);
       return { status: "done", message: "Session ended. Relying services refuse it within the revocation window." };
     }
+    case "support_review": {
+      const r = await reviewSupportContext(me, id);
+      if (!r.ok) return fail(r.error);
+      return { status: "done", message: "Reviewed: the support access is reconciled, with your name and the time." };
+    }
     case "support_approve": {
       if (!Number.isInteger(version) || version < 1) return { status: "error", message: "Reload the page: this request has no version." };
       const r = await approveSupportContext(me, id, version);
@@ -211,7 +225,96 @@ export async function identityCommand(_prev: AuthzResult, fd: FormData): Promise
       if (!r.ok) return fail(r.error);
       return { status: "done", message: "Support access revoked." };
     }
+    case "fed_configure": {
+      const config = federationConfig(fd);
+      if (typeof config === "string") return { status: "error", message: config };
+      const name = text(fd, "name");
+      if (!id && !name) return { status: "error", message: "Name the connection (for example the company's identity provider)." };
+      const r = await configureFederation(me, { connectionId: id || undefined, name: name || undefined, config });
+      if (!r.ok) return fail(r.error);
+      const v = r.data.versions?.[r.data.versions.length - 1];
+      return {
+        status: "pending",
+        message: `Version ${r.data.latest_version} is proposed. Someone else approves it against its fingerprint before any sign-in is admitted with it.`,
+        details: v ? [{ label: "Fingerprint", value: v.fingerprint }] : undefined,
+      };
+    }
+    case "fed_approve":
+    case "fed_reject": {
+      const why = text(fd, "reason");
+      if (!why) return { status: "error", message: "Say why." };
+      const n = Number(text(fd, "version"));
+      const r =
+        command === "fed_approve"
+          ? await approveFederationVersion(me, id, n, text(fd, "fingerprint"), why)
+          : await rejectFederationVersion(me, id, n, why);
+      if (!r.ok) return fail(r.error);
+      return { status: "done", message: command === "fed_approve" ? `Version ${n} is approved and in force.` : `Version ${n} is rejected; it never takes effect.` };
+    }
+    case "fed_suspend":
+    case "fed_resume":
+    case "fed_revoke": {
+      const why = text(fd, "reason");
+      if (!why) return { status: "error", message: "Say why." };
+      const move = command.slice(4) as "suspend" | "resume" | "revoke";
+      const r = await moveFederationConnection(me, id, move, why);
+      if (!r.ok) return fail(r.error);
+      return {
+        status: "done",
+        message:
+          move === "suspend"
+            ? "Suspended: no one signs in through it until it is resumed."
+            : move === "resume"
+              ? "Resumed: sign-ins through it are admitted again."
+              : "Revoked for good: no sign-in is admitted, and its linked people are suspended from it.",
+      };
+    }
+    case "fed_rotate": {
+      const uri = text(fd, "jwks_uri");
+      if (!uri) return { status: "error", message: "Give the new signing-key location." };
+      const r = await rotateFederationMetadata(me, id, uri);
+      if (!r.ok) return fail(r.error);
+      return { status: "pending", message: `Version ${r.data.latest_version} with the new key location is proposed; it takes effect once someone else approves it.` };
+    }
+    case "fed_refresh": {
+      const r = await refreshFederationKeys(me, id);
+      if (!r.ok) return fail(r.error);
+      return { status: "done", message: `Signing keys fetched now${typeof r.data.keys === "number" ? `: ${r.data.keys} key${r.data.keys === 1 ? "" : "s"}` : ""}.` };
+    }
+    case "fed_link": {
+      const subject = text(fd, "subject");
+      const principal = text(fd, "principal_id");
+      if (!subject || !principal) return { status: "error", message: "Give the person and their subject at the identity provider." };
+      const r = await createFederationLink(me, { connectionId: id, subject, principalId: principal });
+      if (!r.ok) return fail(r.error);
+      return { status: "done", message: `Linked: ${subject} now signs in as this person through the connection.` };
+    }
     default:
       return { status: "error", message: "Unknown command." };
   }
+}
+
+/** The trust configuration from a federation form, or what is missing. */
+function federationConfig(fd: FormData): FederationConfigInput | string {
+  const issuer = text(fd, "issuer");
+  const audience = text(fd, "audience");
+  const jwks = text(fd, "jwks_uri");
+  if (!issuer || !audience || !jwks) return "Give the issuer, the client id and the signing-key location.";
+  const algs = fd.getAll("allowed_algs").map(String).filter(Boolean);
+  const amr = text(fd, "mfa_amr_values")
+    .split(/[\s,]+/)
+    .filter(Boolean);
+  const outage = text(fd, "outage_behavior") === "CACHED_KEYS" ? "CACHED_KEYS" : "FAIL_CLOSED";
+  const grace = Number(text(fd, "key_grace_seconds") || "0");
+  return {
+    issuer,
+    audience,
+    jwks_uri: jwks,
+    allowed_algs: algs.length ? algs : ["RS256"],
+    ...(amr.length ? { mfa_amr_values: amr } : {}),
+    max_token_age_seconds: Number(text(fd, "max_token_age_seconds") || "300"),
+    outage_behavior: outage,
+    ...(outage === "CACHED_KEYS" ? { key_grace_seconds: grace || 3600 } : {}),
+    jit_enabled: fd.get("jit_enabled") === "on",
+  };
 }

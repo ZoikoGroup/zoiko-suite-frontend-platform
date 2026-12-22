@@ -14,6 +14,9 @@ const TONE = {
   // Warning, like `failed` — but the two say different things, and the message
   // carries the difference: a retrying notice has not been given up on.
   retrying: "warning",
+  // Neither is a fault: the recipient's own preferences at work.
+  held: "neutral",
+  muted: "neutral",
   failed: "warning",
   denied: "error",
   error: "error",
@@ -109,6 +112,22 @@ export function SendNotificationForm({ templates, templatesError }: Props) {
               </option>
             ))}
           </select>
+        </div>
+
+        <div className="sm:col-span-2">
+          <label htmlFor="communication_class" className={LABEL}>
+            Message class
+          </label>
+          <select id="communication_class" name="communication_class" defaultValue="T0" className={FIELD}>
+            <option value="T0">T0 — Transactional (always delivered)</option>
+            <option value="A1">A1 — Operational (follows the recipient&rsquo;s preferences)</option>
+            <option value="S0">S0 — Security (always delivered)</option>
+          </select>
+          <p className="mt-1 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+            Fixed when the notice is created. Only A1 is muted or held by the recipient&rsquo;s
+            preferences: a muted channel records it as not delivered, quiet hours hold an email
+            until they end. Security and transactional notices always go out.
+          </p>
         </div>
 
         {/* ── Content: a template, or free text ─────────────────────────── */}

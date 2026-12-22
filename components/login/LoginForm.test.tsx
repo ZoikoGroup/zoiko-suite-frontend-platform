@@ -40,6 +40,14 @@ vi.mock("@/lib/firebase/client", async () => {
   };
 });
 
+const identityReset = vi.hoisted(() => ({ calls: [] as string[], answer: { ok: true } as { ok: true } | { ok: false; message: string } }));
+vi.mock("@/app/login/actions", () => ({
+  requestPasswordReset: async (email: string) => {
+    identityReset.calls.push(email);
+    return identityReset.answer;
+  },
+}));
+
 import { LoginForm } from "./LoginForm";
 
 function tab(name: string) {
@@ -328,13 +336,26 @@ describe("Reset Password", () => {
     expect((document.getElementById("email") as HTMLInputElement).value).toBe("sam@zoiko.test");
   });
 
-  it("cannot be sent when the console does not sign in with Firebase", () => {
+  // 22 Dec 2026: without Firebase the reset goes to identity-context-svc
+  // (POST /v1/account/password/forgot), which answers alike for every address.
+  it("asks the identity service when the console does not sign in with Firebase", async () => {
     fb.enabled = false;
+    identityReset.calls = [];
+    identityReset.answer = { ok: true };
     render(<LoginForm initialView="reset" />);
-    expect(screen.getByRole("status").textContent).toBe(
-      "Password reset by email isn't available on this console. Ask your administrator to reset your password.",
-    );
-    expect((screen.getByRole("button", { name: "Send reset link" }) as HTMLButtonElement).disabled).toBe(true);
+    type("reset-email", " sam@zoiko.test ");
+    submit();
+    expect(await screen.findByText("Check your inbox")).toBeTruthy();
+    expect(identityReset.calls).toEqual(["sam@zoiko.test"]);
+  });
+
+  it("says when the identity service throttles the reset", async () => {
+    fb.enabled = false;
+    identityReset.answer = { ok: false, message: "Too many requests from here. Wait a few minutes, then try again." };
+    render(<LoginForm initialView="reset" />);
+    type("reset-email", "sam@zoiko.test");
+    submit();
+    expect((await screen.findByRole("alert")).textContent).toBe("Too many requests from here. Wait a few minutes, then try again.");
   });
 });
 
@@ -370,5 +391,35 @@ describe("Login through the identity service", () => {
     expect(fetchMock).toHaveBeenLastCalledWith("/api/auth/login", expect.objectContaining({ body: JSON.stringify({ code: "000000" }) }));
     await screen.findByText(/wasn't accepted/);
     expect(screen.getByTestId("authenticator-setup")).toBeTruthy();
+  });
+
+  // 22 Dec 2026: a passkey is offered in this form, beside the code or alone.
+  it("offers the passkey beside the code when the account has both", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ success: false, step: "code", code: true, passkey: true }), { status: 200 })));
+    render(<LoginForm />);
+    type("email", "priya.test@zoikosuite.com");
+    type("password", "Secret123!");
+    submit();
+    expect(await screen.findByTestId("use-passkey")).toBeTruthy();
+    expect(screen.getByLabelText("Or enter your authenticator code")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Verify" })).toBeTruthy();
+  });
+
+  it("asks only for the passkey when it is the account's one second factor, and says when it can't be used", async () => {
+    const replies = [
+      new Response(JSON.stringify({ success: false, step: "code", code: false, passkey: true }), { status: 200 }),
+      new Response(JSON.stringify({ error: "A passkey can't be used for this sign-in. Use your authenticator code." }), { status: 400 }),
+    ];
+    const fetchMock = vi.fn(async () => replies.shift()!);
+    vi.stubGlobal("fetch", fetchMock);
+    render(<LoginForm />);
+    type("email", "priya.test@zoikosuite.com");
+    type("password", "Secret123!");
+    submit();
+    fireEvent.click(await screen.findByTestId("use-passkey"));
+    expect(document.getElementById("code")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Verify" })).toBeNull();
+    await waitFor(() => expect(fetchMock).toHaveBeenLastCalledWith("/api/auth/login", expect.objectContaining({ body: JSON.stringify({ passkey: "begin" }) })));
+    expect((await screen.findByRole("alert")).textContent).toBe("A passkey can't be used for this sign-in. Use your authenticator code.");
   });
 });

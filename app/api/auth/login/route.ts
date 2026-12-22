@@ -49,11 +49,11 @@ import {
   type LoginTransaction,
   type OidcConfig,
 } from "@/lib/oidc";
-import { beginPasswordSignIn, continueWithCode, type PasswordSignInOutcome } from "@/lib/oidc-password";
+import { beginPasswordSignIn, continueWithCode, passkeyBegin, passkeyFinish, type PasswordSignInOutcome } from "@/lib/oidc-password";
 import { passwordRefusal } from "@/lib/sign-in-refusal";
 import { firebaseAuthMode } from "@/lib/firebase/session";
 
-type LoginBody = { email?: unknown; password?: unknown; code?: unknown };
+type LoginBody = { email?: unknown; password?: unknown; code?: unknown; passkey?: unknown; assertion?: unknown; session?: unknown };
 
 /** Claims the console reads back out of the envelope it was just handed. */
 type EnvelopeClaims = {
@@ -104,8 +104,35 @@ async function oidcLogin(request: NextRequest, cfg: OidcConfig, body: LoginBody 
   const email = typeof body?.email === "string" ? body.email.trim() : "";
   const password = typeof body?.password === "string" ? body.password : "";
 
+  // The second step by passkey (22 Dec 2026): "begin" hands the browser the
+  // request options; "finish" hands the assertion to the hosted login, which
+  // completes the sign-in exactly as a code would.
+  if (body?.passkey === "begin") {
+    const tx = decodeLoginTransaction(request.cookies.get(LOGIN_TX_COOKIE)?.value);
+    if (!tx) return withTx(NextResponse.json({ error: passwordRefusal("expired").error, restart: true }, { status: 400 }), null);
+    const b = await passkeyBegin(tx);
+    if (b.ok) {
+      const response = NextResponse.json({ options: b.options, session: b.session });
+      response.headers.set("Cache-Control", "no-store");
+      return response;
+    }
+    if (b.reason === "unavailable") return NextResponse.json({ error: "The sign-in service isn't reachable right now. Try again shortly." }, { status: 503 });
+    if (b.reason === "expired") return withTx(NextResponse.json({ error: passwordRefusal("expired").error, restart: true }, { status: 400 }), null);
+    return NextResponse.json({ error: "A passkey can't be used for this sign-in. Use your authenticator code." }, { status: 400 });
+  }
+
   let outcome: PasswordSignInOutcome;
-  if (code) {
+  if (body?.passkey === "finish") {
+    const tx = decodeLoginTransaction(request.cookies.get(LOGIN_TX_COOKIE)?.value);
+    if (!tx) return withTx(NextResponse.json({ error: passwordRefusal("expired").error, restart: true }, { status: 400 }), null);
+    const assertion = typeof body.assertion === "string" ? body.assertion : "";
+    const session = typeof body.session === "string" ? body.session : "";
+    if (!assertion || !session) return NextResponse.json({ error: "The passkey answer was incomplete. Try again." }, { status: 400 });
+    outcome = await passkeyFinish(cfg, tx, assertion, session);
+    if (outcome.kind === "refused" && outcome.reason === "invalid_code") {
+      return withTx(NextResponse.json({ error: "The passkey was not accepted. Try again, or use your authenticator code." }, { status: 401 }), outcome.tx ?? null);
+    }
+  } else if (code) {
     const tx = decodeLoginTransaction(request.cookies.get(LOGIN_TX_COOKIE)?.value);
     if (!tx) return withTx(NextResponse.json({ error: passwordRefusal("expired").error, restart: true }, { status: 400 }), null);
     outcome = await continueWithCode(cfg, tx, code);
@@ -127,7 +154,7 @@ async function oidcLogin(request: NextRequest, cfg: OidcConfig, body: LoginBody 
       return withTx(response, null);
     }
     case "second_factor":
-      return withTx(NextResponse.json({ success: false, step: "code" }), outcome.tx);
+      return withTx(NextResponse.json({ success: false, step: "code", code: outcome.methods.code, passkey: outcome.methods.passkey }), outcome.tx);
     case "enrol": {
       // No authenticator yet and the organisation requires one: the reader
       // sets it up here before anything is signed in. The secret goes to this

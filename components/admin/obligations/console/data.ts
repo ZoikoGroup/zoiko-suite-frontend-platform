@@ -38,11 +38,13 @@ export type Query = {
   pane?: string;
   /** "closed" keeps the card shut until a row is picked. */
   drawer?: string;
-  /** "1": the Add Obligation panel under the header. */
+  /** "1": the Add Obligation panel under the header; "evaluate": Evaluate from Rule. */
   new?: string;
+  /** The catalogue definition Evaluate starts from (linked from the catalogue). */
+  definition?: string;
 };
 
-const KEYS: (keyof Query)[] = ["tab", "q", "entity", "jurisdiction", "source", "status", "page", "size", "id", "pane", "drawer", "new"];
+const KEYS: (keyof Query)[] = ["tab", "q", "entity", "jurisdiction", "source", "status", "page", "size", "id", "pane", "drawer", "new", "definition"];
 
 export function queryOf(params: Record<string, string | string[] | undefined>): Query {
   const out: Query = {};
@@ -101,6 +103,8 @@ export type ConsoleData = {
   entityErrors: { entityId: string; name: string; error: ApiError }[];
   /** No summary: only the session's entity was read. */
   scopedToSession: boolean;
+  /** Entities (names) whose whole register was refused, so only the caller's own obligations there were read. */
+  ownedOnly: string[];
   obligations: Read<O.Obligation[]>;
   clocksError: ApiError | null;
   reviewsError: ApiError | null;
@@ -151,7 +155,15 @@ export async function loadConsole(identity: SessionIdentity): Promise<ConsoleDat
     targets.map(async (entityId) => {
       const caller = { ...identity, legalEntityId: entityId };
       const [obl, clk] = await Promise.all([O.listAllObligations(entityId, caller), O.listEntityClocks(entityId, caller)]);
-      return { entityId, obl, clk };
+      // No read grant on the entity's register: the caller's own obligations
+      // there, which obligations-svc lets an owner list. Without this an owner
+      // such as hr.director@ saw "the register could not be read" and none of
+      // their own rows (hand walkthrough 22 Dec 2026).
+      const own =
+        !obl.ok && obl.error.status === 403 && identity.principalId
+          ? await O.listAllObligations(entityId, caller, undefined, identity.principalId)
+          : null;
+      return { entityId, obl, clk, own };
     }),
   );
 
@@ -159,13 +171,19 @@ export async function loadConsole(identity: SessionIdentity): Promise<ConsoleDat
   const clocks: O.Clock[] = [];
   const entityErrors: ConsoleData["entityErrors"] = [];
   const readEntities: string[] = [];
+  const ownedOnly: string[] = [];
   let truncated = false;
   let clocksError: ApiError | null = null;
-  for (const { entityId, obl, clk } of reads) {
+  for (const { entityId, obl, clk, own } of reads) {
     if (obl.ok) {
       readEntities.push(entityId);
       obligations.push(...obl.data.obligations);
       truncated ||= obl.data.truncated;
+    } else if (own?.ok) {
+      readEntities.push(entityId);
+      ownedOnly.push(entityName(entities, entityId));
+      obligations.push(...own.data.obligations);
+      truncated ||= own.data.truncated;
     } else {
       entityErrors.push({ entityId, name: entityName(entities, entityId), error: obl.error });
     }
@@ -203,6 +221,7 @@ export async function loadConsole(identity: SessionIdentity): Promise<ConsoleDat
     readEntities,
     entityErrors,
     scopedToSession,
+    ownedOnly,
     obligations: allFailed ? { data: null, error: entityErrors[0].error } : { data: obligations, error: null },
     clocksError,
     reviewsError: reviews.error,

@@ -11,6 +11,9 @@ export const USERS = {
   counsel: { email: "legal.counsel@zoikosuite.com", password: "Zoiko@Legal2026!" },
   cfo: { email: "cfo@zoikosuite.com", password: "Zoiko@Finance2026!" },
   hr: { email: "hr.director@zoikosuite.com", password: "Zoiko@People2026!" },
+  // Holds roles at platform scope only, so it is refused operator pages on
+  // entity 2222 (gateway diagnostics); its TOTP key is kept by passCodeStep.
+  tax: { email: "tax.officer@zoikosuite.com", password: "Zoiko@Tax2026!" },
 } as const;
 
 export type Who = keyof typeof USERS;
@@ -21,6 +24,7 @@ export const PRINCIPAL = {
   cfo: "55555555-5555-5555-5555-555555555555",
   counsel: "66666666-6666-6666-6666-666666666666",
   hr: "77777777-7777-7777-7777-777777777777",
+  tax: "44444444-4444-4444-4444-444444444444",
 } as const;
 
 export const TENANT = "11111111-1111-1111-1111-111111111111";
