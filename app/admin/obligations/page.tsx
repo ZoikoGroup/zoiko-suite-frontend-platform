@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Info, Plus, Upload } from "lucide-react";
+import { BookOpen, Calculator, Info, Plus, Upload } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Breadcrumbs } from "@/components/admin/shared/Breadcrumbs";
 import { ControlsFooter } from "@/components/admin/console";
@@ -30,7 +30,8 @@ import {
   jurisdictionOptions,
 } from "@/components/admin/obligations/console/register";
 import { DetailsCard, MissingCard } from "@/components/admin/obligations/console/drawer";
-import { AddObligationPanel } from "@/components/admin/obligations/console/create";
+import { AddObligationPanel, EvaluatePanel } from "@/components/admin/obligations/console/create";
+import { listEscalationPolicies, listObligationDefinitions } from "@/lib/api/obligations";
 
 export const metadata: Metadata = { title: "Obligations | Zoiko Suite" };
 
@@ -62,6 +63,15 @@ export default async function ObligationsPage({ searchParams }: { searchParams: 
   }
   const identity = current.identity;
   const data = await loadConsole(identity);
+  // The catalogue, read only while the Evaluate panel is open.
+  const [definitions, policies] =
+    query.new === "evaluate" ? await Promise.all([listObligationDefinitions(identity), listEscalationPolicies(identity)]) : [null, null];
+  const policyOptions = policies?.ok
+    ? policies.data.items
+        .filter((p) => p.status === "ACTIVE")
+        .sort((a, b) => a.policy_code.localeCompare(b.policy_code))
+        .map((p) => ({ value: p.escalation_policy_id, label: `${p.policy_code} v${p.version} (${p.milestones?.length ?? 0} steps)` }))
+    : [];
   const { model } = data;
 
   // Tabs count over the search and filters; the table shows the chosen tab.
@@ -125,6 +135,21 @@ export default async function ObligationsPage({ searchParams }: { searchParams: 
               </button>
             </form>
             <Link
+              href="/admin/obligations/catalogue"
+              className="inline-flex h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 text-[15px] font-medium text-navy-950 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <BookOpen className="h-4 w-4" />
+              Catalogue
+            </Link>
+            <Link
+              href={href(query, { new: query.new === "evaluate" ? undefined : "evaluate" })}
+              scroll={false}
+              className="inline-flex h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 text-[15px] font-medium text-navy-950 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <Calculator className="h-4 w-4" />
+              Evaluate from Rule
+            </Link>
+            <Link
               href={href(query, { new: query.new === "1" ? undefined : "1" })}
               scroll={false}
               className="inline-flex h-11 items-center gap-2 rounded-lg bg-gold-500 px-5 text-[15px] font-semibold text-white shadow-sm shadow-gold-600/20 hover:bg-gold-600"
@@ -138,6 +163,7 @@ export default async function ObligationsPage({ searchParams }: { searchParams: 
       </header>
 
       <AddObligationPanel data={data} query={query} defaultEntity={identity.legalEntityId} />
+      <EvaluatePanel data={data} query={query} definitions={definitions} defaultEntity={identity.legalEntityId} policies={policyOptions} />
 
       {readError && <Notice><span className="font-semibold">The obligation register could not be read.</span> {readError.message}</Notice>}
       {!readError && data.entityErrors.length > 0 && (

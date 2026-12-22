@@ -38,11 +38,13 @@ export type Query = {
   pane?: string;
   /** "closed" keeps the card shut until a row is picked. */
   drawer?: string;
-  /** "1": the Add Obligation panel under the header. */
+  /** "1": the Add Obligation panel under the header; "evaluate": Evaluate from Rule. */
   new?: string;
+  /** The catalogue definition Evaluate starts from (linked from the catalogue). */
+  definition?: string;
 };
 
-const KEYS: (keyof Query)[] = ["tab", "q", "entity", "jurisdiction", "source", "status", "page", "size", "id", "pane", "drawer", "new"];
+const KEYS: (keyof Query)[] = ["tab", "q", "entity", "jurisdiction", "source", "status", "page", "size", "id", "pane", "drawer", "new", "definition"];
 
 export function queryOf(params: Record<string, string | string[] | undefined>): Query {
   const out: Query = {};

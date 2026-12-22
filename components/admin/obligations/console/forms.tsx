@@ -10,7 +10,6 @@ import Link from "next/link";
 import { CheckCircle2, Clock3, MoreHorizontal } from "lucide-react";
 import { uiZoom } from "@/lib/ui-zoom";
 import { Button } from "@/components/ui";
-import { ResultBanner } from "@/components/admin/shared";
 import { FIELD, HINT, LABEL, OPTIONAL } from "@/components/admin/shared/form";
 import {
   addFiling,
@@ -18,58 +17,22 @@ import {
   editAttributes,
   endLinkAction,
   linkControlAction,
+  applyClockAuthorityAction,
+  clockCommandAction,
+  evaluateAction,
   moveFilingAction,
   moveStatus,
   recordApplicabilityAction,
+  requestClockApprovalAction,
   requestReview,
+  satisfyObligationAction,
+  startClockAction,
+  workflowLinkAction,
 } from "@/app/admin/obligations/console-actions";
 import { IDLE, type CommandState } from "@/app/admin/obligations/console-state";
+import { Outcome, useDraftKey } from "./outcome";
 
-const TONE = { done: "success", unchanged: "neutral", refused: "warning", error: "error", idle: "neutral" } as const;
-
-function Outcome({ state, recordHref }: { state: CommandState; recordHref?: (id: string) => string }) {
-  if (state.status === "idle") return null;
-  return (
-    <ResultBanner tone={TONE[state.status]} message={state.message} testId="ob-outcome">
-      {(state.details?.length || (state.obligationId && recordHref)) && (
-        <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
-          {state.details?.map((d) => (
-            <div key={d.label} className="contents">
-              <dt className="text-slate-500">{d.label}</dt>
-              <dd className="font-mono">{d.value}</dd>
-            </div>
-          ))}
-          {state.obligationId && recordHref && (
-            <div className="contents">
-              <dt className="text-slate-500">Record</dt>
-              <dd>
-                <Link href={recordHref(state.obligationId)} className="font-medium text-navy-700 underline-offset-2 hover:underline dark:text-navy-300">
-                  Open full record
-                </Link>
-              </dd>
-            </div>
-          )}
-        </dl>
-      )}
-    </ResultBanner>
-  );
-}
-
-/**
- * The Idempotency-Key of the draft in the form. A double submit of one draft
- * sends one key, so it collapses to one write. Once the service has recorded
- * the draft (done, or an unchanged replay), the next draft typed into the same
- * open form gets a new key: reusing the old one with a different body is an
- * idempotency_key_conflict, and the second obligation was refused (live walk,
- * 21 Dec 2026).
- */
-function useDraftKey(state: CommandState): string {
-  const [draft, setDraft] = useState(() => ({ key: crypto.randomUUID(), after: state }));
-  if (draft.after !== state && (state.status === "done" || state.status === "unchanged")) {
-    setDraft({ key: crypto.randomUUID(), after: state });
-  }
-  return draft.key;
-}
+export { Outcome, useDraftKey } from "./outcome";
 
 /**
  * The register row's "…" menu. Fixed-positioned so the table's scroller never
@@ -629,6 +592,371 @@ export function RecordApplicabilityForm({
       <p className={HINT}>Recorded as your decision. A new decision replaces the one in force from its date; earlier ones stay in the history.</p>
       <Button type="submit" size="sm" loading={pending}>Record decision</Button>
       <Outcome state={state} />
+    </form>
+  );
+}
+
+// ── Deadline clocks ──────────────────────────────────────────────────────────
+
+const CLOCK_CLASS_LABEL: Record<string, string> = {
+  HARD_LEGAL: "Hard legal (statutory deadline)",
+  REGULATORY: "Regulatory",
+  CONTRACTUAL: "Contractual",
+  INTERNAL_SLA: "Internal SLA",
+  ADVISORY: "Advisory",
+};
+
+const EVIDENCE_HINT = "One per line, TYPE:reference — e.g. FILING_RECEIPT:MTD-2026-Q4-001";
+
+function EvidenceBox({ id, label = "Evidence references" }: { id: string; label?: string }) {
+  return (
+    <div>
+      <label htmlFor={id} className={LABEL}>{label}</label>
+      <textarea id={id} name="evidence_refs" required rows={2} placeholder={EVIDENCE_HINT} className={FIELD} />
+    </div>
+  );
+}
+
+/** The rule, facts and trigger a clock is calculated from; shared by Start clock and Evaluate. */
+function ClockStartFields({ prefix, jurisdictionCode, clockClass, policies = [] }: { prefix: string; jurisdictionCode: string; clockClass?: string; policies?: Option[] }) {
+  return (
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div>
+        <label htmlFor={`${prefix}_class`} className={LABEL}>Clock class</label>
+        <select id={`${prefix}_class`} name="clock_class" defaultValue={clockClass ?? "REGULATORY"} className={FIELD}>
+          {Object.entries(CLOCK_CLASS_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
+      </div>
+      <div>
+        <label htmlFor={`${prefix}_jur`} className={LABEL}>Jurisdiction code</label>
+        <input id={`${prefix}_jur`} name="jurisdiction_code" required defaultValue={jurisdictionCode} className={FIELD} />
+      </div>
+      <div>
+        <label htmlFor={`${prefix}_rule`} className={LABEL}>Rule&apos;s obligation code</label>
+        <input id={`${prefix}_rule`} name="rule_obligation_code" required placeholder="e.g. VAT_RETURN" className={FIELD} />
+      </div>
+      <div>
+        <label htmlFor={`${prefix}_period`} className={LABEL}>Period end <span className={OPTIONAL}>(or event date)</span></label>
+        <input id={`${prefix}_period`} name="period_end" type="date" className={FIELD} />
+      </div>
+      <div>
+        <label htmlFor={`${prefix}_event_date`} className={LABEL}>Event date <span className={OPTIONAL}>(or period end)</span></label>
+        <input id={`${prefix}_event_date`} name="event_date" type="date" className={FIELD} />
+      </div>
+      <div>
+        <label htmlFor={`${prefix}_etype`} className={LABEL}>What happened (trigger)</label>
+        <input id={`${prefix}_etype`} name="event_type" required defaultValue="accounting.period.closed" className={FIELD} />
+      </div>
+      <div>
+        <label htmlFor={`${prefix}_stype`} className={LABEL}>Source record type</label>
+        <input id={`${prefix}_stype`} name="source_object_type" required defaultValue="ACCOUNTING_PERIOD" className={FIELD} />
+      </div>
+      <div>
+        <label htmlFor={`${prefix}_sid`} className={LABEL}>Source record id</label>
+        <input id={`${prefix}_sid`} name="source_object_id" required placeholder="e.g. P-2026-12" className={FIELD} />
+      </div>
+      <div className="sm:col-span-2">
+        <label htmlFor={`${prefix}_policy`} className={LABEL}>Escalation policy <span className={OPTIONAL}>(optional)</span></label>
+        <select id={`${prefix}_policy`} name="escalation_policy_id" defaultValue="" className={FIELD}>
+          <option value="">{policies.length ? "None: only the due-soon warning" : "None (the catalogue holds no active policy)"}</option>
+          {policies.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+        </select>
+        <p className={HINT}>The warnings and escalations the clock follows, from the <Link href="/admin/obligations/catalogue?tab=policies" className="underline">obligation catalogue</Link>.</p>
+      </div>
+    </div>
+  );
+}
+
+/** Start a deadline clock on this obligation. */
+export function StartClockForm({ obligationId, entityId, jurisdictionCode, clockClass, policies }: { obligationId: string; entityId: string; jurisdictionCode: string; clockClass?: string; policies?: Option[] }) {
+  const [state, action, pending] = useActionState<CommandState, FormData>(startClockAction, IDLE);
+  const draftKey = useDraftKey(state);
+  return (
+    <form action={action} className="space-y-3">
+      <input type="hidden" name="obligation_id" value={obligationId} />
+      <input type="hidden" name="legal_entity_id" value={entityId} />
+      <input type="hidden" name="draft_key" value={draftKey} />
+      <ClockStartFields prefix="sc" jurisdictionCode={jurisdictionCode} clockClass={clockClass} policies={policies} />
+      <div className="flex flex-wrap items-center gap-4 text-[13px] text-slate-700 dark:text-slate-300">
+        <label className="flex items-center gap-2"><input type="checkbox" name="planned" /> Start as planned (activate later)</label>
+        <label className="flex items-center gap-2">Warn <input name="due_soon_days" type="number" min={0} max={366} placeholder="—" className={`${FIELD} w-20`} /> days before</label>
+      </div>
+      <p className={HINT}>The due date is calculated by jurisdiction-rules-svc from the rule and the date; it is never typed in.</p>
+      <Button type="submit" size="sm" loading={pending}>Start clock</Button>
+      <Outcome state={state} />
+    </form>
+  );
+}
+
+/** Activate, fulfil with evidence, or recalculate one clock. */
+export function ClockCommandForm({
+  obligationId,
+  entityId,
+  clockId,
+  version,
+  command,
+  available,
+}: {
+  obligationId: string;
+  entityId: string;
+  clockId: string;
+  version: number;
+  command: "activate" | "satisfy" | "recalculate";
+  /** The clock takes this command now and the caller may run it. Rendered
+   *  either way, so the answer to the command that ended it stays shown. */
+  available: boolean;
+}) {
+  const [state, action, pending] = useActionState<CommandState, FormData>(clockCommandAction, IDLE);
+  const draftKey = useDraftKey(state);
+  if (!available) return state.status === "idle" ? null : <Outcome state={state} />;
+  const form = (
+    <form action={action} className="space-y-2">
+      <input type="hidden" name="obligation_id" value={obligationId} />
+      <input type="hidden" name="legal_entity_id" value={entityId} />
+      <input type="hidden" name="clock_id" value={clockId} />
+      <input type="hidden" name="row_version" value={version} />
+      <input type="hidden" name="command" value={command} />
+      <input type="hidden" name="draft_key" value={draftKey} />
+      {command === "satisfy" && (
+        <>
+          <EvidenceBox id={`cs_ev_${clockId}`} />
+          <input name="domain_confirmation_ref" maxLength={200} placeholder="Authority's confirmation reference (optional)" aria-label="Confirmation reference" className={FIELD} />
+        </>
+      )}
+      {command === "recalculate" && (
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <input name="reason_code" required list="clock-reasons" placeholder="Reason code, e.g. CALENDAR_CORRECTED" aria-label="Reason code" className={FIELD} />
+          <input name="reason_text" maxLength={500} placeholder="What changed (optional)" aria-label="Reason" className={FIELD} />
+        </div>
+      )}
+      <Button type="submit" size="sm" variant={command === "activate" ? "primary" : "secondary"} loading={pending}>
+        {command === "activate" ? "Activate clock" : command === "satisfy" ? "Fulfil with this evidence" : "Recalculate"}
+      </Button>
+      <Outcome state={state} />
+    </form>
+  );
+  if (command === "activate") return form;
+  return (
+    <details>
+      <summary className="cursor-pointer text-[12.5px] font-medium">{command === "satisfy" ? "Fulfil this clock" : "Recalculate"}</summary>
+      <div className="mt-2">{form}</div>
+    </details>
+  );
+}
+
+/**
+ * Waive a clock, or mark it not applicable: step 1 asks a second person to
+ * approve exactly this reason and evidence; step 2 applies the approved
+ * workflow, with the same reason code and evidence (the service checks they
+ * match what was approved).
+ */
+export function ClockAuthorityForms({
+  obligationId,
+  entityId,
+  clockId,
+  version,
+  kind,
+  people,
+  approvals,
+  decisions,
+  available,
+}: {
+  obligationId: string;
+  entityId: string;
+  clockId: string;
+  version: number;
+  kind: "waive" | "not-applicable";
+  people: Option[];
+  /** APPROVED workflows of this kind about this clock. */
+  approvals: Option[];
+  /** NOT_APPLICABLE applicability decisions (not-applicable only). */
+  decisions: Option[];
+  /** As on ClockCommandForm: rendered either way, so the final answer stays. */
+  available: boolean;
+}) {
+  const [askState, ask, asking] = useActionState<CommandState, FormData>(requestClockApprovalAction, IDLE);
+  const [applyState, apply, applying] = useActionState<CommandState, FormData>(applyClockAuthorityAction, IDLE);
+  const askKey = useDraftKey(askState);
+  const applyKey = useDraftKey(applyState);
+  const noun = kind === "waive" ? "waiver" : "not-applicable decision";
+  if (!available) return applyState.status === "idle" ? null : <Outcome state={applyState} />;
+  const hidden = (
+    <>
+      <input type="hidden" name="obligation_id" value={obligationId} />
+      <input type="hidden" name="legal_entity_id" value={entityId} />
+      <input type="hidden" name="clock_id" value={clockId} />
+      <input type="hidden" name="kind" value={kind} />
+    </>
+  );
+  return (
+    <details>
+    <summary className="cursor-pointer text-[12.5px] font-medium">{kind === "waive" ? "Waive this clock" : "Mark not applicable"}</summary>
+    <div className="mt-2 space-y-3">
+      <form action={ask} className="space-y-2 rounded-lg bg-slate-50 p-3 dark:bg-slate-800/50">
+        {hidden}
+        <input type="hidden" name="draft_key" value={askKey} />
+        <p className="text-[12.5px] font-semibold text-navy-950 dark:text-slate-100">1. Ask for approval of the {noun}</p>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <input name="reason_code" required list="clock-reasons" placeholder={kind === "waive" ? "Reason code, e.g. REGULATOR_EXEMPTION" : "Reason code, e.g. NOT_IN_SCOPE"} aria-label="Reason code" className={FIELD} />
+          <select name="approver" required defaultValue="" aria-label="Approver" className={FIELD}>
+            <option value="" disabled>Who approves…</option>
+            {people.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+          </select>
+        </div>
+        <EvidenceBox id={`ca_ev_${kind}_${clockId}`} />
+        <Button type="submit" size="sm" variant="secondary" loading={asking}>Ask for approval</Button>
+        <Outcome state={askState} />
+      </form>
+      <form action={apply} className="space-y-2 rounded-lg bg-slate-50 p-3 dark:bg-slate-800/50">
+        {hidden}
+        <input type="hidden" name="row_version" value={version} />
+        <input type="hidden" name="draft_key" value={applyKey} />
+        <p className="text-[12.5px] font-semibold text-navy-950 dark:text-slate-100">2. Apply the approved {noun}</p>
+        {approvals.length === 0 ? (
+          <p className={HINT}>No approved request for this clock yet. Once the approver approves it on Workflows &amp; Approvals, it appears here.</p>
+        ) : (
+          <>
+            <select name="approval_reference" required defaultValue={approvals[0]?.value} aria-label="Approved workflow" className={FIELD}>
+              {approvals.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}
+            </select>
+            {kind === "not-applicable" && (
+              decisions.length === 0 ? (
+                <p className={HINT}>A not-applicable call rests on a NOT APPLICABLE applicability decision: record one on the Applicability tab first.</p>
+              ) : (
+                <select name="applicability_decision_id" required defaultValue={decisions[0]?.value} aria-label="Applicability decision" className={FIELD}>
+                  {decisions.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
+                </select>
+              )
+            )}
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <input name="reason_code" required list="clock-reasons" placeholder="The same reason code as asked" aria-label="Reason code" className={FIELD} />
+              <input name="reason_text" maxLength={500} placeholder="Note (optional)" aria-label="Note" className={FIELD} />
+            </div>
+            <EvidenceBox id={`cp_ev_${kind}_${clockId}`} label="The same evidence references as asked" />
+            <Button type="submit" size="sm" loading={applying}>{kind === "waive" ? "Waive the clock" : "Mark not applicable"}</Button>
+          </>
+        )}
+        <Outcome state={applyState} />
+      </form>
+    </div>
+    </details>
+  );
+}
+
+/** Suggested reason codes for clock commands (any code is accepted). */
+export function ClockReasonList() {
+  return (
+    <datalist id="clock-reasons">
+      {["REGULATOR_EXEMPTION", "NOT_IN_SCOPE", "BELOW_THRESHOLD", "CALENDAR_CORRECTED", "FACTS_CORRECTED", "DUPLICATE", "OTHER"].map((c) => <option key={c} value={c} />)}
+    </datalist>
+  );
+}
+
+/** Fulfil every running clock of the obligation with one set of evidence. */
+export function SatisfyObligationForm({ obligationId, entityId, version }: { obligationId: string; entityId: string; version: number }) {
+  const [state, action, pending] = useActionState<CommandState, FormData>(satisfyObligationAction, IDLE);
+  const draftKey = useDraftKey(state);
+  return (
+    <form action={action} className="space-y-2">
+      <input type="hidden" name="obligation_id" value={obligationId} />
+      <input type="hidden" name="legal_entity_id" value={entityId} />
+      <input type="hidden" name="version" value={version} />
+      <input type="hidden" name="draft_key" value={draftKey} />
+      <EvidenceBox id="so_ev" />
+      <input name="domain_confirmation_ref" maxLength={200} placeholder="Authority's confirmation reference (optional)" aria-label="Confirmation reference" className={FIELD} />
+      <Button type="submit" size="sm" loading={pending}>Fulfil all running clocks</Button>
+      <Outcome state={state} />
+    </form>
+  );
+}
+
+/** Link a workflow instance to the obligation, or remove the link. */
+export function WorkflowLinkForm({ obligationId, entityId, linked }: { obligationId: string; entityId: string; linked: string | null }) {
+  const [state, action, pending] = useActionState<CommandState, FormData>(workflowLinkAction, IDLE);
+  return (
+    <form action={action} className="space-y-2">
+      <input type="hidden" name="obligation_id" value={obligationId} />
+      <input type="hidden" name="legal_entity_id" value={entityId} />
+      {linked ? (
+        <>
+          <input type="hidden" name="op" value="unlink" />
+          <p className="text-[13px]">
+            Linked to <Link href={`/admin/workflows/${linked}`} className="font-mono text-blue-600 hover:underline dark:text-blue-300">{linked.slice(0, 8)}…</Link>
+          </p>
+          <Button type="submit" size="sm" variant="secondary" loading={pending}>Remove link</Button>
+        </>
+      ) : (
+        <>
+          <input name="workflow_id" required placeholder="Workflow id (UUID)" aria-label="Workflow id" className={FIELD} />
+          <Button type="submit" size="sm" variant="secondary" loading={pending}>Link workflow</Button>
+        </>
+      )}
+      <Outcome state={state} />
+    </form>
+  );
+}
+
+/** Raise an obligation from a catalogue definition and start its clock (POST /v1/obligations/evaluate). */
+export function EvaluateForm({
+  definitions,
+  entities,
+  people,
+  defaultEntity,
+  defaultDefinition,
+  policies,
+}: {
+  definitions: Option[];
+  entities: Option[];
+  people: Option[];
+  defaultEntity?: string;
+  defaultDefinition?: string;
+  policies?: Option[];
+}) {
+  const [state, action, pending] = useActionState<CommandState, FormData>(evaluateAction, IDLE);
+  const draftKey = useDraftKey(state);
+  if (definitions.length === 0) {
+    return <p className={HINT}>The catalogue holds no active definition, so there is nothing to evaluate from. Add definitions to the obligation catalogue first.</p>;
+  }
+  return (
+    <form action={action} className="space-y-3">
+      <input type="hidden" name="draft_key" value={draftKey} />
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div>
+          <label htmlFor="ev_def" className={LABEL}>Catalogue definition</label>
+          <select id="ev_def" name="obligation_definition_id" required defaultValue={definitions.some((d) => d.value === defaultDefinition) ? defaultDefinition : ""} className={FIELD}>
+            <option value="" disabled>Choose a definition…</option>
+            {definitions.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="ev_entity" className={LABEL}>Legal entity</label>
+          <select id="ev_entity" name="legal_entity_id" required defaultValue={defaultEntity ?? ""} className={FIELD}>
+            <option value="" disabled>Choose…</option>
+            {entities.map((e) => <option key={e.value} value={e.value}>{e.label}</option>)}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="ev_code" className={LABEL}>Obligation ID</label>
+          <input id="ev_code" name="obligation_code" required maxLength={128} placeholder="e.g. OBL-2026-101" className={FIELD} />
+        </div>
+        <div>
+          <label htmlFor="ev_title" className={LABEL}>Title <span className={OPTIONAL}>(optional)</span></label>
+          <input id="ev_title" name="title" maxLength={200} className={FIELD} />
+        </div>
+        <div>
+          <label htmlFor="ev_owner" className={LABEL}>Owner <span className={OPTIONAL}>(optional)</span></label>
+          <select id="ev_owner" name="owner_principal_id" defaultValue="" className={FIELD}>
+            <option value="">No named owner</option>
+            {people.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+          </select>
+        </div>
+      </div>
+      <ClockStartFields prefix="ev" jurisdictionCode="" policies={policies} />
+      <p className={HINT}>
+        The definition must be bound to the entity (in the <Link href="/admin/obligations/catalogue" className="underline">obligation catalogue</Link>), and the rule must exist in jurisdiction-rules-svc; the due date is calculated, never typed in.
+      </p>
+      <Button type="submit" variant="accent" loading={pending}>Evaluate</Button>
+      <Outcome state={state} recordHref={(id) => `/admin/obligations/${id}`} />
     </form>
   );
 }

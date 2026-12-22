@@ -9,6 +9,8 @@ export type CommandState = {
   details?: { label: string; value: string }[];
   /** The obligation the command created or changed, for a follow-up link. */
   obligationId?: string;
+  /** Where to go next (the new version, the record raised). */
+  link?: { href: string; label: string };
 };
 
 export const IDLE: CommandState = { status: "idle", message: "" };

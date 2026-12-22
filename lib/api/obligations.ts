@@ -48,7 +48,7 @@
 // reference), every other move through …/status, where REJECTED and WITHDRAWN
 // must say why. Each move names the row_version it was read at (If-Match).
 
-import { apiGet, apiPatch, apiPost, type ApiResult, type ApiWriteResult, type Identity } from "./client";
+import { apiDelete, apiGet, apiPatch, apiPost, type ApiResult, type ApiWriteResult, type Identity } from "./client";
 
 /** Wire shape from the backend. Field names match the Go json tags exactly. */
 export type Obligation = {
@@ -210,29 +210,6 @@ export type ApplicabilityDecision = {
   reason: string;
   checked_at: string;
   checked_by_principal_id: string;
-};
-
-/** Obligation definition from the registry. */
-export type ObligationDefinition = {
-  definition_id: string;
-  obligation_code: string;
-  obligation_type: string;
-  description: string;
-  default_severity: string;
-  default_responsible_function: string;
-  jurisdiction_id: string;
-  source_type: string;
-  source_reference: string;
-  is_active: boolean;
-};
-
-/** Entity mapping for obligation definitions. */
-export type ObligationEntityMapping = {
-  definition_id: string;
-  legal_entity_id: string;
-  tenant_id: string;
-  is_active: boolean;
-  created_at: string;
 };
 
 /**
@@ -556,7 +533,82 @@ export type Clock = {
   overdue_since?: string | null;
   created_at: string;
   row_version?: number;
+  clock_key?: string;
+  rule_version?: number;
+  calendar_version?: number | null;
+  business_day_adjustment?: string | null;
+  anchor_date?: string | null;
+  unadjusted_date?: string | null;
+  extension_days_granted?: number;
+  calculation_ref?: string;
+  trigger?: {
+    event_id: string;
+    event_type: string;
+    event_time: string;
+    source_object_type: string;
+    source_object_id: string;
+  } | null;
+  supersedes_clock_id?: string | null;
+  superseded_by_clock_id?: string | null;
+  supersession_reason?: string | null;
+  evidence_exempt_reason?: string | null;
+  domain_confirmation_ref?: string | null;
 };
+
+/** One append-only history row of a clock. */
+export type ClockTransition = {
+  transition_id: string;
+  clock_id: string;
+  from_state?: string | null;
+  to_state: string;
+  command: string;
+  actor: string;
+  reason_code?: string | null;
+  reason_text?: string | null;
+  evidence_refs: string[] | null;
+  row_version: number;
+  effective_at: string;
+  recorded_at: string;
+};
+
+/** A warning or escalation step on a clock's schedule. */
+export type ClockMilestone = {
+  milestone_id: string;
+  clock_id: string;
+  kind: string;
+  offset_seconds: number;
+  fire_at: string;
+  action: string;
+  params: Record<string, unknown> | null;
+  fired_at?: string | null;
+};
+
+/** What an escalation milestone did when it fired. */
+export type ClockEscalation = {
+  escalation_event_id: string;
+  clock_id: string;
+  milestone_id?: string | null;
+  action: string;
+  outcome: string;
+  result_ref?: string | null;
+  detail: Record<string, unknown> | null;
+  occurred_at: string;
+};
+
+/** One command the caller may (or may not) run now, with what it needs. */
+export type AvailableAction = {
+  command: string;
+  method: string;
+  path: string;
+  authorization_action: string;
+  allowed: boolean;
+  reason?: string;
+  requires?: string;
+};
+
+export type ClockActions = { clock_id: string; clock_state: string; row_version: number; actions: AvailableAction[] };
+
+export const CLOCK_CLASSES = ["HARD_LEGAL", "REGULATORY", "CONTRACTUAL", "INTERNAL_SLA", "ADVISORY"] as const;
 
 function nextCursorOf(headers: Headers | undefined): string | undefined {
   return headers?.get("X-Next-Cursor") || undefined;
@@ -597,6 +649,322 @@ export async function listObligationClocks(obligationId: string, identity: Ident
   if (!r.ok) return r;
   if (!Array.isArray(r.data)) return { ok: false, error: { kind: "malformed", message: "obligations returned a non-array clock list" } };
   return { ok: true, data: r.data };
+}
+
+const clockPath = (obligationId: string, clockId: string) =>
+  `/v1/obligations/${encodeURIComponent(obligationId)}/clocks/${encodeURIComponent(clockId)}`;
+
+async function listOf<T>(path: string, identity: Identity, what: string): Promise<ApiResult<T[]>> {
+  const r = await apiGet<T[]>("obligations", path, { identity });
+  if (!r.ok) return r;
+  if (!Array.isArray(r.data)) return { ok: false, error: { kind: "malformed", message: `obligations returned a non-array ${what}` } };
+  return { ok: true, data: r.data };
+}
+
+export const listClockTransitions = (obligationId: string, clockId: string, identity: Identity) =>
+  listOf<ClockTransition>(`${clockPath(obligationId, clockId)}/transitions`, identity, "clock history");
+export const listClockMilestones = (obligationId: string, clockId: string, identity: Identity) =>
+  listOf<ClockMilestone>(`${clockPath(obligationId, clockId)}/milestones`, identity, "milestone list");
+export const listClockEscalations = (obligationId: string, clockId: string, identity: Identity) =>
+  listOf<ClockEscalation>(`${clockPath(obligationId, clockId)}/escalations`, identity, "escalation list");
+
+/** One clock as stored now, with its computed state. */
+export async function getClock(obligationId: string, clockId: string, identity: Identity): Promise<ApiResult<Clock>> {
+  return apiGet<Clock>("obligations", clockPath(obligationId, clockId), { identity });
+}
+
+/** The commands a clock takes in its state, each checked against the caller's grants. */
+export async function getClockActions(obligationId: string, clockId: string, identity: Identity): Promise<ApiResult<ClockActions>> {
+  return apiGet<ClockActions>("obligations", `${clockPath(obligationId, clockId)}/available-actions`, { identity });
+}
+
+/** The commands the obligation itself takes now (GET …/available-actions). */
+export async function getObligationActions(obligationId: string, identity: Identity): Promise<ApiResult<{ obligation_id?: string; actions: AvailableAction[] }>> {
+  return apiGet<{ obligation_id?: string; actions: AvailableAction[] }>("obligations", `/v1/obligations/${encodeURIComponent(obligationId)}/available-actions`, { identity });
+}
+
+/** The clock start body (POST …/clocks; the clock half of POST /v1/obligations/evaluate). */
+export type ClockStart = {
+  clock_class: string;
+  jurisdiction_code: string;
+  rule_obligation_code: string;
+  facts: { period_end?: string; event_date?: string; registration_date?: string; anniversary_date?: string };
+  trigger: { event_id: string; event_type: string; event_time: string; source_object_type: string; source_object_id: string };
+  planned?: boolean;
+  due_soon_days?: number;
+  /** The catalogue escalation policy whose milestones the clock follows. */
+  escalation_policy_id?: string;
+};
+
+/** Start a clock: jurisdiction-rules-svc calculates its due instant from the rule and facts. */
+export async function startClock(input: { obligationId: string; body: ClockStart; identity: Identity; idempotencyKey: string }): Promise<ApiWriteResult<Clock>> {
+  return apiPost<Clock>("obligations", `/v1/obligations/${encodeURIComponent(input.obligationId)}/clocks`, input.body, {
+    identity: input.identity,
+    idempotencyKey: input.idempotencyKey,
+  });
+}
+
+/**
+ * A named clock command (activate, satisfy, waive, not-applicable) under
+ * If-Match = the clock's row_version, with an Idempotency-Key, which every
+ * clock command requires. Recalculate answers a different shape: see
+ * recalculateClock.
+ */
+export async function clockCommand(input: {
+  obligationId: string;
+  clockId: string;
+  command: "activate" | "satisfy" | "waive" | "not-applicable";
+  version: number;
+  body?: Record<string, unknown>;
+  identity: Identity;
+  idempotencyKey: string;
+}): Promise<ApiWriteResult<Clock>> {
+  return apiPost<Clock>("obligations", `${clockPath(input.obligationId, input.clockId)}/${input.command}`, input.body ?? {}, {
+    identity: input.identity,
+    ifMatch: `"${input.version}"`,
+    idempotencyKey: input.idempotencyKey,
+  });
+}
+
+/**
+ * Recalculate a clock against the rule and calendar in force. The same answer
+ * keeps the clock (superseded false); a new due date supersedes it with a
+ * successor clock, both returned.
+ */
+export async function recalculateClock(input: {
+  obligationId: string;
+  clockId: string;
+  version: number;
+  reasonCode: string;
+  reasonText?: string;
+  identity: Identity;
+  idempotencyKey: string;
+}): Promise<ApiWriteResult<{ superseded: boolean; clock: Clock; successor?: Clock }>> {
+  return apiPost<{ superseded: boolean; clock: Clock; successor?: Clock }>(
+    "obligations",
+    `${clockPath(input.obligationId, input.clockId)}/recalculate`,
+    { reason_code: input.reasonCode, ...(input.reasonText ? { reason_text: input.reasonText } : {}) },
+    { identity: input.identity, ifMatch: `"${input.version}"`, idempotencyKey: input.idempotencyKey },
+  );
+}
+
+/** Fulfil every running clock of the obligation with one set of evidence (If-Match = the obligation's version). */
+export async function satisfyObligation(input: {
+  obligationId: string;
+  version: number;
+  evidenceRefs: string[];
+  domainConfirmationRef?: string;
+  identity: Identity;
+  idempotencyKey: string;
+}): Promise<ApiWriteResult<{ obligation_id: string; clocks: Clock[] }>> {
+  return apiPost<{ obligation_id: string; clocks: Clock[] }>(
+    "obligations",
+    `/v1/obligations/${encodeURIComponent(input.obligationId)}/satisfy`,
+    { evidence_refs: input.evidenceRefs, ...(input.domainConfirmationRef ? { domain_confirmation_ref: input.domainConfirmationRef } : {}) },
+    { identity: input.identity, ifMatch: `"${input.version}"`, idempotencyKey: input.idempotencyKey },
+  );
+}
+
+/** Link a workflow instance to the obligation (POST …/workflow). */
+export async function linkObligationWorkflow(input: { obligationId: string; workflowId: string; identity: Identity }): Promise<ApiWriteResult<Obligation>> {
+  return apiPost<Obligation>("obligations", `/v1/obligations/${encodeURIComponent(input.obligationId)}/workflow`, { workflow_id: input.workflowId }, { identity: input.identity });
+}
+
+/** Remove the obligation's workflow link (DELETE …/workflow). */
+export async function unlinkObligationWorkflow(input: { obligationId: string; identity: Identity }): Promise<ApiWriteResult<Obligation>> {
+  return apiDelete<Obligation>("obligations", `/v1/obligations/${encodeURIComponent(input.obligationId)}/workflow`, { identity: input.identity });
+}
+
+/** A catalogue definition, as the Evaluate form lists them. */
+export type ObligationDefinitionRow = {
+  obligation_definition_id: string;
+  definition_code: string;
+  definition_status: string;
+  current_version: number;
+  /** The version in force, inlined. */
+  current?: { obligation_type?: string; source_reference?: string; jurisdiction_id?: string; severity_level?: string } | null;
+};
+
+/** The ACTIVE catalogue definitions (first 200). */
+export async function listObligationDefinitions(identity: Identity): Promise<ApiResult<ObligationDefinitionRow[]>> {
+  return listOf<ObligationDefinitionRow>("/v1/obligation-definitions?status=ACTIVE&limit=200", identity, "definition list");
+}
+
+// ── Obligation catalogue (definitions, entity mappings, escalation policies) ──
+//
+// Definitions, their versions and the escalation policies are authorized at
+// PLATFORM scope (OBLIGATION_DEFINITION_READ / _MANAGE,
+// OBLIGATION_ESCALATION_POLICY_MANAGE); an entity mapping at the entity it
+// binds (OBLIGATION_ENTITY_MAPPING_MANAGE). Every change makes a new immutable
+// version or end-dates a row: nothing is edited in place or deleted.
+
+/** The versioned content of a definition, as written. */
+export type DefinitionContent = {
+  jurisdiction_id: string;
+  obligation_type: string;
+  obligation_source_type: string;
+  obligation_source_id: string;
+  source_reference: string;
+  severity_level: string;
+  responsible_function: string;
+  description?: string;
+};
+
+export type DefinitionVersion = DefinitionContent & {
+  obligation_definition_id: string;
+  version: number;
+  change_reason: string;
+  created_at: string;
+  created_by_principal_id: string;
+};
+
+export type ObligationDefinition = {
+  obligation_definition_id: string;
+  definition_code: string;
+  current_version: number;
+  definition_status: "ACTIVE" | "RETIRED" | string;
+  created_at: string;
+  created_by_principal_id: string;
+  updated_at: string;
+  retired_at?: string | null;
+  current?: DefinitionVersion | null;
+};
+
+/** A definition bound to one legal entity over an interval; ended, never deleted. */
+export type EntityMapping = {
+  mapping_id: string;
+  obligation_definition_id: string;
+  legal_entity_id: string;
+  effective_from: string;
+  effective_to?: string | null;
+  created_at: string;
+  created_by_principal_id: string;
+  ended_by_principal_id?: string | null;
+};
+
+/** One step of an escalation schedule, offset from the clock's due instant. */
+export type MilestoneSpec = {
+  kind: "WARNING" | "ESCALATION" | string;
+  offset_seconds: number;
+  action: string;
+  params?: Record<string, unknown> | null;
+};
+
+export type EscalationPolicy = {
+  escalation_policy_id: string;
+  policy_code: string;
+  version: number;
+  status: "ACTIVE" | "RETIRED" | string;
+  milestones: MilestoneSpec[];
+  effective_from: string;
+  effective_to?: string | null;
+  created_by: string;
+  created_at: string;
+  row_version: number;
+};
+
+export const MILESTONE_ACTIONS = ["MARK_DUE_SOON", "RAISE_PRIORITY", "ADD_OWNER", "OPEN_CASE", "NOTIFY", "REQUIRE_APPROVAL"] as const;
+
+/** Every page of a cursor-paged catalogue list, up to `cap`. */
+async function pagedList<T>(path: string, identity: Identity, what: string, cap = 1000): Promise<ApiResult<{ items: T[]; truncated: boolean }>> {
+  const items: T[] = [];
+  let cursor: string | undefined;
+  while (items.length < cap) {
+    let headers: Headers | undefined;
+    const r = await apiGet<T[]>("obligations", path, { identity, query: { limit: 200, cursor }, onHeaders: (h) => (headers = h) });
+    if (!r.ok) return r;
+    if (!Array.isArray(r.data)) return { ok: false, error: { kind: "malformed", message: `obligations returned a non-array ${what}` } };
+    items.push(...r.data);
+    cursor = nextCursorOf(headers);
+    if (!cursor) return { ok: true, data: { items, truncated: false } };
+  }
+  return { ok: true, data: { items, truncated: true } };
+}
+
+/** Every catalogue definition, active and retired. */
+export const listAllDefinitions = (identity: Identity) => pagedList<ObligationDefinition>("/v1/obligation-definitions", identity, "definition list");
+
+/** Every escalation policy version, active and retired. */
+export const listEscalationPolicies = (identity: Identity) => pagedList<EscalationPolicy>("/v1/escalation-policies", identity, "escalation policy list");
+
+const defPath = (id: string) => `/v1/obligation-definitions/${encodeURIComponent(id)}`;
+
+export const listDefinitionVersions = (id: string, identity: Identity) => listOf<DefinitionVersion>(`${defPath(id)}/versions`, identity, "version list");
+export const listEntityMappings = (id: string, identity: Identity) => listOf<EntityMapping>(`${defPath(id)}/entity-mappings`, identity, "mapping list");
+
+export async function getDefinition(id: string, identity: Identity): Promise<ApiResult<ObligationDefinition>> {
+  return apiGet<ObligationDefinition>("obligations", defPath(id), { identity });
+}
+
+/** Add a definition at version 1 (idempotent on the code: a repeat answers 200 with the existing one). */
+export async function createDefinition(input: { code: string; content: DefinitionContent; identity: Identity }): Promise<ApiWriteResult<ObligationDefinition>> {
+  return apiPost<ObligationDefinition>("obligations", "/v1/obligation-definitions", { definition_code: input.code, ...input.content }, { identity: input.identity });
+}
+
+/** Supersede the current version with new content and a reason (If-Match = the version read). */
+export async function newDefinitionVersion(input: { id: string; version: number; content: DefinitionContent; reason: string; identity: Identity }): Promise<ApiWriteResult<ObligationDefinition>> {
+  return apiPost<ObligationDefinition>("obligations", `${defPath(input.id)}/versions`, { ...input.content, change_reason: input.reason }, {
+    identity: input.identity,
+    ifMatch: `"${input.version}"`,
+  });
+}
+
+/** Retire a definition: no new obligation may be raised from it; its history stays. */
+export async function retireDefinition(input: { id: string; version: number; identity: Identity }): Promise<ApiWriteResult<ObligationDefinition>> {
+  return apiPost<ObligationDefinition>("obligations", `${defPath(input.id)}/retire`, {}, { identity: input.identity, ifMatch: `"${input.version}"` });
+}
+
+/** Bind a definition to a legal entity from a date (authorized at that entity). */
+export async function createEntityMapping(input: { id: string; legalEntityId: string; effectiveFrom?: string; identity: Identity }): Promise<ApiWriteResult<EntityMapping>> {
+  return apiPost<EntityMapping>(
+    "obligations",
+    `${defPath(input.id)}/entity-mappings`,
+    { legal_entity_id: input.legalEntityId, ...(input.effectiveFrom ? { effective_from: input.effectiveFrom } : {}) },
+    { identity: { ...input.identity, legalEntityId: input.legalEntityId } },
+  );
+}
+
+/** End a mapping (effective_to = now unless given). */
+export async function endEntityMapping(input: { id: string; mappingId: string; legalEntityId: string; effectiveTo?: string; identity: Identity }): Promise<ApiWriteResult<EntityMapping>> {
+  return apiPost<EntityMapping>(
+    "obligations",
+    `${defPath(input.id)}/entity-mappings/${encodeURIComponent(input.mappingId)}/end`,
+    input.effectiveTo ? { effective_to: input.effectiveTo } : {},
+    { identity: { ...input.identity, legalEntityId: input.legalEntityId } },
+  );
+}
+
+/** Add an escalation policy: version 1 of a new code, or the next version of an existing one. */
+export async function createEscalationPolicy(input: { code: string; milestones: MilestoneSpec[]; identity: Identity; idempotencyKey: string }): Promise<ApiWriteResult<EscalationPolicy>> {
+  return apiPost<EscalationPolicy>("obligations", "/v1/escalation-policies", { policy_code: input.code, milestones: input.milestones }, {
+    identity: input.identity,
+    idempotencyKey: input.idempotencyKey,
+  });
+}
+
+/** Retire one escalation policy version (If-Match = its row_version). */
+export async function retireEscalationPolicy(input: { id: string; rowVersion: number; identity: Identity; idempotencyKey: string }): Promise<ApiWriteResult<EscalationPolicy>> {
+  return apiPost<EscalationPolicy>("obligations", `/v1/escalation-policies/${encodeURIComponent(input.id)}/retire`, {}, {
+    identity: input.identity,
+    ifMatch: `"${input.rowVersion}"`,
+    idempotencyKey: input.idempotencyKey,
+  });
+}
+
+/**
+ * Raise an obligation from a catalogue definition and start its clock in one
+ * step (POST /v1/obligations/evaluate). Idempotent on the Idempotency-Key.
+ */
+export async function evaluateObligation(input: {
+  obligation: { legal_entity_id: string; obligation_code: string; obligation_definition_id: string; lifecycle_model: string; clock_class: string; title?: string; owner_principal_id?: string };
+  clock: ClockStart;
+  identity: Identity;
+  idempotencyKey: string;
+}): Promise<ApiWriteResult<{ obligation?: Obligation; clock?: Clock }>> {
+  return apiPost<{ obligation?: Obligation; clock?: Clock }>("obligations", "/v1/obligations/evaluate", { obligation: input.obligation, clock: input.clock }, {
+    identity: input.identity,
+    idempotencyKey: input.idempotencyKey,
+  });
 }
 
 /** GET /v1/obligations/summary (OBLIGATION_READ at platform scope). */

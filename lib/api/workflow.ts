@@ -340,6 +340,9 @@ export function createWorkflow(input: {
    *  evaluation, say). workflow-svc stores it, and the workflow's ledger
    *  records carry it as causation_id, so the Governance Log links the two. */
   causationId?: string;
+  /** What exactly is approved (e.g. a clock waiver's reason and evidence);
+   *  the service that acts on the approval checks it (verify-release). */
+  subjectFingerprint?: string;
 }): Promise<ApiWriteResult<WorkflowWithStages>> {
   return apiPost<WorkflowWithStages>(
     SERVICE,
@@ -350,6 +353,7 @@ export function createWorkflow(input: {
       workflow_type: input.workflowType,
       ...(input.subjectType ? { subject_type: input.subjectType } : {}),
       ...(input.subjectId ? { subject_id: input.subjectId } : {}),
+      ...(input.subjectFingerprint ? { subject_fingerprint: input.subjectFingerprint } : {}),
       ...(input.escalationTarget ? { escalation_target: input.escalationTarget } : {}),
       ...(input.workflowDefinitionId ? { workflow_definition_id: input.workflowDefinitionId } : {}),
       ...(input.stages?.length ? { stages: input.stages } : {}),
