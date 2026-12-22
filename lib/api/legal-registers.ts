@@ -391,7 +391,7 @@ export function deadlineEvaluationItem(r: Rec): SubItem {
       `${s(r.created_at).slice(0, 10)} by ${s(r.created_by)}`,
       changes && `why: ${changes.toLowerCase().replace(/_/g, " ")}`,
       certified ? `deadline ${s(r.due_instant)}${r.base_date ? ` counted from ${s(r.base_date)}` : ""}` : "no deadline certified",
-      certified && r.rule_hash && `rule hash ${s(r.rule_hash)}`,
+      certified && r.rule_hash ? `rule hash ${s(r.rule_hash)}` : "",
       `permit version ${s(r.permit_version)}, ${s(r.permit_status).toLowerCase()}`,
       ...reasons.map((x) => `reason ${x}`),
       action && `action: ${s(action.summary)} (route to ${s(action.assignee)})`,

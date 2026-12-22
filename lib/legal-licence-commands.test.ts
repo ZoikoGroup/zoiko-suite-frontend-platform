@@ -43,6 +43,7 @@ describe("permit deadline evaluation", () => {
     const text = gap.lines.join(" ");
     expect(text).toContain("no deadline certified");
     expect(text).not.toContain("2027-01-01");
+    expect(gap.lines).not.toContain("false");
     expect(text).toContain("reason CALENDAR_MISMATCH (calendar): digest differs");
     expect(text).toContain("route to LEGAL_OPS");
   });
