@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Badge } from "@/components/ui";
 import { CopyableId } from "@/components/admin/shared";
 import { CELL, HEAD } from "@/components/admin/shared/form";
@@ -51,7 +52,16 @@ const STICKY_HEAD = cn(
   "sticky top-0 z-10 bg-slate-50 shadow-[inset_0_-1px_0_0_#e2e8f0] dark:bg-slate-900 dark:shadow-[inset_0_-1px_0_0_#1e293b]",
 );
 
-export function NotificationTable({ notifications }: { notifications: Notification[] }) {
+export function NotificationTable({
+  notifications,
+  openHref,
+  selectedId,
+}: {
+  notifications: Notification[];
+  /** Where a row's subject leads (the operations console's details card). */
+  openHref?: (id: string) => string;
+  selectedId?: string;
+}) {
   const count = notifications.length;
   return (
     <>
@@ -98,10 +108,20 @@ export function NotificationTable({ notifications }: { notifications: Notificati
               return (
                 <tr
                   key={notification.notification_id}
-                  className="align-top transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/60"
+                  className={cn(
+                    "align-top transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/60",
+                    selectedId === notification.notification_id && "bg-blue-50/70 dark:bg-blue-500/10",
+                  )}
+                  data-testid="nt-register-row"
                 >
                   <td className={cn(CELL, "max-w-[16rem] font-medium text-slate-900 dark:text-slate-100")}>
-                    <span className="break-words">{notification.subject}</span>
+                    {openHref ? (
+                      <Link href={openHref(notification.notification_id)} scroll={false} className="break-words text-navy-800 hover:underline dark:text-navy-200">
+                        {notification.subject}
+                      </Link>
+                    ) : (
+                      <span className="break-words">{notification.subject}</span>
+                    )}
                     <p className="mt-0.5">
                       <CopyableId value={notification.notification_id} className="font-normal" />
                     </p>
