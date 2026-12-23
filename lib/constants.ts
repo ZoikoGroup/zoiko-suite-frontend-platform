@@ -477,6 +477,17 @@ export const NAV_SECTIONS: { title: string; icon: LucideIcon; items: typeof SECO
     items: [
       { label: "Legal & Contracts", href: "/admin/legal", icon: Scale },
       { label: "Corporate & Legal Registers", href: "/admin/registers", icon: Library },
+      // BEGIN fe1 (Round 2 Legal console): IP review constraints, permit lifecycle, signing authority
+      { label: "IP Review Constraints", href: "/admin/legal-r2-fe1/ip-review", icon: Library },
+      { label: "Permit Lifecycle", href: "/admin/legal-r2-fe1/permits", icon: Library },
+      { label: "Signing Authority", href: "/admin/legal-r2-fe1/signing-authority", icon: Scale },
+      // END fe1
+      // BEGIN fe2 (Round 2 Legal console): dispute outcomes, containment, proxy revoke, reconciliation
+      { label: "Dispute Outcomes", href: "/admin/legal/disputes", icon: Gavel },
+      { label: "Containment Switches", href: "/admin/legal/containment", icon: LockKeyhole },
+      { label: "Proxy Revoke", href: "/admin/legal/proxy-revoke", icon: UserCheck },
+      { label: "Reconciliation Status", href: "/admin/legal/reconciliation", icon: ClipboardCheck },
+      // END fe2
       { label: "Document Vault", href: "/admin/documents", icon: FileText },
       { label: "Retention & Holds", href: "/admin/retention", icon: Snowflake },
       { label: "Privacy & Consent", href: "/admin/privacy", icon: ShieldCheck },
