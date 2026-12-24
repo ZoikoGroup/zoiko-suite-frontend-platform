@@ -21,7 +21,7 @@ export interface ServiceDef {
   input: Record<string, unknown>;
 }
 
-export const SERVICES: ServiceDef[] = [
+const SERVICES: ServiceDef[] = [
   // ── BLOCK 6 · LEGAL, CORPORATE & COMMERCIAL (11) ──────────────────────────
   {
     id: 1,
