@@ -18,6 +18,14 @@ import { humanizeCode, humanizeKey } from "@/lib/humanize";
 import { listPrincipals, type PrincipalDetail } from "@/lib/api/identity";
 import { listEntities, type LegalEntity } from "@/lib/api/tenants";
 import {
+  listOperatorActions,
+  listParkedOutboxEvents,
+  listWorkItems,
+  type OperatorAction,
+  type ParkedOutboxEvent,
+  type WorkItem,
+} from "@/lib/api/workflow-ops";
+import {
   getApprovalEvidence,
   getWorkflow,
   listPendingApprovals,
@@ -39,8 +47,13 @@ export const TABS = [
   { key: "requests", label: "My Requests" },
   { key: "all", label: "All Workflows" },
   { key: "history", label: "History" },
+  { key: "queue", label: "Work Queue" },
+  { key: "ops", label: "Operations" },
 ] as const;
 export type TabKey = (typeof TABS)[number]["key"];
+
+/** Tabs that list workflows (the others list tasks or repairs). */
+export const WORKFLOW_TABS = new Set<TabKey>(["mine", "requests", "all", "history"]);
 
 export const PAGE_SIZES = [8, 25, 50] as const;
 
@@ -426,4 +439,51 @@ export function sodFindings(wf: WorkflowInstance, stages: WorkflowStage[], dir: 
     if (who === wf.initiated_by) out.push({ ok: false, text: `${dir.name(who)} started this workflow and decided stage ${orders.join(", ")}.` });
   }
   return out;
+}
+
+// ── work queue and operations ────────────────────────────────────────────────
+
+export type QueueData = {
+  /** Open tasks: unassigned (anyone may claim) and claimed. */
+  open: Read<WorkItem[]>;
+  /** Tasks the viewer claimed. */
+  mine: WorkItem[];
+  /** When the queue was read: due dates are measured against it. */
+  readAt: number;
+};
+
+export async function loadQueue(identity: SessionIdentity): Promise<QueueData> {
+  const [unassigned, claimed] = await Promise.all([
+    listWorkItems(identity, { state: "UNASSIGNED" }),
+    listWorkItems(identity, { state: "CLAIMED" }),
+  ]);
+  const readAt = Date.now();
+  if (!unassigned.ok && !claimed.ok) return { open: { data: null, error: unassigned.error }, mine: [], readAt };
+  const rows = [...(claimed.ok ? claimed.data.records : []), ...(unassigned.ok ? unassigned.data.records : [])].sort(
+    (a, b) => (Date.parse(a.due_at ?? "") || Infinity) - (Date.parse(b.due_at ?? "") || Infinity) || Date.parse(b.created_at) - Date.parse(a.created_at),
+  );
+  return {
+    open: { data: rows, error: unassigned.ok ? (claimed.ok ? null : claimed.error) : unassigned.error },
+    mine: rows.filter((w) => w.state === "CLAIMED" && w.assignee_principal_id === identity.principalId),
+    readAt,
+  };
+}
+
+export type OpsData = {
+  actions: Read<OperatorAction[]>;
+  parked: Read<ParkedOutboxEvent[]>;
+};
+
+export async function loadOps(identity: SessionIdentity): Promise<OpsData> {
+  const [actions, parked] = await Promise.all([listOperatorActions(identity), listParkedOutboxEvents(identity)]);
+  return {
+    actions: actions.ok ? { data: actions.data.records, error: null } : { data: null, error: actions.error },
+    parked: settle(parked),
+  };
+}
+
+/** Open workflows a repair may target: past their deadline first (the ones most likely stuck). */
+export function repairCandidates(rows: Row[]): Row[] {
+  const rank: Record<DeadlineKey, number> = { overdue: 0, soon: 1, on_track: 2, none: 3, closed: 4 };
+  return rows.filter((r) => r.open).sort((a, b) => rank[a.deadline] - rank[b.deadline]);
 }

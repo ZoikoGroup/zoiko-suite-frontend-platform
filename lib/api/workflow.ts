@@ -142,6 +142,8 @@ export type WorkflowDefinition = {
   published_at?: string | null;
   /** sha256 of the canonical route, fixed when it is published. */
   checksum?: string | null;
+  emergency_allowed?: boolean;
+  emergency_conditions?: string[];
   /** The route parsed by the service, when it sends it (GET by id). */
   stages?: StageInput[] | null;
 };
@@ -498,6 +500,9 @@ export function createWorkflowDefinition(input: {
   name?: string;
   description?: string;
   stages: StageInput[];
+  /** WF-S25: instances may be decided under break-glass, bypassing these conditions. */
+  emergencyAllowed?: boolean;
+  emergencyConditions?: ("QUORUM" | "TIMING")[];
 }): Promise<ApiWriteResult<WorkflowDefinition>> {
   const route = input.stages.map((stage, index) => ({ order: index + 1, ...stage }));
   return apiPost<WorkflowDefinition>(
@@ -510,6 +515,7 @@ export function createWorkflowDefinition(input: {
       stages_json: Buffer.from(JSON.stringify(route), "utf8").toString("base64"),
       ...(input.name ? { name: input.name } : {}),
       ...(input.description ? { description: input.description } : {}),
+      ...(input.emergencyAllowed ? { emergency_allowed: true, emergency_conditions: input.emergencyConditions ?? [] } : {}),
     },
     { identity: input.identity },
   );

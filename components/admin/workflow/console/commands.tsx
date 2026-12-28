@@ -42,7 +42,7 @@ const TONE: Record<string, BannerTone> = {
 const MAX = 1000;
 
 const BTN =
-  "inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border px-3 text-[13px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60";
+  "inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-[13px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60";
 
 /**
  * Approve / Request Changes / Reject / Escalate on the current stage, with the
@@ -94,7 +94,7 @@ export function DecisionBar({
       {page && <p className="text-[14px] font-bold text-navy-950 dark:text-slate-100">Approval Decision</p>}
       {note}
 
-      <div className={cn("grid gap-2", page ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-2 sm:grid-cols-4")}>
+      <div className={cn("grid gap-2", page ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-2")}>
         <button
           type="submit"
           formAction={(fd) => {

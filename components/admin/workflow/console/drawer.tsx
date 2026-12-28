@@ -40,6 +40,7 @@ import {
 } from "./data";
 import { DeadlineMark, statusChip } from "./register";
 import { DecisionBar } from "./commands";
+import { EmergencyApprovalForm, WithdrawRequest } from "./ops-commands";
 
 export function Fact({ icon, label, children }: { icon: ReactNode; label: string; children: ReactNode }) {
   return (
@@ -453,21 +454,31 @@ export function ApprovalDrawer({
 
   const footer = (
     <div className="space-y-3">
-    <DecisionBar
-      closed={!row.open}
-      workflowId={wf.workflow_instance_id}
-      rowVersion={wf.row_version}
-      quorum={!!current?.quorum_approvers?.length}
-      idempotencyKey={idempotencyKey}
-      note={
-        iStarted ? (
-          <p className="text-[11.5px] text-amber-700 dark:text-amber-300">You started this workflow, so workflow-svc will refuse your approval or rejection.</p>
-        ) : !row.mine && !row.roleRouted ? (
-          <p className="text-[11.5px] text-slate-500 dark:text-slate-400">The current stage is not waiting on you; workflow-svc decides whether you may act.</p>
-        ) : null
-      }
-    />
-    {!row.open && (
+      {row.open && iStarted ? (
+        <WithdrawRequest workflowId={wf.workflow_instance_id} rowVersion={wf.row_version} idempotencyKey={idempotencyKey} />
+      ) : (
+        <DecisionBar
+          closed={!row.open}
+          workflowId={wf.workflow_instance_id}
+          rowVersion={wf.row_version}
+          quorum={!!current?.quorum_approvers?.length}
+          idempotencyKey={idempotencyKey}
+          note={
+            !row.mine && !row.roleRouted && row.open ? (
+              <p className="text-[11.5px] text-slate-500 dark:text-slate-400">The current stage is not waiting on you; workflow-svc decides whether you may act.</p>
+            ) : null
+          }
+        />
+      )}
+      {row.open && !iStarted && current && (
+        <EmergencyApprovalForm
+          workflowId={wf.workflow_instance_id}
+          rowVersion={wf.row_version}
+          idempotencyKey={`${idempotencyKey}-emergency`}
+          quorumStage={!!current.quorum_approvers?.length}
+          overdue={wf.workflow_status === "ESCALATED" || row.deadline === "overdue"}
+        />
+      )}
       <Link
         href={full}
         className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white text-[13px] font-medium text-navy-900 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
@@ -475,7 +486,6 @@ export function ApprovalDrawer({
         <ExternalLink className="h-4 w-4" />
         Open full record
       </Link>
-    )}
     </div>
   );
 
