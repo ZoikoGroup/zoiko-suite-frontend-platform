@@ -802,23 +802,39 @@ export type HrCase = {
   row_version: number;
 };
 
+/** The most pages of 200 the console reads before it stops (1,000 cases). */
+export const HR_CASE_PAGE_LIMIT = 5;
+
+type HrCasePage = HrCase[] | { records?: HrCase[]; cases?: HrCase[]; next_cursor?: string };
+
 export async function listHrCases(
   identity?: Identity,
 ): Promise<ApiResult<HrCase[]>> {
-  const res = await apiGet<HrCase[] | { cases?: HrCase[] }>(
-    "workflow",
-    "/v1/cases",
-    {
+  // workflow-svc answers {records, next_cursor} since 28 Dec 2026 and a bare
+  // array before that (read as one page). Follow next_cursor, newest first,
+  // up to HR_CASE_PAGE_LIMIT pages.
+  const all: HrCase[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < HR_CASE_PAGE_LIMIT; page++) {
+    const res = await apiGet<HrCasePage>("workflow", "/v1/cases", {
       identity,
       query: {
         case_family: "PAYROLL_HR",
         legal_entity_id: identity?.legalEntityId,
         limit: 200,
+        cursor,
       },
-    },
-  );
-  if (!res.ok) return res;
-  const all = Array.isArray(res.data) ? res.data : (res.data.cases ?? []);
+    });
+    // Any page failing fails the read: a partial list would look complete.
+    if (!res.ok) return res;
+    if (Array.isArray(res.data)) {
+      all.push(...res.data);
+      break;
+    }
+    all.push(...(res.data.records ?? res.data.cases ?? []));
+    cursor = res.data.next_cursor || undefined;
+    if (!cursor) break;
+  }
   // A workflow-svc build from before the case_family filter ignores the query
   // parameter and returns every family, so narrow here as well.
   return { ok: true, data: all.filter((c) => c.case_family === "PAYROLL_HR") };
