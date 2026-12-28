@@ -51,9 +51,10 @@ function statusKey(d: WorkflowDefinition): string {
   return d.status ?? (d.is_active ? "PUBLISHED" : "RETIRED");
 }
 
-/** A route can be started from when it is active and (on WFC-01 builds) published. */
+/** A route can be started from only when it is PUBLISHED (workflow-svc
+ *  refuses any other status with 409 workflow_definition_not_published). */
 function startable(d: WorkflowDefinition): boolean {
-  return d.is_active && (!d.status || d.status === "PUBLISHED");
+  return d.is_active && d.status === "PUBLISHED";
 }
 
 function stageText(s: StageInput, dir: Directory): string {
@@ -186,6 +187,7 @@ function DefinitionPanel({
             rowVersion={d.row_version}
             replacements={replacements}
             authoredByMe={d.created_by === me}
+            approvedBy={d.approved_by}
           />
         </div>
         <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">

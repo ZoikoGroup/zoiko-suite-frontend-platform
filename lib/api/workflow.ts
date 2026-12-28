@@ -445,10 +445,15 @@ export async function runLifecycleCommand(input: {
       body = { reason_code: input.reasonCode, ...(input.narrative ? { narrative: input.narrative } : {}) };
       break;
   }
+  // Invalidate is a governed transition: workflow-svc also asks for the
+  // version as X-Expected-Version (400 missing_expected_version without it,
+  // which refused every console invalidation until 28 Dec 2026).
+  const expectedVersion = input.command === "invalidate" ? ifMatch?.match(/^(?:W\/)?"?v?(\d+)"?$/)?.[1] : undefined;
   return apiPost<WorkflowInstance | { status: string }>(SERVICE, path, body, {
     identity: input.identity,
     idempotencyKey: input.idempotencyKey,
     ifMatch,
+    ...(expectedVersion ? { expectedVersion } : {}),
   });
 }
 
@@ -574,17 +579,30 @@ export function runDefinitionCommand(input: {
 }
 
 /** What a definition's status allows next (workflow-svc's transition table). */
+// workflow-svc's route lifecycle (R-001 §3.2): validate → VALIDATED,
+// submit-approval → APPROVAL_PENDING, a checker other than the author
+// approves (it stays APPROVAL_PENDING, with approved_by set), then publish.
+// Until 28 Dec 2026 approve sat under VALIDATION_PENDING, a state the service
+// never leaves a row in, so the console could not approve, and so never
+// publish, a route. definitionNext() picks the APPROVAL_PENDING step.
 export const DEFINITION_NEXT: Record<string, DefinitionCommand[]> = {
   DRAFT: ["validate", "retire"],
-  VALIDATION_PENDING: ["approve", "reject"],
+  VALIDATION_PENDING: ["validate"],
   VALIDATED: ["submit-approval"],
-  APPROVAL_PENDING: ["publish", "reject"],
+  APPROVAL_PENDING: ["approve", "reject"],
   PUBLISHED: ["suspend", "supersede", "retire"],
   SUSPENDED: ["activate", "retire"],
   SUPERSEDED: ["retire"],
   REJECTED: [],
   RETIRED: [],
 };
+
+/** The commands a definition offers now: before a checker approves it, an
+ *  APPROVAL_PENDING route is approved or rejected; after, published or rejected. */
+export function definitionNext(status: string, approvedBy?: string | null): DefinitionCommand[] {
+  if (status === "APPROVAL_PENDING" && approvedBy) return ["publish", "reject"];
+  return DEFINITION_NEXT[status] ?? [];
+}
 
 const DEFINITION_STATUS_TEXT: Record<string, { label: string; tone: "success" | "warning" | "danger" | "neutral" | "info" }> = {
   DRAFT: { label: "Draft", tone: "warning" },
@@ -671,7 +689,7 @@ export const INVALIDATION_REASONS = [
 
 const ERRORS: [string, string][] = [
   ["self_approval_not_allowed", "You started this workflow, so you may not decide it. Segregation of duties holds whatever grants you have."],
-  ["initiator_cannot_be_approver", "You named yourself as an approver of a workflow you are starting. The initiator can never approve their own submission — choose somebody else."],
+  ["initiator_cannot_be_approver", "The person who started the workflow can never decide it — as an approver or as the escalation owner. Choose somebody else."],
   ["approver_not_human", "A service account or system principal cannot decide an approval. A person has to."],
   ["already_decided", "You already decided another stage of this workflow. One person decides at most one stage, so the stages stay independent."],
   ["wrong_approver", "You are not the approver for the stage that is waiting. Only its named approver, a delegate of that approver, a holder of its role, or the escalation target may decide it."],
@@ -680,13 +698,16 @@ const ERRORS: [string, string][] = [
   ["not_quorum_stage", "The current stage is not a quorum stage — submit an ordinary decision instead of a vote."],
   ["no_current_stage", "This workflow has no stage waiting for a decision — it has already finished."],
   ["rationale_required", "A rejection needs a reason. It is recorded with the decision and shown to the initiator."],
-  ["approver_not_authorized", "One of the named approvers does not hold WORKFLOW_APPROVE for this legal entity, so the workflow could never be completed. Grant it first, or name somebody who has it."],
+  ["approver_not_authorized", "A named approver or escalation owner does not hold WORKFLOW_APPROVE for this legal entity, so they could never decide it. Grant it first, or name somebody who has it."],
   ["duplicate_approver", "The same person appears in more than one stage. Each stage needs a different approver."],
   ["duplicate_quorum_approver", "A quorum pool lists the same person twice."],
   ["invalid_required_approvals", "The number of approvals a quorum needs must be at least 1 and no more than the size of its pool."],
   ["role_stage_takes_no_approver", "A role stage names a role, not a person — leave the approver fields empty for it."],
   ["no_stages", "A workflow needs at least one stage, either listed here or taken from a definition."],
   ["workflow_definition_not_active", "That definition is suspended or retired, so nothing new can start from it."],
+  ["workflow_definition_not_published", "That route has not been published (validated, approved by a checker and published), so nothing can start from it yet."],
+  ["workflow_definition_not_effective", "That route is outside its effective dates, so nothing can start from it now."],
+  ["stages_with_definition", "A workflow started from a definition follows the definition's route. Leave the stages empty, or start an ad-hoc workflow without a definition."],
   ["workflow_definition_type_mismatch", "The definition belongs to a different workflow type from the one entered."],
   ["workflow_definition_version_mismatch", "The definition has moved on to a different version."],
   ["workflow_definition_not_found", "No such workflow definition in your tenant."],

@@ -26,7 +26,7 @@ import {
   type LifecycleState,
   type ReleaseState,
 } from "@/app/admin/workflows/state";
-import { DEFINITION_NEXT, INVALIDATION_REASONS, type DefinitionCommand } from "@/lib/api/workflow";
+import { INVALIDATION_REASONS, definitionNext, type DefinitionCommand } from "@/lib/api/workflow";
 
 const TONE: Record<string, BannerTone> = {
   idle: "neutral",
@@ -319,15 +319,15 @@ export function ReleaseCheck({ workflowId, rowVersion, subjectVersion }: { workf
 // ── definition lifecycle (Workflow Library) ──────────────────────────────────
 
 const DEFINITION_LABEL: Record<DefinitionCommand, { label: string; pending: string; primary?: boolean; hint?: string }> = {
-  validate: { label: "Send for validation", pending: "Sending…", primary: true, hint: "Someone other than the author approves the route next." },
-  approve: { label: "Approve validation", pending: "Approving…", primary: true, hint: "Maker–checker: the author may not approve their own route." },
+  validate: { label: "Validate route", pending: "Validating…", primary: true, hint: "Checks every stage has someone to decide it; then submit it for approval." },
+  approve: { label: "Approve route", pending: "Approving…", primary: true, hint: "Maker–checker: the author may not approve their own route." },
   reject: { label: "Reject", pending: "Rejecting…" },
-  "submit-approval": { label: "Submit for publication", pending: "Submitting…", primary: true },
+  "submit-approval": { label: "Submit for approval", pending: "Submitting…", primary: true, hint: "A checker other than the author approves it next." },
   publish: { label: "Publish", pending: "Publishing…", primary: true, hint: "New workflows of this type can start from it once published." },
-  activate: { label: "Activate", pending: "Activating…", primary: true },
+  activate: { label: "Resume", pending: "Resuming…", primary: true, hint: "Lifts the suspension: new workflows can start from it again." },
   suspend: { label: "Suspend", pending: "Suspending…", hint: "Nothing new starts from it; running workflows keep their route." },
   retire: { label: "Retire", pending: "Retiring…", hint: "Final: a retired route cannot be brought back." },
-  supersede: { label: "Supersede", pending: "Superseding…" },
+  supersede: { label: "Supersede", pending: "Superseding…", hint: "The replacement must already be published." },
 };
 
 const APPROVE_REASONS = [
@@ -424,14 +424,17 @@ export function DefinitionCommands({
   rowVersion,
   replacements,
   authoredByMe,
+  approvedBy,
 }: {
   definitionId: string;
   status: string;
   rowVersion?: number;
   replacements: { id: string; label: string }[];
   authoredByMe: boolean;
+  /** Who approved it, when a checker already has (APPROVAL_PENDING → publish). */
+  approvedBy?: string | null;
 }) {
-  const next = DEFINITION_NEXT[status] ?? [];
+  const next = definitionNext(status, approvedBy);
   if (next.length === 0) {
     return <p className="text-[12px] text-slate-500 dark:text-slate-400">Nothing further can be done with a {status.toLowerCase().replace(/_/g, " ")} route. Save a new version from the builder.</p>;
   }

@@ -191,6 +191,11 @@ export function transitionText(t: WorkflowTransition, dir: Directory): string {
   if (!from || from === "NONE" || from === "CREATED") return `Workflow initiated by ${who}`;
   if (to === "REJECTED") return `${who} rejected${stage}`;
   if (to === "APPROVED") return t.stage_order ? `${who} approved${stage} — workflow approved` : `Approved by ${who}`;
+  // An escalation names its new owner in the rationale ("escalated to <id> by
+  // <id>: …"). A re-escalation of an escalated stage is ESCALATED → ESCALATED
+  // with the stage order, which the next line used to read as "approved".
+  const escalatedTo = /^escalated to (\S+?)(?: by |:|$)/i.exec(t.rationale ?? "")?.[1];
+  if (to === "ESCALATED" && escalatedTo) return `Escalated to ${dir.name(escalatedTo)}${who !== "System" ? ` by ${who}` : ""}`;
   if (t.stage_order && to === from) return `${who} ${rejectedVote ? "voted to reject" : "approved"}${stage}`;
   if (to === "ESCALATED") return `Escalated${who !== "System" ? ` by ${who}` : ""}`;
   if (to === "PENDING" && from === "PENDING") return `${who} requested changes${t.review_cycle ? ` (review cycle ${t.review_cycle})` : ""}`;

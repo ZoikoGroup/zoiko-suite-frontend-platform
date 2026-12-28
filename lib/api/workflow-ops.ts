@@ -274,6 +274,10 @@ const ERRORS: [string, string][] = [
   ["actor_cannot_complete_review", "You made the emergency approval this review checks, so someone else must complete it."],
   ["conditions_required", "Say what the emergency bypasses: the quorum, the timing, or both."],
   ["work_item_not_found", "That task no longer exists in your tenant."],
+  ["completion_incomplete", "The task's completion form asks for more: fill in every required field (the message names them)."],
+  ["not_work_item_assignee", "Someone else has claimed this task, so only they can complete it. Ask them to release it if it should be yours."],
+  ["work_item_not_bulk_safe", "This task is not marked bulk-safe, so it has to be completed on its own."],
+  ["precondition_failed", "The task changed since you loaded the page (someone claimed or released it). Reload and try again."],
   ["invalid_transition", "That is not possible in the task's or workflow's current state. Reload to see where it stands."],
 ];
 
