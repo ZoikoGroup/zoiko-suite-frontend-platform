@@ -23,11 +23,15 @@ import {
   brokerSecret,
   createSecretPolicy,
   createSecretPolicyVersion,
+  createSharedSecretException,
+  emergencyRetrieval,
   explainSecretVaultError,
   putSecretMaterial,
   revokeLease,
+  revokeSharedSecretException,
   rotateSecret,
 } from "@/lib/api/secret-vault";
+import type { EmergencyResult } from "./state";
 import type { ApiError } from "@/lib/api/client";
 import type { AuthzResult } from "@/app/admin/authorization/state";
 
@@ -55,6 +59,8 @@ function fail(error: ApiError, what: string, subject?: "lease" | "version"): Aut
 // ── Register a secret: path → access rule → activate → (value) ───────────────
 
 const LEASE_MINUTES = [5, 15, 60, 240, 1440];
+/** "Rotate automatically every" choices, in days; 0 = no schedule. */
+const ROTATE_DAYS = [0, 30, 60, 90, 180, 365];
 
 export async function registerSecretAction(_prev: AuthzResult, fd: FormData): Promise<AuthzResult> {
   const identity = await requireIdentity();
@@ -76,6 +82,8 @@ export async function registerSecretAction(_prev: AuthzResult, fd: FormData): Pr
   if (!(SECRET_CLASSES as readonly string[]).includes(cls)) return { status: "refused", message: "Choose what kind of secret this is." };
   if (!(DATA_CLASSIFICATIONS as readonly string[]).includes(classification)) return { status: "refused", message: "Choose a data classification." };
   if (!LEASE_MINUTES.includes(minutes)) return { status: "refused", message: "Choose how long one lease may last." };
+  const rotateDays = Number(text(fd, "rotate_days") || "0");
+  if (!ROTATE_DAYS.includes(rotateDays)) return { status: "refused", message: "Choose how often the vault rotates it, or Off." };
 
   const caller = { principalId: identity.principalId, callerTenantId: identity.tenantId };
   const done: { label: string; value: string }[] = [];
@@ -92,6 +100,7 @@ export async function registerSecretAction(_prev: AuthzResult, fd: FormData): Pr
     maxLeaseDurationSeconds: minutes * 60,
     effectiveFrom: new Date().toISOString(),
     tenantId: scope === "global" ? undefined : identity.tenantId,
+    rotationIntervalSeconds: rotateDays ? rotateDays * 86_400 : undefined,
     ...caller,
   });
   if (!version.ok) {
@@ -112,6 +121,7 @@ export async function registerSecretAction(_prev: AuthzResult, fd: FormData): Pr
   }
   done.push({ label: "Who can use it", value: workloads.length ? workloads.join(", ") : "Nobody yet (locked)" });
   done.push({ label: "Lease length", value: minutes >= 60 ? `${minutes / 60} h` : `${minutes} min` });
+  done.push({ label: "Automatic rotation", value: rotateDays ? `Every ${rotateDays} days` : "Off (rotate by hand)" });
 
   // 4. The value, if one was given. Sent once, never echoed back.
   if (value) {
@@ -217,4 +227,106 @@ export async function endLeaseAction(_prev: AuthzResult, fd: FormData): Promise<
   return result.data.transitioned
     ? { status: "done", message: "Lease ended. The workload must ask the vault again to regain access, and the revocation is in the audit log." }
     : { status: "done", message: "This lease was already ended. Nothing was changed." };
+}
+
+// ── Emergency access (break-glass) ───────────────────────────────────────────
+
+/** How long a break-glass window may stay open, in hours. */
+const WINDOW_HOURS = [1, 4, 24, 72];
+
+/**
+ * Open a break-glass window on one path: an exception with a reason, an
+ * evidence reference and an expiry. The opener is its approver and may not
+ * retrieve under it themselves: a second person does.
+ */
+export async function openExceptionAction(_prev: AuthzResult, fd: FormData): Promise<AuthzResult> {
+  const identity = await requireIdentity();
+  if (!identity) return EXPIRED;
+  const path = text(fd, "secret_path");
+  const reason = text(fd, "reason");
+  const evidence = text(fd, "evidence_reference");
+  const hours = Number(text(fd, "hours"));
+  if (!path) return { status: "refused", message: "No secret was named." };
+  if (reason.length < 10) return { status: "refused", message: "Say why emergency access is needed, in at least 10 characters." };
+  if (!evidence) return { status: "refused", message: "Give the incident or ticket that justifies it, for example INC-2041." };
+  if (!WINDOW_HOURS.includes(hours)) return { status: "refused", message: "Choose how long the window stays open." };
+  const global = text(fd, "scope") === "global";
+  const r = await createSharedSecretException({
+    secretPath: path,
+    reason,
+    evidenceReference: evidence,
+    expiresAt: new Date(Date.now() + hours * 3_600_000).toISOString(),
+    tenantId: global ? undefined : identity.tenantId,
+    identity: { principalId: identity.principalId, tenantId: identity.tenantId },
+  });
+  if (!r.ok) {
+    if (r.error.status === 409) return { status: "refused", message: "An emergency window like this one is already recorded for this secret." };
+    return fail(r.error, "open emergency access");
+  }
+  return {
+    status: "done",
+    message: `Emergency access to ${path} is open until ${new Date(r.data.expires_at).toUTCString()}. Someone other than you can now retrieve the value once; you cannot.`,
+    details: [
+      { label: "Evidence", value: r.data.evidence_reference },
+      { label: "Applies to", value: r.data.tenant_id ? "Your tenant" : "All tenants" },
+    ],
+  };
+}
+
+/** Close a break-glass window before it expires. */
+export async function revokeExceptionAction(_prev: AuthzResult, fd: FormData): Promise<AuthzResult> {
+  const identity = await requireIdentity();
+  if (!identity) return EXPIRED;
+  const id = text(fd, "exception_id");
+  if (!id) return { status: "refused", message: "No window was named." };
+  const version = Number(text(fd, "record_version"));
+  const r = await revokeSharedSecretException({
+    exceptionId: id,
+    recordVersion: version > 0 ? version : undefined,
+    identity: { principalId: identity.principalId, tenantId: identity.tenantId },
+  });
+  if (!r.ok) {
+    if (r.error.status === 412) return { status: "refused", message: "This window changed since the page loaded. Close this, let the page refresh, and try again." };
+    if (r.error.status === 409) return { status: "done", message: "This window had already expired, so nothing was open." };
+    return fail(r.error, "close emergency access");
+  }
+  return "status" in r.data && r.data.status === "already_revoked"
+    ? { status: "done", message: "This window was already closed. Nothing was changed." }
+    : { status: "done", message: "Emergency access is closed. Nobody can retrieve the value under it any more; it stays on record." };
+}
+
+/**
+ * Break-glass retrieval: the vault checks for an open window on the path, that
+ * the caller did not open it, and records EMERGENCY_RETRIEVAL before it
+ * releases the value. The value goes only to this caller's dialog.
+ */
+export async function emergencyRetrievalAction(_prev: EmergencyResult, fd: FormData): Promise<EmergencyResult> {
+  const identity = await requireIdentity();
+  if (!identity) return { status: "signin", message: "Your session has expired. Sign in again." };
+  const id = text(fd, "secret_policy_id");
+  const reason = text(fd, "reason");
+  if (!id) return { status: "refused", message: "No secret was named." };
+  if (reason.length < 10) return { status: "refused", message: "Say why you need the value, in at least 10 characters. It is recorded with the retrieval." };
+  const r = await emergencyRetrieval({
+    secretPolicyId: id,
+    requestId: text(fd, "request_id") || crypto.randomUUID(),
+    reason,
+    identity: { principalId: identity.principalId, tenantId: identity.tenantId },
+  });
+  if (!r.ok) {
+    const m = r.error.message;
+    if (m.includes("exception_self_approval")) return { status: "refused", message: "You opened this emergency window, so you cannot use it. Someone else must retrieve the value." };
+    if (m.includes("no_active_exception")) return { status: "refused", message: "No emergency window is open for this secret. Open one first; then someone other than you retrieves." };
+    if (m.includes("evidence_unavailable")) return { status: "error", message: "The vault could not record the retrieval, so it released nothing. Try again shortly." };
+    if (m.includes("vault_backend_unavailable")) return { status: "error", message: "The vault holds no readable value for this secret right now. Nothing was released." };
+    const f = fail(r.error, "use emergency retrieval");
+    return { status: f.status === "signin" ? "signin" : f.status === "refused" ? "refused" : "error", message: f.message };
+  }
+  let material: string;
+  try {
+    material = Buffer.from(r.data.material_base64, "base64").toString("utf-8");
+  } catch {
+    material = r.data.material_base64;
+  }
+  return { status: "done", message: "Retrieved. The vault recorded this retrieval with your name and reason.", material, path: r.data.secret_path };
 }

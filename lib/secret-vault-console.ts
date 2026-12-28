@@ -82,6 +82,7 @@ export const PANES = [
   { key: "access", label: "Access" },
   { key: "rotation", label: "Rotation" },
   { key: "audit", label: "Audit" },
+  { key: "emergency", label: "Emergency" },
 ] as const;
 export type PaneKey = (typeof PANES)[number]["key"];
 
@@ -184,6 +185,10 @@ export type Secret = {
   rotationBase: string;
   targetDays: number;
   nextDue: string;
+  /** true: nextDue and targetDays are the vault's own automated schedule; false: this console's target per type. */
+  scheduled: boolean;
+  /** Break-glass windows on this path visible to the reader (any status), newest first; null when the register is not visible. */
+  exceptions: SharedSecretException[] | null;
   status: Status;
   /** Days from now to nextDue (negative when overdue). */
   daysToDue: number;
@@ -237,6 +242,24 @@ export function rotationStatusAt(base: string, targetDays: number, at: number): 
   return { due, status: "healthy" };
 }
 
+/** Rotation status against the vault's own next rotation time. */
+export function scheduleStatusAt(nextRotationAt: string, at: number): { due: number; status: "overdue" | "due" | "healthy" } {
+  const due = Date.parse(nextRotationAt);
+  if (at > due) return { due, status: "overdue" };
+  if (due - at <= DUE_SOON_DAYS * DAY) return { due, status: "due" };
+  return { due, status: "healthy" };
+}
+
+/** The break-glass windows on one path, newest first. */
+export function exceptionsFor(all: SharedSecretException[], path: string): SharedSecretException[] {
+  return all.filter((e) => e.secret_path === path).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+}
+
+/** An exception that opens break-glass now: ACTIVE and not yet expired. */
+export function openException(exceptions: SharedSecretException[] | null, now: number): SharedSecretException | null {
+  return exceptions?.find((e) => e.status === "ACTIVE" && Date.parse(e.expires_at) > now) ?? null;
+}
+
 export function isLive(lease: SecretLease, now: number): boolean {
   return lease.status === "GRANTED" && Date.parse(lease.expires_at) > now;
 }
@@ -258,8 +281,10 @@ export function buildModel(input: Input): Model {
     const workloads = workloadsOf(v.allowed_workload_ids);
     const lastRotated = lastRotationAt(rotations, v.secret_path, now);
     const rotationBase = lastRotated ?? v.effective_from;
-    const targetDays = rotationDays(v.secret_class);
-    const rot = rotationStatusAt(rotationBase, targetDays, now);
+    // The vault's own schedule when the rule has one; else this console's target per type.
+    const scheduled = !!v.next_rotation_at && !!v.rotation_interval_seconds;
+    const targetDays = scheduled ? Math.max(1, Math.round((v.rotation_interval_seconds as number) / 86_400)) : rotationDays(v.secret_class);
+    const rot = scheduled ? scheduleStatusAt(v.next_rotation_at as string, now) : rotationStatusAt(rotationBase, targetDays, now);
     secrets.push({
       id: v.secret_policy_id,
       ref: refOf(v.secret_policy_id),
@@ -277,6 +302,8 @@ export function buildModel(input: Input): Model {
       rotationBase,
       targetDays,
       nextDue: new Date(rot.due).toISOString(),
+      scheduled,
+      exceptions: input.exceptions === null ? null : exceptionsFor(input.exceptions, v.secret_path),
       status: workloads.length === 0 ? "locked" : rot.status,
       daysToDue: Math.floor((rot.due - now) / DAY),
       liveLeases: leases.filter((l) => l.secret_path === v.secret_path && isLive(l, now)),

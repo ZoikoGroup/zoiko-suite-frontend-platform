@@ -73,6 +73,10 @@ const PURPOSE = {
   leaseRevocation: "SECRET_LEASE_REVOCATION",
   /** Replacing material, which invalidates every live lease on the path. */
   rotation: "SECRET_ROTATION",
+  /** Opening or closing a break-glass window (a shared-secret exception). */
+  exceptionAdministration: "SECRET_EXCEPTION_ADMINISTRATION",
+  /** Taking the raw value out under an open exception (break-glass). */
+  emergencyRetrieval: "SECRET_EMERGENCY_RETRIEVAL",
 } as const;
 
 /** Every secret type the console shows. The register reads the vault one type
@@ -143,6 +147,9 @@ export type SecretPolicyVersion = {
 export type ApplicableSecretPolicyVersion = SecretPolicyVersion & {
   secret_class: string;
   secret_path: string;
+  /** The vault's own automated rotation schedule (28 Dec 2026); absent when the version is not scheduled. */
+  rotation_interval_seconds?: number;
+  next_rotation_at?: string;
 };
 
 export type SecretLease = {
@@ -327,6 +334,8 @@ export type CreateSecretPolicyVersionInput = {
   /** The caller's own verified tenant. The scope a version binds can be global;
    *  who published it cannot. */
   callerTenantId: string;
+  /** Rotate the material automatically every N seconds (the vault's sweeper). Omitted: no schedule. */
+  rotationIntervalSeconds?: number;
 };
 
 /** Add a DRAFT access rule to a secret policy. Has no effect until activated. */
@@ -343,6 +352,7 @@ export async function createSecretPolicyVersion(
       max_lease_duration_seconds: input.maxLeaseDurationSeconds,
       effective_from: input.effectiveFrom,
       ...(input.effectiveTo ? { effective_to: input.effectiveTo } : {}),
+      ...(input.rotationIntervalSeconds ? { rotation_interval_seconds: input.rotationIntervalSeconds } : {}),
       created_by_principal_id: input.principalId,
     },
     {
@@ -663,7 +673,72 @@ export type SharedSecretException = {
   created_at: string;
   revoked_at: string | null;
   revoked_by: string | null;
+  /** API-3: revoke names it as If-Match "v<record_version>". */
+  record_version?: number;
 };
+
+/**
+ * Open a break-glass window on one path: an evidence-backed, time-boxed
+ * override (SECRET_EXCEPTION_CREATE, platform scope). The caller is recorded as
+ * its approver and may NOT then retrieve under it: a second person does.
+ * No tenantId = it applies to every tenant.
+ */
+export async function createSharedSecretException(input: {
+  secretPath: string;
+  reason: string;
+  evidenceReference: string;
+  expiresAt: string;
+  tenantId?: string;
+  identity: Identity & { principalId: string; tenantId: string };
+}): Promise<ApiWriteResult<SharedSecretException>> {
+  return apiPost<SharedSecretException>(
+    "secretVault",
+    "/v1/shared-secret-exceptions",
+    {
+      secret_path: input.secretPath,
+      reason: input.reason,
+      evidence_reference: input.evidenceReference,
+      expires_at: input.expiresAt,
+      ...(input.tenantId ? { tenant_id: input.tenantId } : {}),
+    },
+    { identity: input.identity, purposeContext: PURPOSE.exceptionAdministration },
+  );
+}
+
+/** Close an ACTIVE exception before it expires (If-Match = its record_version). */
+export async function revokeSharedSecretException(input: {
+  exceptionId: string;
+  recordVersion?: number;
+  identity: Identity & { principalId: string; tenantId: string };
+}): Promise<ApiWriteResult<SharedSecretException | { exception_id: string; status: string }>> {
+  return apiPost<SharedSecretException | { exception_id: string; status: string }>(
+    "secretVault",
+    `/v1/shared-secret-exceptions/${encodeURIComponent(input.exceptionId)}/revoke`,
+    {},
+    { identity: input.identity, purposeContext: PURPOSE.exceptionAdministration, extraHeaders: ifMatch(input.recordVersion) },
+  );
+}
+
+/**
+ * Break-glass: take the raw value out under an ACTIVE exception for the path
+ * (SECRET_EMERGENCY_RETRIEVAL). Refused 403 no_active_exception without one,
+ * and exception_self_approval for the person who opened it. The vault records
+ * EMERGENCY_RETRIEVAL before it releases anything. The value is handed to the
+ * one person who asked, once: never stored, logged or cached by this console.
+ */
+export async function emergencyRetrieval(input: {
+  secretPolicyId: string;
+  requestId: string;
+  reason: string;
+  identity: Identity & { principalId: string; tenantId: string };
+}): Promise<ApiWriteResult<{ secret_policy_id: string; secret_path: string; material_base64: string }>> {
+  return apiPost<{ secret_policy_id: string; secret_path: string; material_base64: string }>(
+    "secretVault",
+    `/v1/secret-policies/${encodeURIComponent(input.secretPolicyId)}/emergency-retrieval`,
+    { request_id: input.requestId, reason: input.reason },
+    { identity: input.identity, purposeContext: PURPOSE.emergencyRetrieval, correlationId: input.requestId },
+  );
+}
 
 /** The break-glass register. Needs the SECRET_EXCEPTION_LIST action, so a 403
  *  here means the reader's role does not see it, not that it is empty. */
