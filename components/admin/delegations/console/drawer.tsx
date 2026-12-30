@@ -6,7 +6,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { CircleCheck, Info, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { DelegationGrant } from "@/lib/api/delegations";
+import type { DelegationGrant, HistoryEntry } from "@/lib/api/delegations";
 import {
   PANES,
   STATE_HINT,
@@ -14,12 +14,14 @@ import {
   actionLabel,
   canApprove,
   decisionOf,
+  eventsFromHistory,
   eventsOf,
   grantRef,
   href,
   initialsOf,
   limitText,
   stateOf,
+  workflowStage,
   type Names,
   type PaneKey,
   type Query,
@@ -58,7 +60,13 @@ export function DelegationDrawer({
   me,
   closeHref,
   extendKey,
+  history,
+  people = [],
 }: {
+  /** People who may be asked to approve an approval-bound grant. */
+  people?: [string, string][];
+  /** The grant's lifecycle history from the service (oldest first); null when it could not be read, undefined when not loaded. */
+  history?: HistoryEntry[] | null;
   g: DelegationGrant;
   names: Names;
   query: Query;
@@ -187,6 +195,29 @@ export function DelegationDrawer({
             ["Decision", decision.label],
             ["Approved by", g.approved_by_principal_id ? names.person(g.approved_by_principal_id) : g.approval_method === "DELEGATOR_SELF" ? names.person(g.delegator_principal_id) : "—"],
             ["Approved", fmt(g.approved_at ?? (g.approval_method === "DELEGATOR_SELF" ? g.created_at : null))],
+            ...(g.workflow_bound
+              ? ([
+                  ["Workflow approval", "Required (approval-bound action)"],
+                  ["Sent to", g.approval_workflow_approver_id ? names.person(g.approval_workflow_approver_id) : "Not requested yet"],
+                  [
+                    "Workflow",
+                    g.approval_workflow_id ? (
+                      <Link
+                        key="w"
+                        href={`/admin/workflows/${g.approval_workflow_id}`}
+                        className="font-mono text-[#1b4b7a] underline-offset-2 hover:underline dark:text-blue-300"
+                        title={`Open the approval in Workflows (${g.approval_workflow_id})`}
+                        data-testid="da-workflow-id"
+                        data-workflow={g.approval_workflow_id}
+                      >
+                        {g.approval_workflow_id.slice(0, 8)}
+                      </Link>
+                    ) : (
+                      "—"
+                    ),
+                  ],
+                ] as [string, ReactNode][])
+              : []),
             ...(g.suspended_at ? ([["Suspended by", names.person(g.suspended_by_principal_id)], ["Suspended", fmt(g.suspended_at)]] as [string, ReactNode][]) : []),
             ...(g.revoked_at ? ([["Revoked by", names.person(g.revoked_by_principal_id)], ["Revoked", fmt(g.revoked_at)]] as [string, ReactNode][]) : []),
           ]}
@@ -195,20 +226,30 @@ export function DelegationDrawer({
       </>
     );
   } else {
-    const events = eventsOf(g);
+    const fromHistory = !!history && history.length > 0;
+    const events = fromHistory ? [...eventsFromHistory(history)].reverse() : eventsOf(g);
     body = (
-      <ol className="relative ml-[6px] border-l border-[#e3e8ef] pl-[16px] dark:border-slate-700">
+      <ol className="relative ml-[6px] border-l border-[#e3e8ef] pl-[16px] dark:border-slate-700" data-testid="da-history" data-source={fromHistory ? "service" : "grant"}>
         {events.map((e) => (
           <li key={e.key} className="relative pb-[14px] last:pb-0">
             <span className="absolute -left-[21px] top-[3px] h-[9px] w-[9px] rounded-full border-2 border-white bg-[#1b4b7a] dark:border-slate-900 dark:bg-blue-400" />
-            <p className={cn("text-[11.5px] font-semibold", INK)}>{e.label}</p>
+            <p className={cn("text-[11.5px] font-semibold", INK)}>
+              {e.label}
+              {e.version ? <span className={cn("ml-1.5 font-normal", MUTED)}>v{e.version}</span> : null}
+            </p>
             <p className={cn("text-[10px]", MUTED)}>
               {fmt(e.at)} · {e.actor ? names.person(e.actor) : "System"}
             </p>
             {e.detail && <p className="mt-[2px] text-[10.5px] text-[#2b3445] dark:text-slate-300">{e.detail}</p>}
           </li>
         ))}
-        <li className={cn("pt-[10px] text-[10px] leading-[14px]", MUTED)}>Resumes and extensions are kept in the service&apos;s own history and are not listed here.</li>
+        <li className={cn("pt-[10px] text-[10px] leading-[14px]", MUTED)}>
+          {fromHistory
+            ? "Every change is kept in the service's append-only history; nothing is overwritten or deleted."
+            : history === null
+              ? "The service's history could not be read, so only the steps kept on the grant itself are shown (resumes and extensions are missing)."
+              : "Only the steps kept on the grant itself are shown."}
+        </li>
       </ol>
     );
   }
@@ -263,9 +304,21 @@ export function DelegationDrawer({
       </div>
 
       <GrantActions
-        g={{ id: g.delegation_id, entity: g.legal_entity_id, version: g.version ?? 0, ref, to: g.effective_to, state, extendKey }}
+        g={{
+          id: g.delegation_id,
+          entity: g.legal_entity_id,
+          version: g.version ?? 0,
+          ref,
+          to: g.effective_to,
+          state,
+          extendKey,
+          workflow: workflowStage(g),
+          parties: [g.created_by_principal_id, g.delegator_principal_id, g.delegate_principal_id],
+          bound: !!g.workflow_bound,
+        }}
         auditHref={href(query, { pane: "history" })}
         canApprove={canApprove(g, me)}
+        people={people}
       />
     </aside>
   );

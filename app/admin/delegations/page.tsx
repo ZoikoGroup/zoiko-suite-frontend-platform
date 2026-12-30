@@ -21,6 +21,8 @@ import {
   PAGE_SIZES,
   auditEvents,
   chainGrant,
+  eventsFromHistory,
+  filterEvents,
   href,
   isFiltered,
   isOpenSoD,
@@ -28,6 +30,7 @@ import {
   matrixOf,
   pageOf,
   paneOf,
+  refusalRows,
   rowsFor,
   sizeOf,
   tabCounts,
@@ -37,12 +40,13 @@ import {
   EXPIRY_WINDOW_DAYS,
   type Query,
 } from "@/lib/delegated-authority";
-import { loadDelegations } from "@/components/admin/delegations/console/data";
+import { loadDelegations, loadEventLog, loadRefusals } from "@/components/admin/delegations/console/data";
+import { getDelegationHistory, type HistoryEntry } from "@/lib/api/delegations";
 import { DelegationKpis } from "@/components/admin/delegations/console/kpis";
 import { ChainPanel, GuardrailsPanel, WatchlistPanel } from "@/components/admin/delegations/console/panels";
-import { AuditTable, ExceptionsTable, GrantTable, MatrixTable, Pager, RegisterTabs, Toolbar, pageList, type PagerModel } from "@/components/admin/delegations/console/register";
+import { AuditTable, ExceptionsTable, GrantTable, MatrixTable, Pager, RefusalsTable, RegisterTabs, Toolbar, pageList, type PagerModel } from "@/components/admin/delegations/console/register";
 import { DelegationDrawer } from "@/components/admin/delegations/console/drawer";
-import { RequestDelegation } from "@/components/admin/delegations/console/actions-client";
+import { ExplainChain, RequestDelegation } from "@/components/admin/delegations/console/actions-client";
 import { CARD, INK, LINK, MUTED, OUTLINE } from "@/components/admin/delegations/console/palette";
 
 export const metadata: Metadata = { title: "Delegated Authority | Zoiko Suite" };
@@ -70,8 +74,31 @@ export default async function DelegationsPage({ searchParams }: { searchParams: 
   const grantRows = isGrantTab ? rowsFor(grants, query, tab, now, me, names) : [];
   const matrix = tab === "matrix" ? matrixOf(rowsFor(grants, query, "register", now, me, names), now) : [];
   const sodRows = tab === "exceptions" ? (data.sod ?? []).filter((e) => isOpenSoD(e, now)).sort((a, b) => (a.status === b.status ? b.created_at.localeCompare(a.created_at) : a.status === "REQUESTED" ? -1 : 1)) : [];
-  const events = tab === "audit" ? auditEvents(rowsFor(grants, query, "register", now, me, names)) : [];
-  const total = isGrantTab ? grantRows.length : tab === "matrix" ? matrix.length : tab === "exceptions" ? sodRows.length : events.length;
+  // Audit events: the service's append-only lifecycle history (every transition,
+  // resumes and extensions included); the grant rows' own fields only when the
+  // history could not be read. Refused attempts: the service's refusal evidence.
+  const scopeKey = data.viewableEntityIds.join(",");
+  const eventLog = tab === "audit" ? await loadEventLog(identity, scopeKey) : null;
+  const refusalRead = tab === "refusals" ? await loadRefusals(identity, scopeKey) : null;
+  const events =
+    tab !== "audit"
+      ? []
+      : eventLog && !eventLog.unread
+        ? filterEvents(eventsFromHistory(eventLog.rows), query, names)
+        : auditEvents(rowsFor(grants, query, "register", now, me, names));
+  const refusals = refusalRead ? refusalRows(refusalRead.rows, query, names) : [];
+  if (refusalRead && !refusalRead.unread) counts.refusals = refusalRead.rows.length;
+  const problems = [...data.problems, ...(eventLog?.problems ?? []), ...(refusalRead?.problems ?? [])];
+  if (eventLog?.unread) problems.push("The lifecycle history could not be read, so audit events come from the grants themselves (resumes and extensions are missing).");
+  const total = isGrantTab
+    ? grantRows.length
+    : tab === "matrix"
+      ? matrix.length
+      : tab === "exceptions"
+        ? sodRows.length
+        : tab === "refusals"
+          ? refusals.length
+          : events.length;
 
   const size = sizeOf(query);
   const pages = Math.max(1, Math.ceil(total / size));
@@ -89,9 +116,15 @@ export default async function DelegationsPage({ searchParams }: { searchParams: 
           ? visibleGrants[0]
           : undefined;
   const closeHref = href(query, { id: "none", pane: undefined });
+  // The selected grant's full history, read only when its history pane is open.
+  let history: HistoryEntry[] | null | undefined;
+  if (selected && pane === "history") {
+    const h = await getDelegationHistory({ identity, delegationId: selected.delegation_id });
+    history = h.ok ? h.data : null;
+  }
 
   const at = (p: number) => href(query, { page: String(p), id: undefined, pane: undefined });
-  const noun = isGrantTab ? "delegations" : tab === "matrix" ? "authorities" : tab === "exceptions" ? "exceptions" : "events";
+  const noun = isGrantTab ? "delegations" : tab === "matrix" ? "authorities" : tab === "exceptions" ? "exceptions" : tab === "refusals" ? "refused attempts" : "events";
   const pager: PagerModel | null =
     total === 0
       ? null
@@ -140,6 +173,12 @@ export default async function DelegationsPage({ searchParams }: { searchParams: 
   else if (tab === "queue") empty = emptyBox("Nothing is waiting for approval.");
   else if (tab === "expiring") empty = emptyBox(`No delegation ends within ${EXPIRY_WINDOW_DAYS} days.`);
   else if (tab === "audit") empty = emptyBox("No lifecycle event is recorded yet.");
+  else if (tab === "refusals")
+    empty = emptyBox(
+      refusalRead?.unread
+        ? "The refused attempts could not be read. The reason is under “Partial data” above."
+        : "No attempt to grant or widen authority has been refused in the register you can see.",
+    );
   else
     empty = emptyBox(
       <>
@@ -156,6 +195,8 @@ export default async function DelegationsPage({ searchParams }: { searchParams: 
     <MatrixTable rows={slice(matrix)} query={query} empty={empty} />
   ) : tab === "exceptions" ? (
     <ExceptionsTable rows={slice(sodRows)} names={names} rules={data.sodRules} empty={empty} />
+  ) : tab === "refusals" ? (
+    <RefusalsTable rows={slice(refusals)} names={names} empty={empty} />
   ) : (
     <AuditTable rows={slice(events)} names={names} query={query} empty={empty} />
   );
@@ -176,7 +217,7 @@ export default async function DelegationsPage({ searchParams }: { searchParams: 
           <span className={cn("font-semibold", INK)}>Delegated Authority</span>
         </p>
         <div className="flex items-center gap-2">
-          {data.problems.length > 0 && (
+          {problems.length > 0 && (
             <details className="relative" data-testid="da-problems">
               <summary className="flex h-[22px] cursor-pointer list-none items-center gap-1 rounded-[5px] bg-amber-50 px-2 text-[10.5px] font-semibold text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/30 [&::-webkit-details-marker]:hidden">
                 <CircleAlert aria-hidden className="h-3.5 w-3.5" /> Partial data
@@ -184,7 +225,7 @@ export default async function DelegationsPage({ searchParams }: { searchParams: 
               <div className="absolute right-0 top-[calc(100%+6px)] z-40 w-[340px] rounded-xl border border-amber-200 bg-white p-3 text-[12px] leading-relaxed text-slate-700 shadow-xl dark:border-amber-500/30 dark:bg-slate-900 dark:text-slate-200">
                 <p className="mb-1 font-semibold text-amber-800 dark:text-amber-200">Some delegations may be missing:</p>
                 <ul className="list-disc space-y-1 pl-4">
-                  {data.problems.map((p) => (
+                  {problems.map((p) => (
                     <li key={p}>{p}</li>
                   ))}
                 </ul>
@@ -217,6 +258,7 @@ export default async function DelegationsPage({ searchParams }: { searchParams: 
           <a href={exportHref} download className={cn("inline-flex h-[38px] items-center gap-[9px] rounded-[8px] px-[16px] text-[12.5px] font-semibold", OUTLINE)} data-testid="da-export">
             <Download className="h-[15px] w-[15px]" aria-hidden /> Export register
           </a>
+          <ExplainChain people={data.people} entities={entityOptions} defaultEntity={identity.legalEntityId || undefined} actions={actionOptions} />
           <Link href={href({}, { tab: "queue" })} scroll={false} className={cn("inline-flex h-[38px] items-center gap-[9px] rounded-[8px] px-[16px] text-[12.5px] font-semibold", OUTLINE)} data-testid="da-queue">
             <ClipboardCheck className="h-[15px] w-[15px]" aria-hidden /> Approval queue
             {counts.queue ? <span className="rounded-full bg-[#fcf0da] px-[6px] text-[10px] font-bold leading-[16px] text-[#a8711c]">{counts.queue}</span> : null}
@@ -227,6 +269,7 @@ export default async function DelegationsPage({ searchParams }: { searchParams: 
             entities={entityOptions}
             defaultEntity={identity.legalEntityId || undefined}
             actions={actionOptions}
+            approvalBound={data.approvalBound}
             correlationId={crypto.randomUUID()}
           />
         </div>
@@ -241,7 +284,7 @@ export default async function DelegationsPage({ searchParams }: { searchParams: 
       <div className="mt-[16px] grid grid-cols-1 gap-[14px] @min-[64rem]:grid-cols-2 @min-[80rem]:grid-cols-[minmax(0,556fr)_minmax(0,424fr)_minmax(0,461fr)]">
         <ChainPanel grant={chainGrant(grants, selected, now)} names={names} query={query} now={now} />
         <WatchlistPanel grants={watchlist(grants, now)} names={names} query={query} now={now} />
-        <GuardrailsPanel toReview={toReview(grants, now)} query={query} />
+        <GuardrailsPanel toReview={toReview(grants, now)} refusals30d={data.summary?.refusals_30d ?? null} approvalBound={data.approvalBound} query={query} />
       </div>
 
       {/* Register */}
@@ -280,6 +323,8 @@ export default async function DelegationsPage({ searchParams }: { searchParams: 
                   me={me}
                   closeHref={closeHref}
                   extendKey={crypto.randomUUID()}
+                  history={history}
+                  people={data.people}
                 />
               </div>
             </div>

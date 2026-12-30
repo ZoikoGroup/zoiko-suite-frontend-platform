@@ -1,7 +1,8 @@
 // The register card of the mock (758px tall): tabs with counts (45px), the
-// toolbar (search + three filters + Filters), then one of four views — the
+// toolbar (search + three filters + Filters), then one of five views — the
 // grant table (register / queue / expiring), the authority matrix, the
-// control (SoD) exceptions, or the audit events — with the pager at the foot.
+// control (SoD) exceptions, the audit events (the service's lifecycle history)
+// or the refused attempts — with the pager at the foot.
 
 import Link from "next/link";
 import Form from "next/form";
@@ -9,11 +10,12 @@ import type { ReactNode } from "react";
 import { ChevronLeft, ChevronRight, ExternalLink, Search, SlidersHorizontal } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { FilterSelect } from "@/components/admin/console/FilterSelect";
-import type { DelegationGrant } from "@/lib/api/delegations";
+import type { DelegationGrant, RefusedEscalation } from "@/lib/api/delegations";
 import type { SoDException } from "@/lib/api/authorization";
 import {
   BASE,
   PARTY_FILTERS,
+  REFUSAL_FILTERS,
   STATE_HINT,
   STATE_LABEL,
   STATUS_FILTERS,
@@ -24,8 +26,10 @@ import {
   grantRef,
   href,
   limitText,
+  refusalLabel,
   stateOf,
   type AuditEvent,
+  type AuditKind,
   type MatrixRow,
   type Names,
   type Query,
@@ -92,7 +96,7 @@ export function Toolbar({
   actions: string[];
 }) {
   const hidden = (omit: string[]) =>
-    Object.entries({ tab: tab === "register" ? undefined : tab, q: query.q, entity: query.entity, status: query.status, action: query.action, party: query.party, rows: query.rows }).filter(
+    Object.entries({ tab: tab === "register" ? undefined : tab, q: query.q, entity: query.entity, status: query.status, action: query.action, party: query.party, reason: query.reason, rows: query.rows }).filter(
       ([k, v]) => v && !omit.includes(k),
     ) as [string, string][];
   const extra = filterCount(query);
@@ -108,7 +112,7 @@ export function Toolbar({
           name="q"
           defaultValue={query.q ?? ""}
           aria-label="Search the register"
-          placeholder="Find delegate, delegator, authority or ID"
+          placeholder={tab === "refusals" ? "Find person, action or reason" : tab === "audit" ? "Find event, person, authority or ID" : "Find delegate, delegator, authority or ID"}
           data-testid="da-search"
           className="h-[33px] w-full rounded-[7px] border border-[#e3e8ef] bg-[#f8fafc] pl-[33px] pr-3 text-[11.5px] text-[#0d1f3c] outline-none placeholder:text-[#8a93a0] focus:border-[#1b4b7a] focus:bg-white focus:ring-2 focus:ring-[#1b4b7a]/15 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
         />
@@ -116,14 +120,18 @@ export function Toolbar({
       <Form
         action={BASE}
         scroll={false}
-        key={`${query.entity}|${query.status}|${query.action}|${query.party}`}
+        key={`${query.entity}|${query.status}|${query.action}|${query.party}|${query.reason}`}
         className="flex flex-wrap items-center gap-[8px]"
       >
-        {hidden(["entity", "status", "action", "party"]).map(([k, v]) => (
+        {hidden(["entity", "status", "action", "party", "reason"]).map(([k, v]) => (
           <input key={k} type="hidden" name={k} value={v} />
         ))}
         <FilterSelect name="entity" aria-label="Legal entity" defaultValue={query.entity ?? ""} options={[["", "All entities"], ...entities]} className="w-[132px]" selectClassName="h-[33px] rounded-[7px] text-[11px] font-normal" />
-        <FilterSelect name="status" aria-label="Status" defaultValue={query.status ?? ""} options={STATUS_FILTERS} className="w-[112px]" selectClassName="h-[33px] rounded-[7px] text-[11px] font-normal" />
+        {tab === "refusals" ? (
+          <FilterSelect name="reason" aria-label="Refusal reason" defaultValue={query.reason ?? ""} options={REFUSAL_FILTERS} className="w-[132px]" selectClassName="h-[33px] rounded-[7px] text-[11px] font-normal" />
+        ) : tab === "audit" ? null : (
+          <FilterSelect name="status" aria-label="Status" defaultValue={query.status ?? ""} options={STATUS_FILTERS} className="w-[112px]" selectClassName="h-[33px] rounded-[7px] text-[11px] font-normal" />
+        )}
         <FilterSelect
           name="action"
           aria-label="Action"
@@ -132,6 +140,11 @@ export function Toolbar({
           className="w-[118px]"
           selectClassName="h-[33px] rounded-[7px] text-[11px] font-normal"
         />
+        {tab === "refusals" || tab === "audit" ? (
+          <button type="submit" className="h-[33px] rounded-[7px] border border-[#e3e8ef] bg-white px-[11px] text-[11px] text-[#1d2a40] hover:bg-[#f6f8fb] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200" data-testid="da-apply">
+            Apply
+          </button>
+        ) : (
         <details className="relative">
           <summary
             data-testid="da-filters"
@@ -155,6 +168,7 @@ export function Toolbar({
             </div>
           </div>
         </details>
+        )}
       </Form>
     </div>
   );
@@ -362,7 +376,17 @@ export function ExceptionsTable({ rows, names, rules, empty }: { rows: SoDExcept
 
 // ── audit events ─────────────────────────────────────────────────────────────
 
-const EVENT_TONE: Record<AuditEvent["kind"], Tone> = { granted: "green", proposed: "blue", approved: "green", suspended: "red", revoked: "slate", expired: "slate" };
+const EVENT_TONE: Record<AuditKind, Tone> = {
+  granted: "green",
+  proposed: "blue",
+  approval_requested: "amber",
+  approved: "green",
+  suspended: "red",
+  resumed: "green",
+  extended: "blue",
+  revoked: "slate",
+  expired: "slate",
+};
 
 export function AuditTable({ rows, names, query, empty }: { rows: AuditEvent[]; names: Names; query: Query; empty: ReactNode }) {
   return (
@@ -386,7 +410,7 @@ export function AuditTable({ rows, names, query, empty }: { rows: AuditEvent[]; 
         </thead>
         <tbody>
           {rows.map((e) => {
-            const open = href(query, { id: e.grant.delegation_id, pane: "history" });
+            const open = href(query, { id: e.delegationId, pane: "history" });
             return (
               <ClickRow key={e.key} href={open} testId="da-audit-row">
                 <td className={cn(TD, "whitespace-nowrap text-[11px] tabular-nums text-[#3c4655] dark:text-slate-300")}>{fmtTime(e.at)}</td>
@@ -395,10 +419,11 @@ export function AuditTable({ rows, names, query, empty }: { rows: AuditEvent[]; 
                 </td>
                 <td className={TD}>
                   <Link href={open} scroll={false} className={cn("block truncate text-[11.5px] font-semibold", LINK)}>
-                    {actionLabel(e.grant.action_type)}
+                    {actionLabel(e.actionType)}
                   </Link>
                   <span className={cn("block truncate text-[10px]", MUTED)}>
-                    {grantRef(e.grant.delegation_id)} · to {names.person(e.grant.delegate_principal_id)}
+                    {grantRef(e.delegationId)}
+                    {e.version ? ` v${e.version}` : ""} · to {names.person(e.delegateId)}
                   </span>
                 </td>
                 <td className={cn(TD, "truncate text-[11px]")}>{e.actor ? names.person(e.actor) : "System"}</td>
@@ -406,6 +431,69 @@ export function AuditTable({ rows, names, query, empty }: { rows: AuditEvent[]; 
                   {e.detail || "—"}
                 </td>
               </ClickRow>
+            );
+          })}
+        </tbody>
+      </table>
+      {rows.length === 0 && empty}
+    </div>
+  );
+}
+
+// ── refused attempts ─────────────────────────────────────────────────────────
+
+/** A date the request may have left unset (the zero time) shows as a dash. */
+const day = (v: string) => (!v || v.startsWith("0001-") ? "—" : fmt(v));
+
+export function RefusalsTable({ rows, names, empty }: { rows: RefusedEscalation[]; names: Names; empty: ReactNode }) {
+  return (
+    <div className="min-h-0 flex-1 overflow-x-auto">
+      <table className="w-full min-w-[880px] table-fixed border-collapse" data-testid="da-refusals">
+        <colgroup>
+          <col className="w-[15%]" />
+          <col className="w-[16%]" />
+          <col className="w-[16%]" />
+          <col className="w-[27%]" />
+          <col className="w-[14%]" />
+          <col className="w-[12%]" />
+        </colgroup>
+        <thead className="bg-[#f6f8fb] dark:bg-slate-800/50">
+          <tr className="border-b border-[#edf0f4] dark:border-slate-800">
+            <th scope="col" className={TH}>When</th>
+            <th scope="col" className={TH}>Refused because</th>
+            <th scope="col" className={TH}>Who tried</th>
+            <th scope="col" className={TH}>What was asked</th>
+            <th scope="col" className={TH}>Entity</th>
+            <th scope="col" className={TH}>Period asked</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => {
+            const why = refusalLabel(r.refusal_reason);
+            return (
+              <tr key={r.refused_id} className="h-[52px] border-b border-[#edf0f4] dark:border-slate-800" data-testid="da-refusal-row">
+                <td className={cn(TD, "whitespace-nowrap text-[11px] tabular-nums text-[#3c4655] dark:text-slate-300")}>{fmtTime(r.refused_at)}</td>
+                <td className={TD}>
+                  <Chip tone="amber" title={why.hint}>
+                    {why.label}
+                  </Chip>
+                </td>
+                <td className={cn(TD, "truncate text-[11.5px] font-semibold", INK)} title={r.caller_principal_id}>
+                  {names.person(r.caller_principal_id)}
+                </td>
+                <td className={TD}>
+                  <span className="block truncate text-[11px] font-semibold leading-[15px] text-[#1b4b7a] dark:text-blue-300" title={r.action_type}>
+                    {actionLabel(r.action_type)}
+                  </span>
+                  <span className={cn("mt-[2px] block truncate text-[10px] leading-[13px]", MUTED)}>
+                    {names.person(r.delegator_principal_id)} → {names.person(r.delegate_principal_id)}
+                  </span>
+                </td>
+                <td className={cn(TD, "truncate text-[11px] text-[#2b3445] dark:text-slate-200")}>{names.entity(r.legal_entity_id)}</td>
+                <td className={cn(TD, "whitespace-nowrap text-[10.5px] tabular-nums text-[#3c4655] dark:text-slate-300")}>
+                  {day(r.effective_from)} → {day(r.effective_to)}
+                </td>
+              </tr>
             );
           })}
         </tbody>
