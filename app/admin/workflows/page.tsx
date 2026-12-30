@@ -24,7 +24,7 @@ import {
   tabOf,
   type Query,
 } from "@/components/admin/workflow/console/data";
-import { WorkItemCard, WorkQueueTable } from "@/components/admin/workflow/console/queue";
+import { TaskNoLongerOpen, WorkItemCard, WorkQueueTable } from "@/components/admin/workflow/console/queue";
 import { OperationsCard, OperationsTable } from "@/components/admin/workflow/console/operations";
 import { ApprovalTrendPanel, WorkflowKpis } from "@/components/admin/workflow/console/overview";
 import { WorkflowTable, WorkflowToolbar, registerFilters } from "@/components/admin/workflow/console/register";
@@ -106,7 +106,11 @@ export default async function WorkflowsPage({
     tab === "ops" ? (
       <OperationsCard data={ops} rows={repairCandidates(data.rows)} dir={data.dir} me={me} query={query} idempotencyKey={crypto.randomUUID()} />
     ) : tab === "queue" ? (
-      selectedItem ? <WorkItemCard item={selectedItem} dir={data.dir} me={me} query={query} idempotencyKey={crypto.randomUUID()} /> : null
+      selectedItem ? (
+        <WorkItemCard item={selectedItem} dir={data.dir} me={me} query={query} idempotencyKey={crypto.randomUUID()} />
+      ) : query.item && UUID.test(query.item) && queue.open.data ? (
+        <TaskNoLongerOpen id={query.item} query={query} />
+      ) : null
     ) : detail ? (
       <ApprovalDrawer detail={detail} query={query} dir={data.dir} me={me} idempotencyKey={crypto.randomUUID()} />
     ) : null;

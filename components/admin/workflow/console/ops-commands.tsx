@@ -27,10 +27,20 @@ function Banner({ state }: { state: LifecycleState }) {
   return <ResultBanner tone={TONE[state.status] ?? "neutral"} message={"message" in state ? state.message : undefined} />;
 }
 
-/** The requester's way out: withdraw an open request (cancel under WORKFLOW_CANCEL). */
-export function WithdrawRequest({ workflowId, rowVersion, idempotencyKey }: { workflowId: string; rowVersion?: number; idempotencyKey: string }) {
+/** What a command leaves once its workflow has closed: only its result, if it has one. */
+function ClosedResult({ state }: { state: LifecycleState }) {
+  return "message" in state && state.message ? <Banner state={state} /> : null;
+}
+
+/**
+ * The requester's way out: withdraw an open request (cancel under WORKFLOW_CANCEL).
+ * `closed`: the workflow is no longer open. The drawer keeps this mounted so the
+ * result of a withdrawal survives the refresh that closes the workflow.
+ */
+export function WithdrawRequest({ workflowId, rowVersion, idempotencyKey, closed = false }: { workflowId: string; rowVersion?: number; idempotencyKey: string; closed?: boolean }) {
   const [state, run, pending] = useActionState<LifecycleState, FormData>(lifecycleAction, IDLE_LIFECYCLE);
   const [confirm, setConfirm] = useState(false);
+  if (closed) return <ClosedResult state={state} />;
   return (
     <form action={run} className="space-y-2" data-testid="workflow-withdraw">
       <input type="hidden" name="workflow_instance_id" value={workflowId} />
@@ -262,6 +272,7 @@ export function EmergencyApprovalForm({
   idempotencyKey,
   quorumStage,
   overdue,
+  closed = false,
 }: {
   workflowId: string;
   rowVersion?: number;
@@ -270,8 +281,15 @@ export function EmergencyApprovalForm({
   quorumStage: boolean;
   /** The current stage is past its deadline or escalated: TIMING applies. */
   overdue: boolean;
+  /**
+   * The workflow is no longer open. An emergency approval of its last stage
+   * closes it, and the drawer keeps this mounted so the result (which points
+   * to the review task) is still shown after the refresh.
+   */
+  closed?: boolean;
 }) {
   const [state, run, pending] = useActionState<LifecycleState, FormData>(emergencyApproveAction, IDLE_LIFECYCLE);
+  if (closed) return <ClosedResult state={state} />;
   return (
     <details className="group rounded-lg border border-rose-200 dark:border-rose-500/30" data-testid="emergency-approve">
       <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2.5 text-[13px] font-semibold text-rose-800 dark:text-rose-200 [&::-webkit-details-marker]:hidden">

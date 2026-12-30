@@ -102,6 +102,28 @@ export function WorkQueueTable({ data, dir, me, query, selectedId }: { data: Que
   );
 }
 
+/**
+ * The task picked in the URL is no longer in the open queue: completed (the
+ * usual case, right after Complete task), cancelled, or moved out of the
+ * reader's queues. Without this the card vanished with no word of what happened.
+ */
+export function TaskNoLongerOpen({ id, query }: { id: string; query: Query }) {
+  return (
+    <aside aria-label="Task details" className="flex min-w-0 flex-col self-start overflow-hidden rounded-xl border border-slate-200/80 bg-white px-4 py-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex items-center justify-between pb-2">
+        <h2 className="text-[19px] font-bold tracking-tight text-navy-950 dark:text-slate-100">Task Details</h2>
+        <Link href={href(query, { item: undefined })} scroll={false} className="text-[12px] font-medium text-slate-500 hover:text-navy-800">
+          Close
+        </Link>
+      </div>
+      <p className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[12.5px] text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200" role="status">
+        Task <span className="font-mono">{taskRef(id)}</span> is no longer open. It was completed (its outcome is recorded on the workflow), or it was
+        cancelled or moved out of your queues.
+      </p>
+    </aside>
+  );
+}
+
 export function WorkItemCard({ item, dir, me, query, idempotencyKey }: { item: WorkItem; dir: Directory; me: string; query: Query; idempotencyKey: string }) {
   const st = STATE[item.state] ?? { label: humanizeCode(item.state), tone: "neutral" as const };
   const mine = item.assignee_principal_id === me;
@@ -148,8 +170,10 @@ export function WorkItemCard({ item, dir, me, query, idempotencyKey }: { item: W
         )}
       </div>
       <div className="border-t border-slate-100 px-4 py-4 dark:border-slate-800">
+        {/* Keyed by the task only: a claim or release refreshes the row (new
+            row_version), and re-keying on it threw away the result message. */}
         <WorkItemCommands
-          key={`${item.work_item_id}-${item.row_version}`}
+          key={item.work_item_id}
           itemId={item.work_item_id}
           rowVersion={item.row_version}
           state={item.state}

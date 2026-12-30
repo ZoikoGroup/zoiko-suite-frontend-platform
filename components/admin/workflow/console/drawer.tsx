@@ -459,8 +459,8 @@ export function ApprovalDrawer({
 
   const footer = (
     <div className="space-y-3">
-      {row.open && iStarted ? (
-        <WithdrawRequest workflowId={wf.workflow_instance_id} rowVersion={wf.row_version} idempotencyKey={idempotencyKey} />
+      {iStarted ? (
+        <WithdrawRequest workflowId={wf.workflow_instance_id} rowVersion={wf.row_version} idempotencyKey={idempotencyKey} closed={!row.open} />
       ) : (
         <DecisionBar
           closed={!row.open}
@@ -475,13 +475,14 @@ export function ApprovalDrawer({
           }
         />
       )}
-      {row.open && !iStarted && current && (
+      {!iStarted && (current || !row.open) && (
         <EmergencyApprovalForm
           workflowId={wf.workflow_instance_id}
           rowVersion={wf.row_version}
           idempotencyKey={`${idempotencyKey}-emergency`}
-          quorumStage={!!current.quorum_approvers?.length}
+          quorumStage={current?.stage_type === "QUORUM" || !!current?.quorum_approvers?.length}
           overdue={wf.workflow_status === "ESCALATED" || row.deadline === "overdue"}
+          closed={!row.open}
         />
       )}
       <Link
