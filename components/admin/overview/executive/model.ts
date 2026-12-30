@@ -204,11 +204,20 @@ export function dailyPoints(now: number, days = KPI_DAYS): number[] {
 export const DOMAIN_CHIP: Record<DomainState, { label: string; tone: "success" | "warning" | "danger" | "neutral" }> = {
   operational: { label: "Healthy", tone: "success" },
   degraded: { label: "Attention", tone: "warning" },
+  "config-required": { label: "Config required", tone: "warning" },
   unavailable: { label: "Down", tone: "danger" },
+  "not-deployed": { label: "Not deployed", tone: "neutral" },
   unmonitored: { label: "No probe", tone: "neutral" },
 };
 
-const SEVERITY: Record<DomainState, number> = { unavailable: 0, degraded: 1, operational: 2, unmonitored: 3 };
+const SEVERITY: Record<DomainState, number> = {
+  unavailable: 0,
+  degraded: 1,
+  "config-required": 2,
+  operational: 3,
+  "not-deployed": 4,
+  unmonitored: 5,
+};
 
 /** Domains needing attention first, then the healthy ones, each in the brief's order. */
 export function rankDomains<T extends Pick<DomainReading, "state">>(domains: T[]): T[] {

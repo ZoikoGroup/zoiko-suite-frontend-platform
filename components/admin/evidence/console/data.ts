@@ -54,16 +54,21 @@ export async function loadEvidence(identity: SessionIdentity, now: number): Prom
   const who = { ...identity, tenantId: identity.tenantId };
   const entity = identity.legalEntityId ?? "";
   const from = new Date(now - WORKFLOW_DAYS * 24 * 60 * 60 * 1000).toISOString();
-  const [summary, requirements, evaluations, requests, myRequests, manage, manifests, workflow] = await Promise.all([
+  const [summary, requirements, evaluations, requests, manage, manifests, workflow] = await Promise.all([
     getEvidenceSummary(who),
     readAll((p) => listEvidenceRequirements(who, {}, p)),
     readAll((p) => listEvaluations(who, {}, p), EVALUATION_WINDOW),
     readAll((p) => listEvidenceRequests(who, { open: false }, p)),
-    readAll((p) => listEvidenceRequests(who, { open: false, legalEntityId: identity.legalEntityId, assignedTo: identity.principalId }, p)),
     authorize({ identity, principalId: identity.principalId, legalEntityId: identity.legalEntityId, actionType: "EVIDENCE_REQUEST_MANAGE" }),
     entity ? listManifests(identity, entity) : Promise.resolve({ ok: false as const, error: NO_ENTITY }),
     entity ? listWorkflowHistory(identity, entity, from, new Date(now).toISOString()) : Promise.resolve({ ok: false as const, error: NO_ENTITY }),
   ]);
+  // "My evidence requests" are the register's rows addressed to the caller. The
+  // service has no assignee filter (it refused filter[assigned_to] with 400
+  // unknown_filter, so this tab never loaded), so the view is taken here.
+  const myRequests = requests.ok
+    ? { ok: true as const, data: { rows: requests.data.rows.filter((r) => r.assigned_to_principal_id === identity.principalId), more: requests.data.more } }
+    : requests;
   return {
     summary: summary.ok ? { value: summary.data, error: null } : { value: null, error: summary.error },
     requirements: read(requirements),

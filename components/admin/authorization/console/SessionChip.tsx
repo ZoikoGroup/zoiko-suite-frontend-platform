@@ -15,8 +15,9 @@ function clock(epochSeconds: number) {
  * Whether this session can make changes at all, said before anything else on
  * the page: unsigned or expired (nothing will be accepted), freshly verified
  * with two-step (high-risk approvals go straight through), or plainly signed in.
+ * `returnTo` is the page showing the chip: Sign in brings the reader back to it.
  */
-export function SessionChip({ session, now }: { session: SessionPayload; now: number }) {
+export function SessionChip({ session, now, returnTo }: { session: SessionPayload; now: number; returnTo: string }) {
   const trust = sessionTrust(session, now);
   const seconds = now / 1000;
   const expired = trust.signed && !!trust.expiresAt && trust.expiresAt < seconds;
@@ -38,7 +39,7 @@ export function SessionChip({ session, now }: { session: SessionPayload; now: nu
         <>
           <ShieldX className="h-3.5 w-3.5" />
           {expired ? "Secure session ended" : "Not signed in through identity service"} ·
-          <Link href="/login?redirect=/admin/authorization" className="underline">
+          <Link href={`/login?redirect=${encodeURIComponent(returnTo)}`} className="underline">
             Sign in
           </Link>
         </>

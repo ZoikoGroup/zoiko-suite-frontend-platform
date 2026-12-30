@@ -49,10 +49,11 @@ import {
   type LoginTransaction,
   type OidcConfig,
 } from "@/lib/oidc";
-import { beginPasswordSignIn, continueWithCode, type PasswordSignInOutcome } from "@/lib/oidc-password";
+import { beginPasswordSignIn, continueWithCode, passkeyBegin, passkeyFinish, type PasswordSignInOutcome } from "@/lib/oidc-password";
+import { passwordRefusal } from "@/lib/sign-in-refusal";
 import { firebaseAuthMode } from "@/lib/firebase/session";
 
-type LoginBody = { email?: unknown; password?: unknown; code?: unknown };
+type LoginBody = { email?: unknown; password?: unknown; code?: unknown; passkey?: unknown; assertion?: unknown; session?: unknown };
 
 /** Claims the console reads back out of the envelope it was just handed. */
 type EnvelopeClaims = {
@@ -98,31 +99,42 @@ export async function POST(request: NextRequest) {
 
 // ─── Through the identity service's authorization-code login ────────────────
 
-const REFUSALS: Record<string, { status: number; error: string }> = {
-  invalid_credentials: { status: 401, error: "Invalid email or password." },
-  invalid_code: { status: 401, error: "That code wasn't accepted. Enter the current code from your authenticator app." },
-  throttled: { status: 429, error: "Too many sign-in attempts. Wait a few minutes and try again." },
-  passkey_required: {
-    status: 409,
-    error: "This account signs in with a passkey, which this form can't use. Continue on the identity sign-in page.",
-  },
-  mfa_not_enrolled: {
-    status: 403,
-    error: "Your organisation requires two-step verification and none is set up for this account. Contact your administrator.",
-  },
-  not_interactive: { status: 403, error: "This account can't sign in interactively." },
-  expired: { status: 400, error: "That sign-in took too long. Enter your email and password again." },
-};
-
 async function oidcLogin(request: NextRequest, cfg: OidcConfig, body: LoginBody | null): Promise<NextResponse> {
   const code = typeof body?.code === "string" ? body.code.replace(/\s+/g, "") : "";
   const email = typeof body?.email === "string" ? body.email.trim() : "";
   const password = typeof body?.password === "string" ? body.password : "";
 
-  let outcome: PasswordSignInOutcome;
-  if (code) {
+  // The second step by passkey (22 Dec 2026): "begin" hands the browser the
+  // request options; "finish" hands the assertion to the hosted login, which
+  // completes the sign-in exactly as a code would.
+  if (body?.passkey === "begin") {
     const tx = decodeLoginTransaction(request.cookies.get(LOGIN_TX_COOKIE)?.value);
-    if (!tx) return withTx(NextResponse.json({ ...REFUSALS.expired, restart: true }, { status: 400 }), null);
+    if (!tx) return withTx(NextResponse.json({ error: passwordRefusal("expired").error, restart: true }, { status: 400 }), null);
+    const b = await passkeyBegin(tx);
+    if (b.ok) {
+      const response = NextResponse.json({ options: b.options, session: b.session });
+      response.headers.set("Cache-Control", "no-store");
+      return response;
+    }
+    if (b.reason === "unavailable") return NextResponse.json({ error: "The sign-in service isn't reachable right now. Try again shortly." }, { status: 503 });
+    if (b.reason === "expired") return withTx(NextResponse.json({ error: passwordRefusal("expired").error, restart: true }, { status: 400 }), null);
+    return NextResponse.json({ error: "A passkey can't be used for this sign-in. Use your authenticator code." }, { status: 400 });
+  }
+
+  let outcome: PasswordSignInOutcome;
+  if (body?.passkey === "finish") {
+    const tx = decodeLoginTransaction(request.cookies.get(LOGIN_TX_COOKIE)?.value);
+    if (!tx) return withTx(NextResponse.json({ error: passwordRefusal("expired").error, restart: true }, { status: 400 }), null);
+    const assertion = typeof body.assertion === "string" ? body.assertion : "";
+    const session = typeof body.session === "string" ? body.session : "";
+    if (!assertion || !session) return NextResponse.json({ error: "The passkey answer was incomplete. Try again." }, { status: 400 });
+    outcome = await passkeyFinish(cfg, tx, assertion, session);
+    if (outcome.kind === "refused" && outcome.reason === "invalid_code") {
+      return withTx(NextResponse.json({ error: "The passkey was not accepted. Try again, or use your authenticator code." }, { status: 401 }), outcome.tx ?? null);
+    }
+  } else if (code) {
+    const tx = decodeLoginTransaction(request.cookies.get(LOGIN_TX_COOKIE)?.value);
+    if (!tx) return withTx(NextResponse.json({ error: passwordRefusal("expired").error, restart: true }, { status: 400 }), null);
     outcome = await continueWithCode(cfg, tx, code);
   } else {
     if (!email || !password) {
@@ -142,7 +154,17 @@ async function oidcLogin(request: NextRequest, cfg: OidcConfig, body: LoginBody 
       return withTx(response, null);
     }
     case "second_factor":
-      return withTx(NextResponse.json({ success: false, step: "code" }), outcome.tx);
+      return withTx(NextResponse.json({ success: false, step: "code", code: outcome.methods.code, passkey: outcome.methods.passkey }), outcome.tx);
+    case "enrol": {
+      // No authenticator yet and the organisation requires one: the reader
+      // sets it up here before anything is signed in. The secret goes to this
+      // reader once (as on Account security) and never into the tx cookie.
+      const { default: QRCode } = await import("qrcode");
+      const qrSvg = await QRCode.toString(outcome.otpauthUri, { type: "svg", margin: 1, width: 192, errorCorrectionLevel: "M" });
+      const response = NextResponse.json({ success: false, step: "enrol", secret: outcome.secret, qrSvg });
+      response.headers.set("Cache-Control", "no-store");
+      return withTx(response, outcome.tx);
+    }
     case "refused": {
       // As before the identity hop existed: a stack whose identity service
       // has no such account still lets a known local account in, without an
@@ -154,7 +176,9 @@ async function oidcLogin(request: NextRequest, cfg: OidcConfig, body: LoginBody 
           return withTx(localSession(known, "not_in_identity"), null);
         }
       }
-      const refusal = REFUSALS[outcome.reason] ?? REFUSALS.invalid_credentials;
+      // A locked account is never let in locally: account_locked is not
+      // invalid_credentials, so the fallback above does not apply to it.
+      const { status, ...refusal } = passwordRefusal(outcome.reason, outcome.attemptsLeft);
       const extra =
         outcome.reason === "passkey_required"
           ? { identityPage: "/api/auth/oidc/start?redirect=%2Fadmin" }
@@ -162,7 +186,7 @@ async function oidcLogin(request: NextRequest, cfg: OidcConfig, body: LoginBody 
             ? { restart: true }
             : {};
       return withTx(
-        NextResponse.json({ error: refusal.error, ...extra }, { status: refusal.status }),
+        NextResponse.json({ ...refusal, ...extra }, { status }),
         outcome.reason === "invalid_code" ? (outcome.tx ?? null) : null,
       );
     }

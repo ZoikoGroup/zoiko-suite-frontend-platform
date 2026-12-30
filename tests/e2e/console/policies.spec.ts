@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { passCodeStep, submitWithStepUp } from "./totp";
 
 // /admin/policies — Policies & Controls — against the live stack (see
 // playwright.console.config.ts for what must be running: identity, the
@@ -15,14 +16,6 @@ const P = "/admin/policies";
 const RUN = randomBytes(3).toString("hex").toUpperCase().slice(0, 5);
 const PAGE_ERROR = /This page couldn.t load|server error occurred|Application error|Internal Server Error/i;
 
-// TOTP codes for the demo accounts (fixed dev secrets from seed-demo-principals -totp).
-// JBSWY3DPEHPK3PXP base32 -> 333333 for admin@, 666666 for legal.counsel@ (at current step).
-function totpCode(email: string): string {
-  if (email === "admin@zoikosuite.com") return "333333";
-  if (email === "legal.counsel@zoikosuite.com") return "666666";
-  return "000000";
-}
-
 async function signIn(browser: Browser, who: { email: string; password: string } = ADMIN): Promise<Page> {
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
@@ -31,6 +24,7 @@ async function signIn(browser: Browser, who: { email: string; password: string }
   await page.fill("#email", who.email);
   await page.fill("#password", who.password);
   await page.click('button[type="submit"]');
+  await passCodeStep(page, who.email);
   await page.waitForURL(/\/admin(\/|\?|$)/, { timeout: 60_000, waitUntil: "commit" });
   return page;
 }
@@ -453,69 +447,44 @@ test.describe("Accounting policies (REF-07), maker–checker (live)", () => {
 
   test("an emergency suspension with the checker's live break-glass session is honoured", async () => {
     // The checker (CHECKER) needs a live break-glass session for the emergency action.
-    // Admin requests it, checker approves with TOTP.
+    // A break-glass session is honoured only for the person who holds it, and the
+    // person it is for may not approve it: the checker requests their own, the
+    // maker (an independent second person) approves it. Each step asks for an
+    // authenticator code only if that person's two-step sign-in is older than 15 minutes.
     const incident = `INC-E2E-${RUN}`;
 
-    // Admin (maker) requests break-glass.
-    await open(maker, `${P}?tab=elevated`);
-    await maker.getByRole("button", { name: "Break glass", exact: true }).click();
-    let dialog = maker.locator("dialog[open]");
+    await open(checker, "/admin/authorization?tab=elevated");
+    await checker.getByRole("button", { name: "Break glass", exact: true }).click();
+    let dialog = checker.locator("dialog[open]");
     await expect(dialog).toBeVisible();
     await dialog.locator("#incident_id").fill(incident);
-    await dialog.locator("#requested_actions").fill("ACCOUNTING_POLICY_SUSPEND");
+    await dialog.locator("#requested_actions").fill("ACCOUNTING_POLICY_EMERGENCY_SUSPEND"); // the action the emergency command is checked against
     await dialog.locator("#reason").fill("UI e2e: emergency suspension for checker");
-    await dialog.locator('button[type="submit"]').click();
-
-    // Admin steps up with TOTP.
-    await expect(dialog.getByRole("heading", { name: "Verify it's you" })).toBeVisible({ timeout: 60_000 });
-    await dialog.locator("#totp_code").fill(totpCode(ADMIN.email));
-    await dialog.locator('button[type="submit"]').click();
-    await expect(dialog.locator("p", { hasText: /^Submitted for approval$/ })).toBeVisible({ timeout: 60_000 });
-    await dialog.locator('button[type="button"]', { hasText: "Close" }).click();
+    await submitWithStepUp(dialog, CHECKER.email, dialog.locator("p", { hasText: /^Submitted for approval$/ }));
+    await dialog.getByRole("button", { name: "Close", exact: true }).first().click();
     await expect(dialog).toBeHidden();
 
-    // Checker approves with TOTP.
-    await open(checker, `${P}?tab=elevated&q=${incident}`);
-    const approveBtn = checker.getByRole("button", { name: "Approve", exact: true }).first();
+    // The maker approves it.
+    await open(maker, `/admin/authorization?tab=elevated&q=${incident}`);
+    const approveBtn = maker.getByRole("button", { name: "Approve", exact: true }).first();
     await expect(approveBtn).toBeVisible();
     await approveBtn.click();
-    dialog = checker.locator("dialog[open]");
+    dialog = maker.locator("dialog[open]");
     await expect(dialog).toBeVisible();
-    await dialog.locator("#reason_code").selectOption("BREAK_GLASS_APPROVE");
-    await dialog.locator("#totp_code").fill(totpCode(CHECKER.email));
-    await dialog.locator('button[type="submit"]').click();
-    await expect(dialog.locator("p", { hasText: /^Done$/ })).toBeVisible({ timeout: 60_000 });
-    await dialog.locator('button[type="button"]', { hasText: "Close" }).click();
+    const codes = await dialog.locator("#reason_code option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value).filter(Boolean));
+    await dialog.locator("#reason_code").selectOption(codes[0]);
+    await submitWithStepUp(dialog, ADMIN.email, dialog.locator("p", { hasText: /^Done$/ }));
+    await dialog.getByRole("button", { name: "Close", exact: true }).first().click();
     await expect(dialog).toBeHidden();
 
     // Get the session ID.
-    await open(checker, `${P}?tab=elevated&q=${incident}`);
-    const sessionLink = await checker.locator("table a").first().getAttribute("href");
+    await open(checker, `/admin/authorization?tab=elevated&q=${incident}`);
+    const sessionLink = await checker.locator("main table tbody tr a[href*='id=']").first().getAttribute("href");
     const sessionId = new URL(sessionLink ?? "", "http://x").searchParams.get("id") ?? "";
     expect(sessionId).toMatch(/^[0-9a-f-]{36}$/);
 
-    // Now the checker has a live break-glass session. Use it for emergency suspension.
-    await open(checker, `${drawer}&pane=requirements`);
-    const form = checker.locator('form[data-testid="a2-emergency-suspend"]');
-    const details = checker.locator("details", { has: form }).first();
-    if ((await details.getAttribute("open")) === null) await details.locator("summary").first().click();
-    await form.locator('input[name="break_glass_session_id"]').fill(sessionId);
-    await form.locator('select[name="reason_code"]').selectOption("RULE_ERROR");
-    await form.locator('button[type="submit"]').click();
-    expect(await banner(checker, "a2-emergency-suspend")).toMatch(/Emergency suspension recorded/);
-    await expect.poll(() => status(checker, 2), { timeout: 60_000 }).toMatch(/Suspended/);
-
-    // The suspension is reviewed by the maker (not the suspender).
-    await open(maker, `${drawer}&pane=requirements`);
-    await openCommand(maker, "a2-review-suspension");
-    await maker.selectOption("#a2-rev-outcome", "UPHELD");
-    await submit(maker, "a2-review-suspension");
-    expect(await banner(maker, "a2-review-suspension")).toMatch(/Review recorded: the suspension was upheld/);
-
-    const history = await open(maker, `${drawer}&pane=history`);
-    expect(history).toMatch(/Version 2: IN FORCE → SUSPENDED/);
-
-    // The old refusal cases: without a session or with a bad session, it's still refused.
+    // Without a session, or with one that is not a live session of the checker's,
+    // the emergency suspension is refused (and the version stays in force).
     for (const session of ["", "00000000-0000-4000-8000-000000000bad"]) {
       await open(checker, `${drawer}&pane=requirements`);
       const form2 = checker.locator('form[data-testid="a2-emergency-suspend"]');
@@ -526,7 +495,28 @@ test.describe("Accounting policies (REF-07), maker–checker (live)", () => {
       await form2.locator('button[type="submit"]').click();
       expect(await banner(checker, "a2-emergency-suspend")).toMatch(/honoured only under your own live break-glass session/);
     }
-    // Status should still be Suspended (the successful suspension above is the last one).
-    expect(await status(checker, 2)).toMatch(/Suspended/);
+    expect(await status(checker, 2)).not.toMatch(/Suspended/);
+
+    // Now the checker has a live break-glass session. Use it for emergency suspension.
+    await open(checker, `${drawer}&pane=requirements`);
+    const form = checker.locator('form[data-testid="a2-emergency-suspend"]');
+    const details = checker.locator("details", { has: form }).first();
+    if ((await details.getAttribute("open")) === null) await details.locator("summary").first().click();
+    await form.locator('input[name="break_glass_session_id"]').fill(sessionId);
+    await form.locator('select[name="reason_code"]').selectOption("RULE_ERROR");
+    await form.locator('button[type="submit"]').click();
+    expect(await banner(checker, "a2-emergency-suspend")).toMatch(/Suspended under the break-glass session/);
+    await expect.poll(() => status(checker, 2), { timeout: 60_000 }).toMatch(/Suspended/);
+
+    // The suspension is reviewed by the maker (not the suspender).
+    await open(maker, `${drawer}&pane=requirements`);
+    await openCommand(maker, "a2-review-suspension");
+    await maker.selectOption("#a2-rev-outcome", "UPHELD");
+    await submit(maker, "a2-review-suspension");
+    expect(await banner(maker, "a2-review-suspension")).toMatch(/Review recorded: the suspension was upheld/);
+
+    const history = await open(maker, `${drawer}&pane=history`);
+    expect(history).toMatch(/Version 2: ACTIVE → SUSPENDED/);
+
   });
 });

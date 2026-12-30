@@ -1,7 +1,7 @@
 // The Replays and Evidence chain tabs of the Governance Log register.
 
 import Link from "next/link";
-import { CheckCircle2, CircleAlert, Download, Layers } from "lucide-react";
+import { CheckCircle2, CircleAlert, Download, Layers, X } from "lucide-react";
 import { Badge } from "@/components/ui";
 import { DetailDrawer } from "@/components/admin/console";
 import { cn } from "@/lib/utils";
@@ -11,7 +11,8 @@ import { humanizeCode } from "@/lib/humanize";
 import type { DecisionSummary, EvidencePackage, ReplayManifest } from "@/lib/api/governance";
 import { BASE, href, type Query } from "./data";
 import { VerifyChainDialog, VerifyPackageDialog } from "./forms";
-import { Pager } from "./register";
+import { Pager, PastTheEnd } from "./register";
+import { DownloadButton } from "@/components/admin/console/DownloadButton";
 
 const TH = "whitespace-nowrap px-3 py-2.5 text-left text-[11.5px] font-semibold text-slate-500 first:pl-5 dark:text-slate-400";
 const TD = "px-3 py-3 text-slate-600 first:pl-5 dark:text-slate-300";
@@ -44,14 +45,30 @@ export function ReplaysTab({
         <p className="text-slate-500 dark:text-slate-400">
           Every replay re-evaluates a decision against the exact policy version it used and records whether the outcome reproduced.
         </p>
-        <Link href={href(query, { mismatches: mismatches ? undefined : "true", page: undefined })} scroll={false}
-          className={cn("rounded-lg border px-3 py-1.5 font-medium", mismatches ? "border-rose-200 bg-rose-50 text-rose-700" : "border-slate-200 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200")}>
-          {mismatches ? "Showing mismatches only — show all" : "Show mismatches only"}
+        {/* A toggle: pressed, it shows only replays whose outcome did not
+            reproduce. Both states styled for light and dark (the pressed one
+            was a bright pink block in dark mode, the plain one turned white
+            on hover). */}
+        <Link
+          href={href(query, { mismatches: mismatches ? undefined : "true", page: undefined })}
+          scroll={false}
+          aria-pressed={mismatches}
+          className={cn(
+            "inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-[12px] font-medium transition-colors",
+            mismatches
+              ? "border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-300 dark:hover:bg-rose-500/20"
+              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800",
+          )}
+        >
+          {mismatches ? <X className="h-3.5 w-3.5" aria-hidden /> : <CircleAlert className="h-3.5 w-3.5" aria-hidden />}
+          {mismatches ? "Mismatches only · show all" : "Show mismatches only"}
         </Link>
       </div>
-      {records.length === 0 ? (
+      {records.length === 0 && total > 0 ? (
+        <PastTheEnd query={query} page={page} pages={Math.ceil(total / size)} total={total} noun={total === 1 ? "replay" : "replays"} />
+      ) : records.length === 0 ? (
         <Empty>
-          {mismatches ? "No replay has failed to reproduce its decision." : "No decision has been replayed yet. Replay an APPROVAL_THRESHOLD decision from its Evidence tab."}
+          {mismatches ? "No replay has failed to reproduce its decision." : "No decision has been replayed yet."}
         </Empty>
       ) : (
         <div className="overflow-x-auto scrollbar-thin">
@@ -116,15 +133,16 @@ export function EvidenceTab({
           <p className="max-w-2xl text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300">
             Every decision is hash-linked to the one before it by the database the moment it is stored. A sealed package commits to
             the chain with an RFC 6962 Merkle root, so re-verifying it later proves no sealed decision was changed — even by
-            someone able to rewrite the database. The ledger seals itself every hour; nobody seals or edits it by hand.
+            someone able to rewrite the database. The ledger seals itself every hour, and an authorized person can also seal on demand through the service; nobody can edit a sealed decision.
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <VerifyChainDialog />
-            <a href={`${BASE}/evidence-bundle`}
-              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-navy-900 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+            <DownloadButton href={`${BASE}/evidence-bundle`}
+              refusedText="You do not hold the permission to export the evidence bundle. Ask an administrator for the governance role."
+              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-navy-900 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white">
               <Download className="h-4 w-4" />
               Export Evidence
-            </a>
+            </DownloadButton>
           </div>
         </div>
         <dl className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -139,7 +157,7 @@ export function EvidenceTab({
         </dl>
       </div>
       {packages.length === 0 ? (
-        <Empty>No package has been sealed yet. Seal one to anchor the chain as it stands.</Empty>
+        <Empty>No package has been sealed yet. The ledger seals itself within the hour once it holds a decision.</Empty>
       ) : (
         <div className="overflow-x-auto scrollbar-thin">
           <table className="min-w-full text-[12.5px]">

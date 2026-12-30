@@ -184,10 +184,24 @@ type LoginFormProps = {
 type LoginResponse = {
   success?: boolean;
   error?: string;
-  /** "code": the account has two-step; ask for the authenticator code next. */
-  step?: "code";
+  /**
+   * "code": the account has two-step; ask for the authenticator code next.
+   * "enrol": it has none and the organisation requires one; set it up first
+   * (secret + QR code), then ask for the app's first code.
+   */
+  step?: "code" | "enrol";
+  /** With step "code": which second factors the account offers (a passkey, the code, or both). */
+  code?: boolean;
+  passkey?: boolean;
+  /** With step "enrol": the new authenticator's secret, and its QR code as SVG. */
+  secret?: string;
+  qrSvg?: string;
   /** The sign-in state expired; go back to email and password. */
   restart?: boolean;
+  /** A wrong password with a warning due: tries left before the lock (11 Dec 2026). */
+  attemptsLeft?: number;
+  /** Too many wrong passwords: locked until an administrator unlocks it. */
+  locked?: boolean;
   /** The account needs the identity service's own page (passkey, SSO). */
   identityPage?: string;
   /** Firebase: the email is not verified yet; offer to send the link again. */
@@ -215,16 +229,25 @@ export function LoginForm({ redirectTo = "/admin", notice, initialView = "login"
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
-  const [step, setStep] = useState<"credentials" | "code">("credentials");
+  const [step, setStep] = useState<"credentials" | "code" | "enrol">("credentials");
+  // The authenticator being set up inside this sign-in (step "enrol"). Shown
+  // once by the server; kept here so a wrong code does not lose it.
+  const [setup, setSetup] = useState<{ secret: string; qrSvg: string } | null>(null);
   const [identityPage, setIdentityPage] = useState<string | null>(null);
+  // The second factors this sign-in offers at step "code" (22 Dec 2026: a passkey here, not only on the identity service's page).
+  const [methods, setMethods] = useState<{ code: boolean; passkey: boolean }>({ code: true, passkey: false });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A "tries left" warning shows in amber; every other refusal, the lock
+  // included, in red.
+  const [errorTone, setErrorTone] = useState<"error" | "notice">("error");
   const [shake, setShake] = useState(false);
   const [info, setInfo] = useState<string | null>(null);
   // A registered account whose email is not verified yet: the refusal offers to send
   // the link again (Firebase still holds the sign-in in memory).
   const [unverified, setUnverified] = useState(false);
-  const askingCode = step === "code";
+  const askingCode = step === "code" || step === "enrol";
+  const settingUp = step === "enrol";
   // Below the desktop layout the card is as tall as its content, so a shorter tab would
   // pull the tab row down the screen. Leaving Login keeps the panel at Login's height
   // (the tallest view) until the window's width changes.
@@ -262,6 +285,7 @@ export function LoginForm({ redirectTo = "/admin", notice, initialView = "login"
     setLoading(false);
     if (next !== "login") {
       setStep("credentials");
+      setSetup(null);
       setCode("");
     }
     syncViewToUrl(next);
@@ -280,8 +304,9 @@ export function LoginForm({ redirectTo = "/admin", notice, initialView = "login"
     document.getElementById(`login-tab-${TABS[to].view}`)?.focus();
   }
 
-  function fail(message: string) {
+  function fail(message: string, tone: "error" | "notice" = "error") {
     setError(message);
+    setErrorTone(tone);
     setShake(true);
     setTimeout(() => setShake(false), 400);
     setLoading(false);
@@ -379,6 +404,14 @@ export function LoginForm({ redirectTo = "/admin", notice, initialView = "login"
 
       if (data?.step === "code") {
         setStep("code");
+        setMethods({ code: data.code !== false, passkey: data.passkey === true });
+        setCode("");
+        setLoading(false);
+        return;
+      }
+      if (data?.step === "enrol" && data.secret && data.qrSvg) {
+        setStep("enrol");
+        setSetup({ secret: data.secret, qrSvg: data.qrSvg });
         setCode("");
         setLoading(false);
         return;
@@ -387,6 +420,7 @@ export function LoginForm({ redirectTo = "/admin", notice, initialView = "login"
       if (!res.ok || !data?.success) {
         if (data?.restart) {
           setStep("credentials");
+          setSetup(null);
           setCode("");
         }
         if (data?.identityPage) {
@@ -394,7 +428,7 @@ export function LoginForm({ redirectTo = "/admin", notice, initialView = "login"
           if (email.trim()) params.set("login_hint", email.trim());
           setIdentityPage(`${data.identityPage.split("?")[0]}?${params.toString()}`);
         }
-        fail(data?.error ?? "Unable to sign in. Please try again.");
+        fail(data?.error ?? "Unable to sign in. Please try again.", data?.attemptsLeft ? "notice" : "error");
         return;
       }
 
@@ -405,6 +439,51 @@ export function LoginForm({ redirectTo = "/admin", notice, initialView = "login"
       window.location.assign(redirectTo);
     } catch {
       setError("Network error — please try again.");
+      setErrorTone("error");
+      setLoading(false);
+    }
+  }
+
+  /** The second step by passkey: the service's challenge, the browser's assertion, then the same landing as a code. */
+  async function signInWithPasskey() {
+    if (loading) return;
+    setError(null);
+    setLoading(true);
+    try {
+      const begin = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ passkey: "begin" }),
+      });
+      const b = (await begin.json().catch(() => null)) as { options?: { publicKey: Record<string, unknown> }; session?: string; error?: string; restart?: boolean } | null;
+      if (!begin.ok || !b?.options || !b.session) {
+        if (b?.restart) setStep("credentials");
+        return fail(b?.error ?? "A passkey can't be used right now. Use your authenticator code.");
+      }
+      const { getPasskeyAssertion, passkeysSupported } = await import("@/lib/webauthn-browser");
+      if (!passkeysSupported()) return fail("This browser can't use passkeys. Use your authenticator code.");
+      let assertion: unknown;
+      try {
+        assertion = await getPasskeyAssertion(b.options);
+      } catch {
+        return fail("The passkey was not used. Try again, or use your authenticator code.");
+      }
+      const done = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ passkey: "finish", session: b.session, assertion: JSON.stringify(assertion) }),
+      });
+      const d = (await done.json().catch(() => null)) as LoginResponse | null;
+      if (!done.ok || !d?.success) {
+        if (d?.restart) setStep("credentials");
+        return fail(d?.error ?? "The passkey was not accepted. Try again, or use your authenticator code.");
+      }
+      window.location.assign(redirectTo);
+    } catch {
+      setError("Network error — please try again.");
+      setErrorTone("error");
       setLoading(false);
     }
   }
@@ -413,7 +492,17 @@ export function LoginForm({ redirectTo = "/admin", notice, initialView = "login"
     <>
       <CardHeading
         title="Welcome back!"
-        subtitle={askingCode ? "Enter the 6-digit code from your authenticator app." : "Sign in to your Zoiko Suite account."}
+        subtitle={
+          settingUp
+            ? "Your organisation requires an authenticator app. Scan the code below, then enter the 6-digit code it shows."
+            : askingCode
+              ? !methods.code
+                ? "Confirm it's you with your passkey."
+                : methods.passkey
+                  ? "Use your passkey, or enter the 6-digit code from your authenticator app."
+                  : "Enter the 6-digit code from your authenticator app."
+              : "Sign in to your Zoiko Suite account."
+        }
       />
 
       <div className="grid" style={{ marginTop: px(21), gap: px(7) }}>
@@ -452,8 +541,38 @@ export function LoginForm({ redirectTo = "/admin", notice, initialView = "login"
       <form onSubmit={handleSubmit} className={cn(shake && "animate-[shake_0.4s_ease-in-out]")}>
         {askingCode ? (
           <div style={{ marginTop: px(19) }}>
+            {settingUp && setup && (
+              <div data-testid="authenticator-setup" style={{ marginBottom: px(14) }}>
+                {/* The SVG is generated server-side from the otpauth:// URI by the qrcode package (app/api/auth/login). */}
+                <div
+                  className="mx-auto rounded-lg bg-white"
+                  style={{ width: px(192), padding: px(8) }}
+                  dangerouslySetInnerHTML={{ __html: setup.qrSvg }}
+                />
+                <p className="text-center text-[#676d80]" style={{ marginTop: px(8), fontSize: px(14, 11) }}>
+                  Can&apos;t scan? Enter this key in the app:
+                </p>
+                <p data-testid="authenticator-secret" className="break-all text-center font-mono" style={{ fontSize: px(14, 11) }}>
+                  {setup.secret}
+                </p>
+              </div>
+            )}
+            {!settingUp && methods.passkey && (
+              <button
+                type="button"
+                onClick={() => void signInWithPasskey()}
+                disabled={loading}
+                data-testid="use-passkey"
+                className="w-full rounded-lg border border-[#d9dbe4] bg-white font-semibold text-[#070a22] transition-colors hover:bg-[#f6f7fb] disabled:opacity-60"
+                style={{ height: px(52, 40), fontSize: px(16, 12), marginBottom: methods.code ? px(14) : 0 }}
+              >
+                Use your passkey
+              </button>
+            )}
+            {(settingUp || methods.code) && (
+            <>
             <label htmlFor="code" className="block font-medium" style={labelStyle}>
-              Authenticator code
+              {settingUp ? "Code from your authenticator app" : methods.passkey ? "Or enter your authenticator code" : "Authenticator code"}
             </label>
             <div className="relative" style={{ marginTop: px(7.6) }}>
               <input
@@ -470,10 +589,13 @@ export function LoginForm({ redirectTo = "/admin", notice, initialView = "login"
                 style={{ ...fieldStyle, paddingLeft: px(24), paddingRight: px(16) }}
               />
             </div>
+            </>
+            )}
             <button
               type="button"
               onClick={() => {
                 setStep("credentials");
+                setSetup(null);
                 setCode("");
                 setError(null);
               }}
@@ -539,7 +661,7 @@ export function LoginForm({ redirectTo = "/admin", notice, initialView = "login"
         {info && !error && <Banner kind="info">{info}</Banner>}
 
         {error && (
-          <Banner kind="error">
+          <Banner kind={errorTone}>
             {error}
             {unverified && (
               <>
@@ -560,7 +682,7 @@ export function LoginForm({ redirectTo = "/admin", notice, initialView = "login"
           </Banner>
         )}
 
-        <PrimaryButton loading={loading}>{askingCode ? "Verify" : "Log in"}</PrimaryButton>
+        {(!askingCode || settingUp || methods.code) && <PrimaryButton loading={loading}>{askingCode ? "Verify" : "Log in"}</PrimaryButton>}
       </form>
 
       <div className="mt-auto">

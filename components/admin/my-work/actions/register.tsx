@@ -9,6 +9,7 @@ import { Ban, CheckCircle2, CircleDashed, CircleDot, Clock3, Eye, Minus, PlayCir
 import { FilterSelect } from "@/components/admin/console/FilterSelect";
 import { cn } from "@/lib/utils";
 import type { Deadline } from "@/lib/my-work-tasks";
+import { LiveSearchInput } from "@/components/admin/console/LiveSearchInput";
 import {
   BASE,
   SORTS,
@@ -69,8 +70,9 @@ export function ActionToolbar({ query, tab, entities }: { query: Query; tab: Tab
   const done = tab === "done";
   // Keyed on the filters: the selects are uncontrolled, so a KPI card or
   // "Clear filters" link (a soft navigation) must remount them to show the
-  // new values.
-  const key = [tab, query.q, query.entity, query.status, query.sort].join("|");
+  // new values. The search (q) is left out: it searches as the person types,
+  // and a remount on every result would take the cursor out of the box.
+  const key = [tab, query.entity, query.status, query.sort].join("|");
   return (
     <Form key={key} action={BASE} scroll={false} className="px-4 pb-3 pt-4" aria-label="Search and filter">
       {query.tab && <input type="hidden" name="tab" value={query.tab} />}
@@ -83,13 +85,11 @@ export function ActionToolbar({ query, tab, entities }: { query: Query; tab: Tab
         <label className="relative min-w-52 flex-1 lg:min-w-0">
           <span className="sr-only">Search action ID, title or owner</span>
           <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            type="search"
+          <LiveSearchInput
             name="q"
             defaultValue={query.q ?? ""}
             maxLength={200}
             placeholder="Search action ID, title or owner…"
-            autoComplete="off"
             className="h-11 w-full rounded-lg border border-slate-200 bg-slate-50/60 pl-9 pr-3 text-[13px] text-slate-900 outline-none placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
           />
         </label>

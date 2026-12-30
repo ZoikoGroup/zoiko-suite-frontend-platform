@@ -24,6 +24,7 @@ import {
   type ReplayManifest,
 } from "@/lib/api/governance";
 import { listEntities, type LegalEntity } from "@/lib/api/tenants";
+import { directory } from "@/lib/directory";
 
 export const BASE = "/admin/governance";
 
@@ -72,11 +73,46 @@ export function pageOf(q: Query): { page: number; size: number } {
   return { page, size };
 }
 
-/** datetime-local / date input → RFC3339 the service accepts. */
+/**
+ * date / datetime-local input → RFC3339 the service accepts. A bare date is a
+ * day in the zone the register shows its dates in (this server's, the same
+ * formatDate uses), not a UTC day: otherwise a decision shown as 1 Dec fell
+ * inside "to 30 Nov" when it was made before 05:30 IST.
+ */
 function rfc3339(v: string | undefined, endOfDay = false): string | undefined {
   if (!v) return undefined;
-  const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(v) ? `${v}T${endOfDay ? "23:59:59" : "00:00:00"}Z` : v);
-  return Number.isNaN(d.getTime()) ? undefined : d.toISOString().replace(/\.\d{3}Z$/, "Z");
+  const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(v) ? `${v}T${endOfDay ? "23:59:59.999" : "00:00:00"}` : v);
+  return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
+}
+
+/**
+ * The Decision owner box takes what the register shows: a person's name (or
+ * any one word of it, or the start of it) or email, as well as a principal or
+ * workload ID. The service filters on the exact actor_id, so a name the
+ * directory knows is turned into that person's ID; anything else is sent as
+ * typed, trimmed.
+ */
+export function ownerOf(typed: string | undefined): string | undefined {
+  const t = typed?.trim();
+  if (!t) return undefined;
+  const want = t.toLowerCase();
+  const plain = (name: string) => name.toLowerCase().replace(/\(.*?\)/g, " ").replace(/[.,]/g, " ").replace(/\s+/g, " ").trim();
+  const hits = directory().filter((p) => {
+    const n = plain(p.name);
+    return p.email.toLowerCase() === want || n === plain(t) || n.split(" ").includes(want) || n.startsWith(want);
+  });
+  if (hits.length === 1) return hits[0].principalId;
+  return /^svc-/i.test(t) ? want : t;
+}
+
+/**
+ * The Action type box takes the action as the register words it ("Workflow
+ * stage approve") as well as its code: action types are UPPER_SNAKE codes and
+ * the service matches them exactly.
+ */
+export function actionOf(typed: string | undefined): string | undefined {
+  const t = typed?.trim();
+  return t ? t.toUpperCase().replace(/[\s-]+/g, "_") : undefined;
 }
 
 export function filtersOf(q: Query): DecisionFilters {
@@ -87,10 +123,11 @@ export function filtersOf(q: Query): DecisionFilters {
     status: q.status,
     priority: q.priority,
     jurisdiction: q.jurisdiction,
-    actor: q.actor,
+    actor: ownerOf(q.actor),
     entity: q.entity,
-    action: q.action,
-    ruleBasis: q.rule_basis,
+    action: actionOf(q.action),
+    // Matched as any part of the basis, in any case, by the service.
+    ruleBasis: q.rule_basis?.trim() || undefined,
     from: rfc3339(q.from),
     to: rfc3339(q.to, true),
     limit: size,
@@ -124,14 +161,38 @@ export type GovernanceData = {
   packages: Read<{ records: EvidencePackage[]; total_count: number }>;
   entities: Map<string, LegalEntity>;
   detail: DecisionDetail | null;
+  /** The ledger refused this reader: the page shows one "no access" card. */
+  denied: boolean;
 };
 
-/** Every read one render needs, in parallel. */
+/** True for the ledger's "you may not read this" (not for an outage). */
+export function isDenied(error: ApiError | null | undefined): boolean {
+  const code = (error?.body as { code?: string } | undefined)?.code;
+  return error?.status === 403 && (code === undefined || code === "AUTHORIZATION_DENIED");
+}
+
+// Readers the ledger let in during the last 5 minutes (one server process).
+// Anyone else is asked once, by the summary read, before the rest: each
+// refused read is recorded as a refusal, and a page view should leave one,
+// not three (walkthrough, 16 Dec 2026).
+const ALLOWED_FOR_MS = 5 * 60_000;
+const allowedUntil = new Map<string, number>();
+
+/** Every read one render needs, in parallel once the reader is known. */
 export async function loadGovernance(identity: SessionIdentity, q: Query): Promise<GovernanceData> {
   const tab = tabOf(q);
   const { page, size } = pageOf(q);
+  const who = `${identity.tenantId}|${identity.principalId}`;
+  const summaryRead = getDecisionSummary({ days: daysOf(q) }, identity).then(settle);
+  if ((allowedUntil.get(who) ?? 0) <= Date.now()) {
+    const first = await summaryRead;
+    if (isDenied(first.error)) {
+      allowedUntil.delete(who);
+      return { summary: first, decisions: null, replays: null, packages: { data: null, error: first.error }, entities: new Map(), detail: null, denied: true };
+    }
+  }
   const [summary, decisions, replays, packages, entities, detail] = await Promise.all([
-    getDecisionSummary({ days: daysOf(q) }, identity).then(settle),
+    summaryRead,
     tab === "decisions" ? listDecisionRecords(filtersOf(q), identity).then(settle) : Promise.resolve(null),
     tab === "replays"
       ? listAllReplays({ limit: size, offset: (page - 1) * size, mismatches: q.mismatches === "true" }, identity).then(settle)
@@ -142,7 +203,8 @@ export async function loadGovernance(identity: SessionIdentity, q: Query): Promi
   ]);
   const byId = new Map<string, LegalEntity>();
   if (entities.ok) for (const e of entities.data) byId.set(e.legal_entity_id, e);
-  return { summary, decisions, replays, packages, entities: byId, detail };
+  if (summary.data) allowedUntil.set(who, Date.now() + ALLOWED_FOR_MS);
+  return { summary, decisions, replays, packages, entities: byId, detail, denied: false };
 }
 
 export async function loadDetail(id: string, identity: SessionIdentity): Promise<DecisionDetail> {

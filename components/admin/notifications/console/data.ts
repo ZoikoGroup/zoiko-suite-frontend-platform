@@ -16,12 +16,13 @@ import type { ApiError } from "@/lib/api/client";
 import {
   explainNotificationError,
   getMyPreferences,
+  listAttempts,
   listNotifications,
   type Notification,
   type NotificationPreferences,
 } from "@/lib/api/notifications";
 import { listEntities, type LegalEntity } from "@/lib/api/tenants";
-import { groupMessages, type Message } from "@/lib/notification-inbox";
+import { groupMessages, type AttemptsByCopy, type Message } from "@/lib/notification-inbox";
 
 const READ_LIMIT = 500;
 
@@ -48,6 +49,23 @@ function why(e: ApiError): string {
   if (e.kind === "unreachable") return "notification-svc is not reachable";
   if (e.kind === "timeout") return "notification-svc did not answer in time";
   return explainNotificationError(e.message);
+}
+
+/**
+ * The delivery attempts of one message's outside-channel copies, for its audit
+ * history and receipt (17 Dec 2026). Asked only for copies that took more than
+ * one attempt or carry a failure, and only when the reader already reads the
+ * register of the notice's entity (NOTIFICATION_VIEW): anyone else would just
+ * collect a refusal, which authorization-svc records as a denial. A failed read
+ * leaves that copy to the row's own last-attempt fields.
+ */
+export async function loadAttempts(identity: SessionIdentity, m: Message, data: Pick<InboxData, "deliveryScope">): Promise<AttemptsByCopy> {
+  if (data.deliveryScope.kind !== "entity" || m.entityId !== data.deliveryScope.entityId) return {};
+  const wanted = m.copies.filter((c) => c.channel !== "IN_APP" && ((c.delivery_attempts ?? 0) > 1 || !!c.failure_reason));
+  const reads = await Promise.all(wanted.map(async (c) => [c.notification_id, await listAttempts(c.notification_id, identity)] as const));
+  const out: AttemptsByCopy = {};
+  for (const [id, r] of reads) if (r.ok) out[id] = r.data;
+  return out;
 }
 
 export const loadInbox = cache(async (identity: SessionIdentity): Promise<InboxData> => {

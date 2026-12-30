@@ -177,6 +177,17 @@ export type SessionPayload = {
   refreshToken?: string;
 
   /**
+   * A support agent working under an approved support grant (11 Dec 2026):
+   * the grant (sup-…) the envelope was resolved with, and the person it lets
+   * them read. Renewal keeps resolving with the grant while identity accepts
+   * it, and drops both fields once it does not (the grant ended or expired).
+   */
+  supportContextId?: string;
+  supportSubjectId?: string;
+  /** The person's display name, for the banner on every page. */
+  supportSubjectName?: string;
+
+  /**
    * Why a session came from the local account list instead of from
    * identity-context-svc (it then has no envelope, and every service that
    * verifies identity answers 401):

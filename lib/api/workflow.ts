@@ -276,7 +276,7 @@ export function etagFor(rowVersion: number | string | undefined | null): string 
  */
 export async function listWorkflows(
   identity: Identity,
-  filters: { status?: string; workflowType?: string; legalEntityId?: string; limit?: number } = {},
+  filters: { status?: string; workflowType?: string; legalEntityId?: string; subjectType?: string; subjectId?: string; limit?: number } = {},
 ): Promise<ApiResult<{ records: WorkflowInstance[]; nextCursor?: string }>> {
   const r = await apiGet<WorkflowInstance[] | { records?: WorkflowInstance[] | null; next_cursor?: string }>(SERVICE, "/v1/workflows", {
     identity,
@@ -284,6 +284,8 @@ export async function listWorkflows(
       workflow_status: filters.status,
       workflow_type: filters.workflowType,
       legal_entity_id: filters.legalEntityId,
+      subject_type: filters.subjectType,
+      subject_id: filters.subjectId,
       limit: filters.limit ?? 200,
     },
   });
@@ -338,6 +340,9 @@ export function createWorkflow(input: {
    *  evaluation, say). workflow-svc stores it, and the workflow's ledger
    *  records carry it as causation_id, so the Governance Log links the two. */
   causationId?: string;
+  /** What exactly is approved (e.g. a clock waiver's reason and evidence);
+   *  the service that acts on the approval checks it (verify-release). */
+  subjectFingerprint?: string;
 }): Promise<ApiWriteResult<WorkflowWithStages>> {
   return apiPost<WorkflowWithStages>(
     SERVICE,
@@ -348,6 +353,7 @@ export function createWorkflow(input: {
       workflow_type: input.workflowType,
       ...(input.subjectType ? { subject_type: input.subjectType } : {}),
       ...(input.subjectId ? { subject_id: input.subjectId } : {}),
+      ...(input.subjectFingerprint ? { subject_fingerprint: input.subjectFingerprint } : {}),
       ...(input.escalationTarget ? { escalation_target: input.escalationTarget } : {}),
       ...(input.workflowDefinitionId ? { workflow_definition_id: input.workflowDefinitionId } : {}),
       ...(input.stages?.length ? { stages: input.stages } : {}),

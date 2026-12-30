@@ -5,6 +5,7 @@ import {
   authorizeUrl,
   codeChallenge,
   decodeLoginTransaction,
+  defaultLegalEntity,
   encodeLoginTransaction,
   envelopeExpired,
   envelopeNeedsRenewal,
@@ -16,6 +17,7 @@ import {
   renewSession,
   resetRenewalStateForTests,
   safeRedirect,
+  sessionLiveness,
 } from "@/lib/oidc";
 
 const ISSUER = "http://localhost:8080";
@@ -44,7 +46,7 @@ function json(body: unknown, status = 200): Response {
 }
 
 /** A fake identity-context-svc: token endpoint + resolve, with call counts. */
-function fakeIdentity(opts: { token?: () => Response | Promise<Response>; resolve?: () => Response } = {}) {
+function fakeIdentity(opts: { token?: () => Response | Promise<Response>; resolve?: (init?: RequestInit) => Response } = {}) {
   const calls = { token: [] as URLSearchParams[], resolve: 0 };
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -58,7 +60,7 @@ function fakeIdentity(opts: { token?: () => Response | Promise<Response>; resolv
     }
     if (url.endsWith("/v1/context/resolve")) {
       calls.resolve++;
-      if (opts.resolve) return opts.resolve();
+      if (opts.resolve) return opts.resolve(init);
       const exp = nowSeconds() + 300;
       return json({
         envelope_jwt: jwt({ exp, session_trust_posture: { session_context_id: "ctx-2" } }),
@@ -132,6 +134,31 @@ describe("PKCE and the login transaction", () => {
   it("is off without the confidential client", () => {
     vi.stubEnv("IDENTITY_CONSOLE_CLIENT_SECRET", "");
     expect(oidcConfig()).toBeNull();
+  });
+});
+
+describe("the legal entity for a person outside the console's account list", () => {
+  it("is ZOIKO_DEFAULT_LEGAL_ENTITY_ID when set", () => {
+    vi.stubEnv("ZOIKO_DEFAULT_LEGAL_ENTITY_ID", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    expect(defaultLegalEntity()).toBe("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+  });
+
+  it("falls back to the demo entity outside production, like the tenant hint", () => {
+    vi.stubEnv("ZOIKO_DEFAULT_LEGAL_ENTITY_ID", undefined);
+    vi.stubEnv("NODE_ENV", "development");
+    expect(defaultLegalEntity()).toBe("22222222-2222-2222-2222-222222222222");
+  });
+
+  it("treats an empty variable as unset", () => {
+    vi.stubEnv("ZOIKO_DEFAULT_LEGAL_ENTITY_ID", "");
+    vi.stubEnv("NODE_ENV", "development");
+    expect(defaultLegalEntity()).toBe("22222222-2222-2222-2222-222222222222");
+  });
+
+  it("is empty in production when unset, so identity refuses rather than guesses", () => {
+    vi.stubEnv("ZOIKO_DEFAULT_LEGAL_ENTITY_ID", undefined);
+    vi.stubEnv("NODE_ENV", "production");
+    expect(defaultLegalEntity()).toBe("");
   });
 });
 
@@ -244,6 +271,70 @@ describe("renewSession", () => {
   });
 });
 
+// A support agent working under a grant (11 Dec 2026): the envelope is resolved
+// with X-Support-Context-Id, and renewal keeps doing so while the grant is
+// live. Once identity refuses the grant (ended, expired), renewal drops it and
+// the agent carries on under their own access instead of being signed out.
+describe("renewSession under a support grant", () => {
+  const supportHeader = (init?: RequestInit) => new Headers(init?.headers).get("X-Support-Context-Id");
+  const envelope = () => {
+    const exp = nowSeconds() + 300;
+    return json({ envelope_jwt: jwt({ exp, support_context_id: "sup-1" }), session_context_id: "ctx-3", expires_at: exp });
+  };
+
+  it("keeps working under the grant while identity accepts it", async () => {
+    const seen: (string | null)[] = [];
+    fakeIdentity({ resolve: (init) => (seen.push(supportHeader(init)), envelope()) });
+
+    const outcome = await renewSession(oidcSession({ supportContextId: "sup-1", supportSubjectId: "P-PRIYA" }));
+
+    expect(seen).toEqual(["sup-1"]);
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    const decoded = decodeSession(outcome.cookie)!;
+    expect(decoded.supportContextId).toBe("sup-1");
+    expect(decoded.supportSubjectId).toBe("P-PRIYA");
+  });
+
+  it("drops an ended grant and keeps the person signed in", async () => {
+    const seen: (string | null)[] = [];
+    fakeIdentity({
+      resolve: (init) => {
+        seen.push(supportHeader(init));
+        return supportHeader(init)
+          ? json({ code: "BREAK_GLASS_REQUIRED", detail: "support context not found" }, 401)
+          : json({ envelope_jwt: jwt({ exp: nowSeconds() + 300 }), session_context_id: "ctx-4", expires_at: nowSeconds() + 300 });
+      },
+    });
+
+    const outcome = await renewSession(oidcSession({ supportContextId: "sup-1", supportSubjectId: "P-PRIYA" }));
+
+    expect(seen).toEqual(["sup-1", null]);
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    const decoded = decodeSession(outcome.cookie)!;
+    expect(decoded.supportContextId).toBeUndefined();
+    expect(decoded.supportSubjectId).toBeUndefined();
+    expect(decoded.sessionContextId).toBe("ctx-4");
+  });
+
+  it("drops an expired grant the same way", async () => {
+    fakeIdentity({
+      resolve: (init) =>
+        supportHeader(init)
+          ? json({ code: "BREAK_GLASS_EXPIRED", detail: "support context expired" }, 401)
+          : json({ envelope_jwt: jwt({ exp: nowSeconds() + 300 }), session_context_id: "ctx-5", expires_at: nowSeconds() + 300 }),
+    });
+    const outcome = await renewSession(oidcSession({ supportContextId: "sup-1", supportSubjectId: "P-PRIYA" }));
+    expect(outcome.ok && decodeSession(outcome.cookie)!.supportContextId).toBeUndefined();
+  });
+
+  it("still ends the session when identity refuses the person, not the grant", async () => {
+    fakeIdentity({ resolve: () => json({ code: "session_invalid", detail: "the session has ended" }, 401) });
+    expect(await renewSession(oidcSession({ supportContextId: "sup-1" }))).toEqual({ ok: false, reason: "ended" });
+  });
+});
+
 describe("outage sign-ins", () => {
   it("a local session made during an identity outage (or before the reason was recorded) counts; others do not", () => {
     const local = createDemoSession();
@@ -265,5 +356,67 @@ describe("outage sign-ins", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toMatch(/\/health$/);
     vi.unstubAllGlobals();
+  });
+});
+
+// Found live on 10 Dec 2026: an administrator ended a person's session from the
+// Identity Context console, and the person kept using the console until their
+// envelope came up for renewal (up to five minutes), because proxy.ts asked
+// identity nothing while the envelope was current.
+describe("sessionLiveness", () => {
+  function introspect(answer: () => Response | Promise<Response>) {
+    const bodies: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (!url.endsWith("/v1/context/session/introspect")) throw new Error(`unexpected fetch ${url}`);
+      bodies.push(String(init?.body));
+      return answer();
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return { fetchMock, bodies };
+  }
+  const current = () => oidcSession({ envelopeJwt: jwt({ exp: nowSeconds() + 240 }), envelopeExpiresAt: nowSeconds() + 240 });
+
+  it("asks identity-context-svc about the session's own envelope and reports a live one", async () => {
+    const s = current();
+    const { bodies } = introspect(() => json({ active: true }));
+    expect(await sessionLiveness(s)).toBe("live");
+    expect(JSON.parse(bodies[0])).toEqual({ token: s.envelopeJwt });
+  });
+
+  it("reports a session an administrator or a risk escalation ended as ended", async () => {
+    for (const reason of ["ADMIN_REVOKE", "RISK_ESCALATION", "LOGOUT", "PRINCIPAL_NOT_ACTIVE"]) {
+      resetRenewalStateForTests();
+      introspect(() => json({ active: false, reason }));
+      expect(await sessionLiveness(current())).toBe("ended");
+    }
+  });
+
+  it("does not end a session when it cannot tell: an outage, or a token identity cannot verify (renewal decides that)", async () => {
+    introspect(() => json({ error: "session_status_unavailable" }, 503));
+    expect(await sessionLiveness(current())).toBe("unknown");
+    resetRenewalStateForTests();
+    introspect(() => Promise.reject(new Error("ECONNREFUSED")));
+    expect(await sessionLiveness(current())).toBe("unknown");
+    resetRenewalStateForTests();
+    introspect(() => json({ active: false, reason: "INVALID_TOKEN" }));
+    expect(await sessionLiveness(current())).toBe("unknown");
+  });
+
+  it("asks once per envelope per 10 s, shared by a page load's concurrent requests", async () => {
+    const s = current();
+    const { fetchMock } = introspect(() => json({ active: true }));
+    const t = 20_000_000;
+    expect(await Promise.all([sessionLiveness(s, t), sessionLiveness(s, t)])).toEqual(["live", "live"]);
+    expect(await sessionLiveness(s, t + 9_000)).toBe("live");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await sessionLiveness(s, t + 10_001);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks nothing for a session with no envelope", async () => {
+    const { fetchMock } = introspect(() => json({ active: true }));
+    expect(await sessionLiveness(createDemoSession())).toBe("unknown");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

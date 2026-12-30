@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { DomainServiceInputs } from "@/components/admin/service-inputs/DomainServiceInputs";
 import { Suspense } from "react";
 import { Percent, Receipt, Landmark, FileCheck } from "lucide-react";
 import { DOMAINS } from "@/lib/constants";
@@ -172,6 +173,8 @@ export default async function TaxPage() {
           </Suspense>
         </SectionCard>
       </div>
+
+      <DomainServiceInputs domain="tax" />
     </div>
   );
 }

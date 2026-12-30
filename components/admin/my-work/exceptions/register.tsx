@@ -8,6 +8,7 @@ import { Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { BASE, DOMAINS, SEVERITY_LABEL, SEVERITY_ORDER, SORTS, TABS, filterCount, href, type Query, type TabKey } from "@/lib/my-work-exceptions";
 import { FiltersMenu, type FilterField } from "./register-client";
+import { LiveSearchInput } from "@/components/admin/console/LiveSearchInput";
 
 export function RegisterStrip({
   query,
@@ -79,11 +80,9 @@ export function RegisterStrip({
             <input key={k} type="hidden" name={k} value={v} />
           ))}
           <Search aria-hidden className="pointer-events-none absolute left-[12px] top-1/2 h-[16px] w-[16px] -translate-y-1/2 text-[#6b7690]" />
-          <input
-            type="search"
+          <LiveSearchInput
             name="q"
             defaultValue={query.q ?? ""}
-            key={query.q ?? ""}
             aria-label="Search exceptions"
             placeholder="Search exceptions, entities, or reference…"
             className="h-[33px] w-full rounded-[7px] border border-[#e6ebf2] bg-[#f5f8fc] pl-[36px] pr-3 text-[13px] text-[#0b1838] outline-none placeholder:text-[#6b7690] focus:border-blue-400 focus:bg-white focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"

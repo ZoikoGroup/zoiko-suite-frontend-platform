@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { DomainServiceInputs } from "@/components/admin/service-inputs/DomainServiceInputs";
 import { Suspense } from "react";
 import {
   FileStack,
@@ -286,6 +287,8 @@ export default async function LegalPage({ searchParams }: { searchParams: Promis
             <CorporateActionsAndCounterpartiesPanel />
           </Suspense>
         </SectionCard>
+
+        <DomainServiceInputs domain="legal" />
       </div>
     </div>
   );

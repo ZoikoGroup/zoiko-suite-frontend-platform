@@ -6,6 +6,7 @@ import type { Contract, ContractSummary } from "@/lib/api/contracts";
 import type { ObligationRollupRow } from "@/lib/api/legal";
 import { ContractStatusBadge } from "../ContractStatusBadge";
 import { hrefFor, PAGE_SIZE, TABS, type WorkspaceParams } from "./params";
+import { LiveSearchInput } from "@/components/admin/console/LiveSearchInput";
 
 const HEAD = "px-3 py-2.5 text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400";
 const CELL = "px-3 py-3 text-sm text-slate-700 dark:text-slate-300";
@@ -59,7 +60,7 @@ export function Filters({ p }: { p: WorkspaceParams }) {
       <label className="relative min-w-[16rem] flex-1">
         <span className="sr-only">Search contracts</span>
         <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" aria-hidden="true" />
-        <input name="q" defaultValue={p.q} placeholder="Find contract or counterparty" className={cn(field, "w-full pl-8")} />
+        <LiveSearchInput name="q" defaultValue={p.q ?? ""} placeholder="Find contract or counterparty" className={cn(field, "w-full pl-8")} />
       </label>
       {p.tab === "register" && (
         <label>

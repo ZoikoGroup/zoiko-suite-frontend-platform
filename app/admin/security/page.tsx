@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { DomainServiceInputs } from "@/components/admin/service-inputs/DomainServiceInputs";
 import { Lock, Shield, Key, Network} from "lucide-react";
 import { PageHeader } from "@/components/admin/shared";
 import { Card } from "@/components/ui";
@@ -90,6 +91,8 @@ export default function SecurityPage() {
           );
         })}
       </div>
+
+      <DomainServiceInputs domain="security" />
     </div>
   );
 }

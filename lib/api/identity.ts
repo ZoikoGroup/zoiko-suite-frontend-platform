@@ -326,6 +326,11 @@ export async function authenticate(
 export async function resolveIdentity(input: {
   request: ResolveRequest;
   callerIdentity: CallerIdentity;
+  /**
+   * Resolve under an approved support grant (11 Dec 2026): identity verifies
+   * it is the caller's, live and unrevoked, and names it in the envelope.
+   */
+  supportContextId?: string;
 }): Promise<ApiWriteResult<ResolveResponse>> {
   return apiPost<ResolveResponse>(
     "identityContext",
@@ -338,6 +343,7 @@ export async function resolveIdentity(input: {
         tenantId: input.callerIdentity.tenantId,
         legalEntityId: input.request.legal_entity_id,
       },
+      ...(input.supportContextId ? { extraHeaders: { "X-Support-Context-Id": input.supportContextId } } : {}),
     },
   );
 }
@@ -745,6 +751,10 @@ export async function revokeSupportContext(input: {
   /** The caller's legal entity — X-Legal-Entity-Id, mandatory on writes. */
   callerLegalEntityId?: string;
   callerPrincipalId: string;
+  /** The caller's full session identity (with its envelope). Preferred over the bare ids above. */
+  identity?: Identity;
+  /** The record version on screen: the service refuses a change without If-Match (428). */
+  version?: number;
 }): Promise<ApiWriteResult<null>> {
   return apiDelete<null>(
     "identityContext",
@@ -752,11 +762,12 @@ export async function revokeSupportContext(input: {
     {
       data: { reason: input.reason, correlation_id: input.correlationId },
       correlationId: input.correlationId,
-      identity: {
+      identity: input.identity ?? {
         tenantId: input.callerTenantId,
         principalId: input.callerPrincipalId,
         legalEntityId: input.callerLegalEntityId,
       },
+      ...(input.version && input.version > 0 ? { ifMatch: versionTag(input.version) } : {}),
     },
   );
 }
@@ -774,9 +785,21 @@ export async function getJWKS(): Promise<ApiResult<JWKSResponse>> {
 
 // ─── GET /health ─────────────────────────────────────────────────────────────
 
-/** Liveness/readiness. Public — no identity headers. */
+/**
+ * Liveness/readiness. Public — no identity headers.
+ *
+ * A degraded service answers 503 WITH its report (which check failed). That body is the answer, not an error:
+ * reading it as unreadable hid the failed check exactly when an operator needed it (14 Dec 2026).
+ */
 export async function getIdentityHealth(): Promise<ApiResult<HealthStatus>> {
-  return apiGet<HealthStatus>("identityContext", "/health");
+  const res = await apiGet<HealthStatus>("identityContext", "/health");
+  if (!res.ok && res.error.status === 503) {
+    const body = res.error.body as Partial<HealthStatus> | undefined;
+    if (body && (body.status === "degraded" || body.status === "healthy") && body.checks && typeof body.checks === "object") {
+      return { ok: true, data: body as HealthStatus };
+    }
+  }
+  return res;
 }
 
 // ─── Error helpers ───────────────────────────────────────────────────────────
@@ -975,6 +998,7 @@ export async function stepUp(
 //   GET  /v1/federation/connections             (404 when federation is off)
 //   POST /v1/context/support/{id}/approve       (named approver, If-Match)
 //   POST /v1/principals/{id}/mfa/reset          (step-up)
+//   POST /v1/principals/{id}/password/unlock    (step-up)
 
 /** One page of a console list. next_cursor is absent on the last page. */
 export type Page<T> = { items: T[]; next_cursor?: string; page_size: number };
@@ -996,6 +1020,13 @@ export type PrincipalDetail = {
   activated_at?: string;
   disabled_at?: string;
   updated_at: string;
+  /** From the principals list: an active TOTP factor or passkey. Absent elsewhere. */
+  has_second_factor?: boolean;
+  /**
+   * From the principals list: the password is locked after too many wrong
+   * tries and holds until an administrator unlocks it (11 Dec 2026).
+   */
+  password_locked?: boolean;
 };
 
 export type SessionSummary = {
@@ -1104,10 +1135,136 @@ export type FederationConnection = {
   status_reason?: string;
   active_version: number | null;
   latest_version: number;
+  /** The latest version's own status (14 Dec 2026): tells a rejected proposal or a pending change apart. */
+  latest_version_status?: string;
   created_by: string;
   created_at: string;
   updated_at: string;
 };
+
+/** One frozen trust configuration of a connection: what an approver approves, by its fingerprint. */
+export type FederationVersion = {
+  version: number;
+  status: string;
+  fingerprint: string;
+  config: {
+    issuer: string;
+    audience: string;
+    jwks_uri: string;
+    allowed_algs?: string[];
+    mfa_amr_values?: string[];
+    mfa_acr_values?: string[];
+    max_token_age_seconds?: number;
+    outage_behavior?: string;
+    key_grace_seconds?: number;
+    jit_enabled?: boolean;
+  };
+  created_by: string;
+  created_at: string;
+  decided_by?: string;
+  decided_at?: string;
+  decision_reason?: string;
+};
+
+export type FederationConnectionDetail = FederationConnection & { versions: FederationVersion[] };
+
+/** The trust configuration a connection version is proposed with (POST /v1/federation/connections). */
+export type FederationConfigInput = {
+  issuer: string;
+  audience: string;
+  jwks_uri: string;
+  allowed_algs: string[];
+  mfa_amr_values?: string[];
+  max_token_age_seconds?: number;
+  outage_behavior?: "FAIL_CLOSED" | "CACHED_KEYS";
+  key_grace_seconds?: number;
+  jit_enabled?: boolean;
+};
+
+/** One federated sign-in attempt, admitted or refused, as the connection recorded it. */
+export type FederationLogin = {
+  log_id: string;
+  connection_id: string;
+  config_version: number;
+  issuer: string;
+  subject: string;
+  principal_id?: string;
+  outcome: string;
+  reason: string;
+  key_id?: string;
+  mfa_asserted: boolean;
+  degraded_keys: boolean;
+  created_at: string;
+};
+
+/** A person bound to a subject at an identity provider. Ended by deprovisioning, never deleted. */
+export type FederationLink = {
+  link_id: string;
+  connection_id: string;
+  issuer: string;
+  subject: string;
+  principal_id: string;
+  status: string;
+  link_source: string;
+  linked_by: string;
+  created_at: string;
+  last_login_at?: string | null;
+  deprovisioned_at?: string | null;
+  username?: string;
+};
+
+const fed = (id: string) => `/v1/federation/connections/${encodeURIComponent(id)}`;
+
+/** Propose a connection (no connectionId) or its next version: 202, it waits for an independent approver. */
+export function configureFederation(identity: CallerIdentity, input: { connectionId?: string; name?: string; config: FederationConfigInput }): Promise<ApiWriteResult<FederationConnectionDetail>> {
+  return apiPost<FederationConnectionDetail>(
+    "identityContext",
+    "/v1/federation/connections",
+    { ...(input.connectionId ? { connection_id: input.connectionId } : { name: input.name }), config: input.config },
+    { identity },
+  );
+}
+
+/** Approve a pending version against the fingerprint the approver was shown (never by its proposer). */
+export function approveFederationVersion(identity: CallerIdentity, connectionId: string, version: number, fingerprint: string, reason: string): Promise<ApiWriteResult<FederationConnectionDetail>> {
+  return apiPost<FederationConnectionDetail>("identityContext", `${fed(connectionId)}/versions/${version}/approve`, { fingerprint, reason }, { identity });
+}
+
+export function rejectFederationVersion(identity: CallerIdentity, connectionId: string, version: number, reason: string): Promise<ApiWriteResult<FederationConnectionDetail>> {
+  return apiPost<FederationConnectionDetail>("identityContext", `${fed(connectionId)}/versions/${version}/reject`, { reason }, { identity });
+}
+
+/** suspend | resume | revoke, with a reason. Revoke is final and suspends the connection's links. */
+export function moveFederationConnection(identity: CallerIdentity, connectionId: string, move: "suspend" | "resume" | "revoke", reason: string): Promise<ApiWriteResult<FederationConnection>> {
+  return apiPost<FederationConnection>("identityContext", `${fed(connectionId)}/${move}`, { reason }, { identity });
+}
+
+/** Point the connection at a new signing-key location: a new version, approved like any other. */
+export function rotateFederationMetadata(identity: CallerIdentity, connectionId: string, jwksUri: string): Promise<ApiWriteResult<FederationConnectionDetail>> {
+  return apiPost<FederationConnectionDetail>("identityContext", `${fed(connectionId)}/rotate-metadata`, { jwks_uri: jwksUri }, { identity });
+}
+
+/** Fetch the signing keys now from the approved location. */
+export function refreshFederationKeys(identity: CallerIdentity, connectionId: string): Promise<ApiWriteResult<{ keys?: number; [k: string]: unknown }>> {
+  return apiPost<{ keys?: number; [k: string]: unknown }>("identityContext", `${fed(connectionId)}/keys/refresh`, {}, { identity });
+}
+
+export function listFederationLogins(identity: CallerIdentity, connectionId: string, limit = 20): Promise<ApiResult<FederationLogin[]>> {
+  return apiGet<FederationLogin[]>("identityContext", `${fed(connectionId)}/logins`, { identity, query: { limit } });
+}
+
+export function listFederationLinks(identity: CallerIdentity, q: { issuer?: string; principalId?: string; limit?: number }): Promise<ApiResult<FederationLink[]>> {
+  return apiGet<FederationLink[]>("identityContext", "/v1/federation/links", { identity, query: { issuer: q.issuer, principal_id: q.principalId, limit: q.limit ?? 100 } });
+}
+
+export function getFederationLink(identity: CallerIdentity, linkId: string): Promise<ApiResult<FederationLink>> {
+  return apiGet<FederationLink>("identityContext", `/v1/federation/links/${encodeURIComponent(linkId)}`, { identity });
+}
+
+/** Bind a person to their subject at the connection's identity provider. */
+export function createFederationLink(identity: CallerIdentity, input: { connectionId: string; subject: string; principalId: string }): Promise<ApiWriteResult<FederationLink>> {
+  return apiPost<FederationLink>("identityContext", "/v1/federation/links", { connection_id: input.connectionId, subject: input.subject, principal_id: input.principalId }, { identity });
+}
 
 /** OIDC discovery (RFC 8414 / OIDC Discovery), as the hosted login publishes it. */
 export type OidcDiscovery = {
@@ -1201,6 +1358,11 @@ export function listFederationConnections(identity: CallerIdentity): Promise<Api
   return apiGet<FederationConnection[]>("identityContext", "/v1/federation/connections", { identity });
 }
 
+/** One connection with its versions, newest first (what the drawer shows an approver). */
+export function getFederationConnection(identity: CallerIdentity, connectionId: string): Promise<ApiResult<FederationConnectionDetail>> {
+  return apiGet<FederationConnectionDetail>("identityContext", `/v1/federation/connections/${encodeURIComponent(connectionId)}`, { identity });
+}
+
 /** The hosted login's published metadata. Public. */
 export function getOidcDiscovery(): Promise<ApiResult<OidcDiscovery>> {
   return apiGet<OidcDiscovery>("identityContext", "/.well-known/openid-configuration");
@@ -1271,8 +1433,47 @@ export function decidePasswordReset(
   );
 }
 
+/**
+ * Change one's own password (POST /v1/account/password): the current password
+ * proves possession, so no administrator grant is needed. 204 on success; a
+ * wrong current password and a refused new one are both 400.
+ */
+export function changeOwnPassword(identity: CallerIdentity, currentPassword: string, nextPassword: string): Promise<ApiWriteResult<unknown>> {
+  return apiPost<unknown>("identityContext", "/v1/account/password", { current_password: currentPassword, next_password: nextPassword }, { identity });
+}
+
+/**
+ * Redeem an activation or reset link: POST /v1/account/activate or
+ * /v1/account/password/reset. Pre-session (no caller yet): the token names the
+ * person and their tenant; X-Tenant-Id only scopes the service's per-address
+ * throttle. A refused password answers 400 password_policy, a used or expired
+ * link 400 link_invalid.
+ */
+export function redeemCredentialLink(
+  purpose: "activation" | "reset",
+  token: string,
+  password: string,
+  tenantId: string,
+): Promise<ApiWriteResult<{ principal_id: string; email?: string; status: string }>> {
+  return apiPost<{ principal_id: string; email?: string; status: string }>(
+    "identityContext",
+    purpose === "activation" ? "/v1/account/activate" : "/v1/account/password/reset",
+    { token, password },
+    { extraHeaders: { "X-Tenant-Id": tenantId } },
+  );
+}
+
 export function getPasswordReset(identity: CallerIdentity, requestId: string): Promise<ApiResult<PasswordResetRequest>> {
   return apiGet<PasswordResetRequest>("identityContext", `/v1/password-resets/${encodeURIComponent(requestId)}`, { identity });
+}
+
+/**
+ * Record that a person reconciled an ended support access (the review half of
+ * the break-glass invariant). Never by its helper or its approver (403
+ * sod_conflict). 204 on success.
+ */
+export function reviewSupportContext(identity: CallerIdentity, supportContextId: string): Promise<ApiWriteResult<unknown>> {
+  return apiPost<unknown>("identityContext", `/v1/context/support/${encodeURIComponent(supportContextId)}/review`, {}, { identity });
 }
 
 export function approveSupportContext(identity: CallerIdentity, supportContextId: string, version: number): Promise<ApiWriteResult<SupportContext>> {
@@ -1287,8 +1488,22 @@ export function resetPrincipalMfa(
   principalId: string,
   reasonCode: string,
   purpose: string,
-): Promise<ApiWriteResult<{ retired: number }>> {
+): Promise<ApiWriteResult<{ principal_id: string; factors_retired: number }>> {
   return apiPost("identityContext", `/v1/principals/${encodeURIComponent(principalId)}/mfa/reset`, { reason_code: reasonCode, purpose }, { identity });
+}
+
+/**
+ * Lift the lock that too many wrong passwords put on another person's password
+ * (step-up, IDENTITY_PASSWORD_UNLOCK, never yourself). `unlocked` is false
+ * when nothing was locked.
+ */
+export function unlockPrincipalPassword(
+  identity: CallerIdentity,
+  principalId: string,
+  reasonCode: string,
+  purpose: string,
+): Promise<ApiWriteResult<{ principal_id: string; unlocked: boolean }>> {
+  return apiPost("identityContext", `/v1/principals/${encodeURIComponent(principalId)}/password/unlock`, { reason_code: reasonCode, purpose }, { identity });
 }
 
 export function mergeSubjects(
@@ -1308,4 +1523,68 @@ export function mergeSubjects(
 export function identityProblemCode(error: { body?: unknown }): string {
   const b = error.body as { code?: unknown } | undefined;
   return typeof b?.code === "string" ? b.code : "";
+}
+
+// ─── Self-service support (11 Dec 2026) ─────────────────────────────────────
+//
+// The caller is the session envelope's principal, never a header: these routes
+// act on "me". A person asks for help for themselves and picks a support agent;
+// any administrator other than the two of them approves (the Identity console's
+// Support access tab); either of them can end it.
+
+/** One of my support requests, as the person helped (subject) or the helper. */
+export type MySupportRow = SupportRow & {
+  my_role: "subject" | "helper";
+  requested_ttl_seconds?: number;
+  /** The two people, by name (a support agent holds no principal read). */
+  subject_name?: string;
+  helper_name?: string;
+};
+
+export type SupportAgent = { principal_id: string; display_name: string; email?: string };
+
+export type SelfSupportRequest = {
+  support_principal_id: string;
+  reason_code: "CUSTOMER_TICKET" | "DATA_CORRECTION";
+  justification: string;
+  ttl_seconds: number;
+  ticket_ref?: string;
+};
+
+/** POST /v1/me/support-requests: ask for help for yourself. */
+export function requestSupportForMe(identity: CallerIdentity, body: SelfSupportRequest): Promise<ApiWriteResult<SupportRow>> {
+  return apiPost<SupportRow>("identityContext", "/v1/me/support-requests", body, { identity });
+}
+
+/** GET /v1/me/support-requests: newest first, as subject or helper. */
+export function listMySupport(identity: CallerIdentity): Promise<ApiResult<{ items: MySupportRow[] }>> {
+  return apiGet<{ items: MySupportRow[] }>("identityContext", "/v1/me/support-requests", { identity });
+}
+
+/** POST /v1/me/support-requests/{id}/end: the subject or the helper ends it. */
+export function endMySupport(identity: CallerIdentity, supportContextId: string): Promise<ApiWriteResult<{ support_context_id: string; ended: boolean }>> {
+  return apiPost("identityContext", `/v1/me/support-requests/${encodeURIComponent(supportContextId)}/end`, {}, { identity });
+}
+
+/** GET /v1/me/support-agents: who the caller can ask for help. */
+export function listSupportAgents(identity: CallerIdentity): Promise<ApiResult<{ items: SupportAgent[] }>> {
+  return apiGet<{ items: SupportAgent[] }>("identityContext", "/v1/me/support-agents", { identity });
+}
+
+/**
+ * GET /v1/principals/{id} with the caller's whole identity, envelope included.
+ * getPrincipal sends no envelope, so identity never sees a support grant; a
+ * support agent reading the person they help needs this one.
+ */
+export function getPrincipalAs(identity: CallerIdentity, principalId: string): Promise<ApiResult<Principal>> {
+  return apiGet<Principal>("identityContext", `/v1/principals/${encodeURIComponent(principalId)}`, { identity });
+}
+
+/** POST /v1/context/cache/refresh with the caller's whole identity, envelope included. */
+export function refreshContextCacheAs(identity: CallerIdentity): Promise<ApiWriteResult<RefreshCacheResponse>> {
+  const correlationId = crypto.randomUUID();
+  return apiPost<RefreshCacheResponse>("identityContext", "/v1/context/cache/refresh", { correlation_id: correlationId } as RefreshCacheRequest, {
+    identity,
+    correlationId,
+  });
 }

@@ -12,6 +12,9 @@ import { cookies } from "next/headers";
 import { refresh } from "next/cache";
 import { SESSION_COOKIE, SESSION_MAX_AGE_SECONDS, decodeSession, encodeSession, toIdentity, type SessionPayload } from "@/lib/auth";
 import {
+  changeOwnPassword,
+  endMySupport,
+  requestSupportForMe,
   activateTotp,
   beginPasskeyRegistration,
   beginPasskeyStepUp,
@@ -28,6 +31,7 @@ import {
 } from "@/lib/api/identity";
 import type { ApiError } from "@/lib/api/client";
 import type { AuthzResult } from "@/app/admin/authorization/state";
+import { SUPPORT_DURATIONS, SUPPORT_REASONS } from "@/lib/support-access";
 
 export type StepUpOutcome = { ok: boolean; message: string; notEnrolled?: boolean; signin?: boolean };
 
@@ -235,4 +239,78 @@ export async function securityCommand(_prev: AuthzResult, fd: FormData): Promise
   if (r.message === "step_up_required") return { status: "step_up", message: "Verify it's you to continue." };
   if (r.signin) return { status: "signin", message: r.message };
   return { status: "refused", message: r.message };
+}
+
+// ─── Self-service support (11 Dec 2026) ─────────────────────────────────────
+
+/**
+ * Ask for help for yourself (command "support_request"), or end a request or
+ * grant you are part of (command "support_end"). identity-context-svc reads
+ * who you are from the session envelope, never from this form.
+ */
+/** Change the signed-in person's own password (the current one proves it is them). */
+export async function changePasswordCommand(_prev: AuthzResult, fd: FormData): Promise<AuthzResult> {
+  const session = await currentSession();
+  if (!session?.envelopeJwt) return { status: "signin", message: "Your session has ended. Sign in again to continue." };
+  const current = String(fd.get("current_password") ?? "");
+  const next = String(fd.get("next_password") ?? "");
+  const confirm = String(fd.get("confirm_password") ?? "");
+  if (!current) return { status: "error", message: "Enter your current password." };
+  if (!next) return { status: "error", message: "Choose a new password." };
+  if (next !== confirm) return { status: "error", message: "The two new passwords don't match." };
+  if (next === current) return { status: "error", message: "The new password must differ from the current one." };
+  const r = await changeOwnPassword(toIdentity(session), current, next);
+  if (r.ok) return { status: "done", message: "Your password is changed, and your other sessions are signed out. Use the new password next time you sign in." };
+  const code = identityProblemCode(r.error);
+  // A wrong current password is 401 bad_credential: not an ended session.
+  if (code === "bad_credential") return { status: "refused", message: "Your current password is not right." };
+  if (r.error.status === 401) return { status: "signin", message: "Sign in again to continue." };
+  if (r.error.status === 429) return { status: "refused", message: "Too many attempts. Wait a few minutes, then try again." };
+  const detail = (r.error.body as { detail?: unknown } | undefined)?.detail;
+  if (code === "password_policy") return { status: "refused", message: typeof detail === "string" && detail ? `Choose another password: ${detail}.` : "Choose another password." };
+  return { status: r.error.status && r.error.status < 500 ? "refused" : "error", message: typeof detail === "string" && detail ? detail : r.error.message };
+}
+
+export async function supportCommand(_prev: AuthzResult, fd: FormData): Promise<AuthzResult> {
+  const session = await currentSession();
+  if (!session?.envelopeJwt) return { status: "signin", message: "Your session has ended. Sign in again to continue." };
+  const identity = toIdentity(session);
+  const command = String(fd.get("command") ?? "");
+
+  if (command === "support_end") {
+    const id = String(fd.get("id") ?? "");
+    if (!id) return { status: "error", message: "Nothing to end." };
+    const r = await endMySupport(identity, id);
+    if (!r.ok) return r.error.status === 401 ? { status: "signin", message: "Sign in again to continue." } : { status: "refused", message: r.error.message };
+    return { status: "done", message: "Ended. Your helper can no longer see your records." };
+  }
+
+  if (command === "support_request") {
+    const helper = String(fd.get("helper") ?? "");
+    const reason = String(fd.get("reason") ?? "");
+    const justification = String(fd.get("justification") ?? "").trim();
+    const ttl = String(fd.get("duration") ?? "");
+    if (!helper) return { status: "error", message: "Choose who should help you." };
+    if (!SUPPORT_REASONS.some(([c]) => c === reason)) return { status: "error", message: "Choose what you need help with." };
+    if (justification.length < 20) return { status: "error", message: "Describe the problem in at least 20 characters." };
+    if (!SUPPORT_DURATIONS.some(([v]) => v === ttl)) return { status: "error", message: "Choose how long your helper may look." };
+    const r = await requestSupportForMe(identity, {
+      support_principal_id: helper,
+      reason_code: reason as "CUSTOMER_TICKET" | "DATA_CORRECTION",
+      justification,
+      ttl_seconds: Number(ttl),
+    });
+    if (!r.ok) {
+      const code = identityProblemCode(r.error);
+      if (code === "support_helper_not_eligible") return { status: "refused", message: "That person is not a support agent any more. Choose another helper." };
+      if (r.error.status === 401) return { status: "signin", message: "Sign in again to continue." };
+      return { status: "refused", message: r.error.message };
+    }
+    return {
+      status: "done",
+      message: "Sent. An administrator must approve it before your helper can see anything.",
+      details: [{ label: "Ticket", value: r.data.ticket_ref }],
+    };
+  }
+  return { status: "error", message: "Unknown support command." };
 }

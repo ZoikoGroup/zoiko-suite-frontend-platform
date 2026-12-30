@@ -1,6 +1,7 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { channelHealth, groupMessages, kpisOf, rowsFor, shortRef, tabCounts, TABS } from "../../../lib/notification-inbox";
 import type { Notification, NotificationPreferences } from "../../../lib/api/notifications";
+import { passCodeStep } from "./totp";
 
 // /admin/notifications — Notifications & Communications — against the live
 // stack: identity-context-svc, tenant-svc, access-control-svc,
@@ -43,6 +44,7 @@ async function signIn(browser: Browser, who: Who): Promise<Page> {
   await page.fill("#email", PEOPLE[who].email);
   await page.fill("#password", PEOPLE[who].password);
   await page.click('button[type="submit"]');
+  await passCodeStep(page, PEOPLE[who].email);
   await page.waitForURL(/\/admin(\/|\?|$)/, { timeout: 60_000, waitUntil: "commit" });
   return page;
 }
@@ -439,7 +441,15 @@ test.describe("Notifications & Communications (live)", () => {
     await open(legal, P);
     await legal.getByTestId("nt-details-close").click();
     await legal.waitForURL(/id=none/);
-    await expect(legal.getByTestId("nt-details")).toContainText("Choose a notice");
+    // Closed means gone: no empty card (18 Dec 2026). The health card stays.
+    await expect(legal.getByTestId("nt-details")).toHaveCount(0);
+    await expect(legal.getByTestId("nt-health")).toBeVisible();
+    // An empty tab has nothing to show, so no card either.
+    await open(legal, `${P}?tab=finance&q=zzzz-no-such-notice`);
+    await expect(legal.getByTestId("nt-details")).toHaveCount(0);
+    // A link to a notice that is not in the inbox still says so.
+    await open(legal, `${P}?id=00000000-0000-0000-0000-000000000000`);
+    await expect(legal.getByTestId("nt-details")).toContainText("not in your inbox");
 
     await open(legal, `${P}?q=zzzz-no-such-notice`);
     await expect(legal.getByTestId("nt-empty")).toContainText("Nothing matches");

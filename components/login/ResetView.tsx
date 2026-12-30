@@ -1,12 +1,14 @@
 "use client";
 
-// Reset Password: sends Firebase's password-reset email. Whether an account
-// exists for the address is never revealed: every send ends on the same
-// "check your inbox" screen unless the address is malformed or the service
-// throttles or cannot be reached. Without Firebase the form shows but cannot
-// be sent.
+// Reset Password: sends the password-reset email — Firebase's when the console
+// signs in through Firebase, otherwise identity-context-svc's
+// (POST /v1/account/password/forgot, whose link opens /reset-password).
+// Whether an account exists for the address is never revealed: every send ends
+// on the same "check your inbox" screen unless the address is malformed or the
+// service throttles or cannot be reached.
 
 import { useState, type FormEvent } from "react";
+import { requestPasswordReset } from "@/app/login/actions";
 import { Mail } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -57,6 +59,21 @@ export function ResetView({ firebase, initialEmail, onSwitch }: ResetViewProps) 
     setError(null);
     setInfo(null);
     setLoading(true);
+    if (!firebase) {
+      try {
+        const r = await requestPasswordReset(address);
+        if (!r.ok) {
+          fail(r.message);
+          return false;
+        }
+        cooldown.start();
+        setLoading(false);
+        return true;
+      } catch {
+        fail("Network error — please try again.");
+        return false;
+      }
+    }
     try {
       const fb = await import("@/lib/firebase/client");
       try {
@@ -79,7 +96,7 @@ export function ResetView({ firebase, initialEmail, onSwitch }: ResetViewProps) 
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!firebase || loading) return;
+    if (loading) return;
     const address = email.trim();
     if (!address) return fail("Enter your work email address.");
     if (await send(address)) setSentTo(address);
@@ -137,12 +154,6 @@ export function ResetView({ firebase, initialEmail, onSwitch }: ResetViewProps) 
         subtitleLineHeight={1.25}
       />
 
-      {!firebase && (
-        <Banner kind="neutral">
-          Password reset by email isn&apos;t available on this console. Ask your administrator to reset your password.
-        </Banner>
-      )}
-
       <form onSubmit={handleSubmit} className={cn(shake && "animate-[shake_0.4s_ease-in-out]")}>
         <TextField
           id="reset-email"
@@ -158,7 +169,7 @@ export function ResetView({ firebase, initialEmail, onSwitch }: ResetViewProps) 
 
         {error && <Banner kind="error">{error}</Banner>}
 
-        <PrimaryButton loading={loading} disabled={!firebase} marginTop={18}>
+        <PrimaryButton loading={loading} marginTop={18}>
           Send reset link
         </PrimaryButton>
       </form>

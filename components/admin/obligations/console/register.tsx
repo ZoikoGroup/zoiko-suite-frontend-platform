@@ -4,7 +4,7 @@
 
 import Link from "next/link";
 import Form from "next/form";
-import { ChevronLeft, ChevronRight, MoreHorizontal, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { FilterSelect } from "@/components/admin/console/FilterSelect";
 import { cn } from "@/lib/utils";
 import { formatDate } from "@/lib/format";
@@ -13,7 +13,8 @@ import type { Jurisdiction } from "@/lib/api/jurisdictions/registry";
 import { SOURCE_LABEL, SOURCE_ORDER, STATE_LABEL, TABS, type Row, type State, type TabKey } from "./model";
 import { BASE, PAGE_SIZES, href, isFiltered, type Query } from "./data";
 import { StateChip } from "./overview";
-import { SelectAll } from "./forms";
+import { RowActions, SelectAll } from "./forms";
+import { LiveSearchInput } from "@/components/admin/console/LiveSearchInput";
 
 export const EXPORT_FORM = "ob-export";
 
@@ -64,13 +65,11 @@ export function RegisterToolbar({
         <label className="relative min-w-44 flex-1">
           <span className="sr-only">Search obligations</span>
           <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-          <input
-            type="search"
+          <LiveSearchInput
             name="q"
             defaultValue={query.q ?? ""}
             maxLength={200}
             placeholder="Search obligations by ID, title, or keyword..."
-            autoComplete="off"
             className={cn(INPUT, "bg-slate-50/60 pl-9 dark:bg-slate-900")}
           />
         </label>
@@ -98,23 +97,16 @@ export function RegisterToolbar({
 }
 
 function RowMenu({ row, query }: { row: Row; query: Query }) {
-  const item = "block rounded-md px-2.5 py-1.5 text-[12.5px] text-navy-950 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800";
+  const canReview = !row.archived && !row.reviews.some((w) => w.workflow_type === "OBLIGATION_REVIEW");
   return (
-    <details className="group relative">
-      <summary
-        aria-label={`Actions for ${row.code}`}
-        className="inline-flex h-7 w-7 cursor-pointer list-none items-center justify-center rounded-md text-navy-950 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 [&::-webkit-details-marker]:hidden"
-      >
-        <MoreHorizontal className="h-4 w-4" />
-      </summary>
-      <div className="absolute right-0 z-30 mt-1 w-48 rounded-lg border border-slate-200 bg-white p-1 text-left shadow-lg dark:border-slate-700 dark:bg-slate-900">
-        <Link href={href(query, { id: row.id, pane: undefined, drawer: undefined })} scroll={false} className={item}>Open details</Link>
-        <Link href={`${BASE}/${row.id}`} className={item}>Open full record</Link>
-        {!row.archived && (
-          <Link href={href(query, { id: row.id, pane: "review", drawer: undefined })} scroll={false} className={item}>Request review</Link>
-        )}
-      </div>
-    </details>
+    <RowActions
+      label={row.code}
+      items={[
+        { label: "Open details", href: href(query, { id: row.id, pane: undefined, drawer: undefined }), scroll: false },
+        { label: "Open full record", href: `${BASE}/${row.id}` },
+        ...(canReview ? [{ label: "Request review", href: href(query, { id: row.id, pane: "review", drawer: undefined }), scroll: false }] : []),
+      ]}
+    />
   );
 }
 

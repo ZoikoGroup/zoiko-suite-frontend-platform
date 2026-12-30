@@ -34,19 +34,23 @@ function typeBody(src, name) {
   return src.slice(start, src.indexOf("\n};", start));
 }
 
+/** Create forms that take a jurisdiction (always from the register). */
 const FORMS = [
   "components/admin/tax/TaxRuleForms.tsx",
   "components/admin/tax/CorporateAndWithholdingForms.tsx",
   "components/admin/legal/LegalCreateForms.tsx",
-  "components/admin/compliance/CreateExceptionForm.tsx",
 ];
+// exception-escalation-svc on backend main (Doc 04 §13.1) keeps no
+// jurisdiction, so its form takes none; the other create-path checks still apply.
+const EXCEPTION_FORM = "components/admin/compliance/CreateExceptionForm.tsx";
+const CREATE_FORMS = [...FORMS, EXCEPTION_FORM];
 const TAX_UI = [
   "components/admin/tax/TaxActionHeader.tsx",
   "components/admin/tax/TaxRulesAndDeterminationPanel.tsx",
   "components/admin/tax/TaxJurisdictionPanel.tsx",
   "components/admin/tax/CorporateAndWithholdingTaxPanel.tsx",
   "components/admin/tax/JurisdictionSelect.tsx",
-  ...FORMS,
+  ...CREATE_FORMS,
 ];
 
 test("rule and determination forms have no free-text jurisdiction", () => {
@@ -82,10 +86,9 @@ test("jurisdictions come from jurisdiction-rules-svc, by UUID", () => {
   assert.match(page, /<TaxActionHeader jurisdictions=\{jurisdictions\} \/>/);
   assert.match(read("components/admin/tax/TaxJurisdictionPanel.tsx"), /listJurisdictions\(\)/);
   assert.match(read("components/admin/tax/TaxRulesAndDeterminationPanel.tsx"), /listJurisdictions\(\)/);
-  assert.match(read("components/admin/compliance/ExceptionAndAnomalyPanels.tsx"), /loadJurisdictionOptions\(\)/);
   assert.match(read("components/admin/legal/CorporateActionsAndCounterpartiesPanel.tsx"), /loadJurisdictionOptions\(\)/);
   // Server Actions refuse anything that is not a register id.
-  for (const f of ["app/admin/tax/tax-actions.ts", "app/admin/compliance/exception-actions.ts", "app/admin/legal/register-actions.ts"]) {
+  for (const f of ["app/admin/tax/tax-actions.ts", "app/admin/legal/register-actions.ts"]) {
     assert.match(read(f), /UUID_RE\.test\(jurisdictionId\)/, `${f} accepts a jurisdiction code`);
   }
   assert.match(read("app/admin/tax/tax-actions.ts"), /UUID_RE\.test\(f\.supply_jurisdiction_id\)/);
@@ -134,7 +137,7 @@ test("actor and entity fields come from the session", () => {
   assert.doesNotMatch(typeBody(tax, "CreateWithholdingInput"), /withheld_amount|legal_entity_id/, "withholding input carries computed or session fields");
 
   const ACTOR_FIELD = /name="(created_by|updated_by|evaluated_by|legal_entity_id|closed_by)"/;
-  for (const f of FORMS) assert.doesNotMatch(read(f), ACTOR_FIELD, `${f} asks the reader for an actor or entity`);
+  for (const f of CREATE_FORMS) assert.doesNotMatch(read(f), ACTOR_FIELD, `${f} asks the reader for an actor or entity`);
   for (const f of ["app/admin/tax/tax-actions.ts", "app/admin/legal/register-actions.ts", "app/admin/compliance/exception-actions.ts"]) {
     const src = read(f);
     assert.match(src, /^"use server";/, `${f} is not a Server Action module`);
@@ -150,7 +153,24 @@ test("no invented defaults in the create path", () => {
     assert.doesNotMatch(read(f), DEFAULTS, `${f} invents a currency, rate or jurisdiction`);
   }
   // Fabricated success text that no service response backs.
-  for (const f of FORMS) {
+  for (const f of CREATE_FORMS) {
     assert.doesNotMatch(read(f), /successfully|pending activation|registered with tax-rules-svc/, `${f} has fixed success text`);
   }
+});
+
+test("an exception case is raised with exception-escalation-svc's own values and nothing it drops", () => {
+  const form = read(EXCEPTION_FORM);
+  // Its ExceptionType and LinkedObjectType values, picked, never typed.
+  assert.match(form, /import \{ CASE_TYPES, LINKED_TYPES \} from "@\/lib\/my-work-exceptions"/);
+  assert.match(form, /<select id="exc-type" name="exception_type"/);
+  assert.match(form, /<select id="exc-linked-type" name="linked_object_type"/);
+  // No field the service does not keep: it would read as recorded when it was not.
+  assert.doesNotMatch(form, /name="(jurisdiction_id|description)"/);
+  const body = read("lib/api/compliance.ts");
+  const create = body.slice(body.indexOf("export async function createEscalatedException"), body.indexOf("export async function getExceptionCase"));
+  assert.match(create, /"\/v1\/exceptions"/);
+  assert.match(create, /created_by_principal_id: input\.identity\.principalId/);
+  assert.doesNotMatch(create, /jurisdiction_id|description/);
+  const action = read("app/admin/compliance/exception-actions.ts");
+  assert.doesNotMatch(action, /text\("(jurisdiction_id|description)"\)/);
 });

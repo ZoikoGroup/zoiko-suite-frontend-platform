@@ -75,17 +75,27 @@ export function formatDate(value: string): string {
 
 /** A timestamp, to the minute. Used where the time of an action matters — when
  *  a contract was signed, when a version was appended. */
-export function formatDateTime(value: string): string {
+export function formatDateTime(value: string, timeZone?: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
 
-  return new Intl.DateTimeFormat("en-GB", {
+  const options: Intl.DateTimeFormatOptions = {
     day: "2-digit",
     month: "short",
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
-  }).format(date);
+  };
+  // An instant labelled with its zone (a deadline clock's) is shown in that
+  // zone; an unknown zone name falls back to the reader's local time.
+  if (timeZone) {
+    try {
+      return new Intl.DateTimeFormat("en-GB", { ...options, timeZone }).format(date);
+    } catch {
+      /* RangeError: not an IANA zone */
+    }
+  }
+  return new Intl.DateTimeFormat("en-GB", options).format(date);
 }
 
 /**

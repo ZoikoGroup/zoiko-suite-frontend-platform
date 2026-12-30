@@ -14,7 +14,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
-import { ArrowUpRight, ChevronRight, CircleAlert, Download, Info } from "lucide-react";
+import { ArrowUpRight, Check, ChevronRight, CircleAlert, Download, Info } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { currentSession } from "@/lib/authz-inbox";
 import {
@@ -29,11 +29,13 @@ import {
   rowsFor,
   tabCounts,
   tabOf,
+  toListItem,
   type Query,
 } from "@/lib/notification-inbox";
-import { loadInbox } from "@/components/admin/notifications/console/data";
+import { loadAttempts, loadInbox } from "@/components/admin/notifications/console/data";
 import { InboxKpis } from "@/components/admin/notifications/console/kpis";
-import { InboxCard, InboxPager, InboxRows, InboxTabs, InboxToolbar, ShowingStrip } from "@/components/admin/notifications/console/inbox";
+import { InboxCard, InboxTabs, InboxToolbar, MARK_VISIBLE, SEARCH_BOX, toolbarHidden } from "@/components/admin/notifications/console/inbox";
+import { InboxSearchScope, InstantSearchForm, LiveMarkVisible, LiveResults } from "@/components/admin/notifications/console/live";
 import { DetailsCard, EmptyDetails, HealthCard, paneOf } from "@/components/admin/notifications/console/details";
 import { PreferencesDialog } from "@/components/admin/notifications/console/client";
 import { GOLD, INK, LINK, MUTED, OUTLINE } from "@/components/admin/notifications/console/palette";
@@ -56,6 +58,8 @@ export default async function NotificationsPage({ searchParams }: { searchParams
   const counts = data.unread ? null : tabCounts(messages);
 
   const rows = rowsFor(messages, query, tab, entityName);
+  // The tab and filters without the search: the browser searches these itself, on every keystroke.
+  const listItems = rowsFor(messages, { ...query, q: undefined }, tab, entityName).map((m) => toListItem(m, entityName));
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const page = Math.min(pageOf(query), pages);
   const visible = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
@@ -67,7 +71,8 @@ export default async function NotificationsPage({ searchParams }: { searchParams
 
   const deliveriesKnown = data.deliveryScope.kind !== "none";
   const kpis = kpisOf(messages, data.deliveries, now);
-  const health = channelHealth(data.deliveries, now);
+  const health = channelHealth(data.deliveries, now, deliveriesKnown);
+  const attempts = selected ? await loadAttempts(identity, selected, data) : {};
   const scope =
     data.deliveryScope.kind === "entity"
       ? `${entityName(data.deliveryScope.entityId)}’s deliveries`
@@ -78,7 +83,6 @@ export default async function NotificationsPage({ searchParams }: { searchParams
   const entityOptions = [...new Set(messages.map((m) => m.entityId))]
     .map((id) => [id, entityName(id)] as [string, string])
     .sort((a, b) => a[1].localeCompare(b[1]));
-  const visibleUnread = visible.flatMap((m) => m.copies.filter((c) => c.channel === "IN_APP" && !c.read_at).map((c) => c.notification_id));
 
   const emptyBox = (body: ReactNode) => (
     <div className={cn("max-w-[460px] px-6 py-14 text-center text-[13.5px] leading-relaxed", MUTED)} data-testid="nt-empty">
@@ -167,24 +171,26 @@ export default async function NotificationsPage({ searchParams }: { searchParams
       <div className="mt-[20px] grid grid-cols-1 items-start gap-[18px] @min-[80rem]:grid-cols-[minmax(0,1111fr)_minmax(0,537fr)]">
         <InboxCard live={data.unread ? "Inbox unavailable" : "Live · notices sent to you"}>
           <InboxTabs query={query} tab={tab} counts={counts} />
-          <InboxToolbar query={query} tab={tab} entities={entityOptions} visibleUnread={visibleUnread} />
-          <ShowingStrip query={query} shown={visible.length} total={rows.length} auditHref={selected ? href(query, { id: selected.id, pane: "audit" }) : null} />
-          <InboxRows rows={visible} query={query} selectedId={selected?.id} entityName={entityName} now={now} empty={empty} />
-          <InboxPager
-            m={
-              rows.length
-                ? {
-                    from: (page - 1) * PAGE_SIZE + 1,
-                    to: Math.min(rows.length, page * PAGE_SIZE),
-                    total: rows.length,
-                    page,
-                    pages,
-                    at: (p) => href(query, { page: p === 1 ? undefined : String(p), id: undefined, pane: undefined }),
-                  }
-                : null
-            }
-            note="newest first, across the entities you belong to"
-          />
+          <InboxSearchScope items={listItems} urlQ={query.q ?? ""} urlPage={pageOf(query)} pageSize={PAGE_SIZE}>
+            <InboxToolbar
+              query={query}
+              tab={tab}
+              entities={entityOptions}
+              search={<InstantSearchForm hidden={toolbarHidden(query, tab, ["q"])} className={SEARCH_BOX} />}
+              markVisible={
+                <LiveMarkVisible className={MARK_VISIBLE}>
+                  <Check className="h-[13px] w-[13px]" strokeWidth={2.6} aria-hidden /> Mark visible read
+                </LiveMarkVisible>
+              }
+            />
+            <LiveResults
+              query={query}
+              serverSelectedId={selected?.id}
+              now={now}
+              empty={empty}
+              note="newest first, across the entities you belong to"
+            />
+          </InboxSearchScope>
         </InboxCard>
 
         <div className="flex min-w-0 flex-col gap-[19px]">
@@ -196,19 +202,14 @@ export default async function NotificationsPage({ searchParams }: { searchParams
               entityName={entityName}
               closeHref={closeHref}
               receiptHref={receiptHref}
+              attempts={attempts}
               now={now}
             />
-          ) : (
-            <EmptyDetails
-              text={
-                query.id && query.id !== "none"
-                  ? "That notice is not in your inbox. It may belong to someone else, or be older than the newest 500."
-                  : messages.length
-                    ? "Choose a notice to see what it says, where it went and what to do next."
-                    : "Notice details appear here when something arrives."
-              }
-            />
-          )}
+          ) : query.id && query.id !== "none" ? (
+            // Asked for by link but not here: say so rather than show nothing.
+            <EmptyDetails text="That notice is not in your inbox. It may belong to someone else, or be older than the newest 500." />
+          ) : // Closed, or nothing to show: no empty card (18 Dec 2026, the user's call).
+          null}
           <HealthCard rows={health} scope={scope} />
         </div>
       </div>

@@ -1,17 +1,18 @@
 import type { LucideIcon } from "lucide-react";
 import {
+  LifeBuoy,
   LayoutDashboard,
   Scale,
   Percent,
   ShieldCheck,
   ShoppingCart,
   ClipboardList,
-  Sliders,
   Lock,
   Plug,
   CircleDollarSign,
   BrainCircuit,
   LayoutGrid,
+  Network,
   FileArchive,
   Snowflake,
   Users,
@@ -373,13 +374,12 @@ export const PRIMARY_NAV = [
   ...DOMAINS.map((d) => ({ label: d.label, href: d.href, icon: d.icon })),
 ];
 
-export const PLATFORM_NAV = [
-  { label: "Service Inputs", href: "/admin/service-inputs", icon: Sliders },
-];
+export type NavItem = { label: string; href: string; icon: LucideIcon };
 
-export const SECONDARY_NAV = [
-  { label: "Service Inputs", href: "/admin/service-inputs", icon: Sliders },
-];
+// Service inputs live on each Blocks 6-10 domain page, not in a page of their own.
+export const PLATFORM_NAV: NavItem[] = [];
+
+export const SECONDARY_NAV: NavItem[] = [];
 
 /**
  * Domains 1 and 2 of the service register (Zoiko-Suite Microservices Domain
@@ -432,6 +432,8 @@ export const NAV_SECTIONS: { title: string; icon: LucideIcon; items: typeof SECO
       { label: "Tasks & Approvals", href: "/admin/my-work/tasks", icon: ListChecks },
       { label: "Exceptions", href: "/admin/my-work/exceptions", icon: TriangleAlert },
       { label: "Assigned Actions", href: "/admin/my-work/assigned-actions", icon: UserCheck },
+      // Support agents' queue and working view (11 Dec 2026, self-service support).
+      { label: "Support Desk", href: "/admin/support", icon: LifeBuoy },
     ],
   },
   { title: "Identity, Scope & Foundation", icon: Fingerprint, items: DOMAIN_1_IDENTITY },
@@ -533,7 +535,9 @@ export const NAV_SECTIONS: { title: string; icon: LucideIcon; items: typeof SECO
     icon: Settings2,
     items: [
       { label: "Business Domains", href: "/admin/platform", icon: LayoutGrid },
-      { label: "Service Inputs", href: "/admin/service-inputs", icon: Sliders },
+      // Every domain and service with its owner, port and live readiness
+      // (Architecture & Services Control Center design v2.2).
+      { label: "Services Control Center", href: "/admin/platform/control-center", icon: Network },
     ],
   },
 ];

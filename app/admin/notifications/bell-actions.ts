@@ -12,9 +12,7 @@
 // The session is decoded here rather than trusted from the client for the same
 // reason actions.ts does it: a client component can pass anything it likes.
 
-import { cookies } from "next/headers";
-
-import { SESSION_COOKIE, decodeSession } from "@/lib/auth";
+import { currentSession } from "@/lib/authz-inbox";
 import {
   getUnreadCount,
   listNotifications,
@@ -34,6 +32,13 @@ export type BellState = {
    * tell the user they have nothing waiting when nobody knows whether they do.
    */
   error?: string;
+  /**
+   * Set when marking one notice read failed while the inbox itself read fine.
+   * Kept apart from `error` (17 Dec 2026): a refused acknowledgement used to
+   * land in `error`, so the badge turned into "?" and the bell claimed the
+   * inbox could not be read, although the count beside it was correct.
+   */
+  notice?: string;
 };
 
 export type BellItem = {
@@ -45,14 +50,16 @@ export type BellItem = {
 
 const MAX_ITEMS = 8;
 
+/**
+ * The whole session identity: envelope and legal entity included. 17 Dec 2026:
+ * this used to copy only the principal and tenant, so every bell read reached
+ * notification-svc as an unverified claim, and every acknowledgement was
+ * refused 400 envelope_incomplete (a write must name its legal entity) — the
+ * tick in the dropdown never marked anything read.
+ */
 async function requirePrincipal() {
-  const store = await cookies();
-  const session = decodeSession(store.get(SESSION_COOKIE)?.value);
-  if (!session?.principalId) return null;
-  return {
-    principalId: session.principalId,
-    tenantId: session.tenantId ?? "",
-  };
+  const current = await currentSession();
+  return current ? current.identity : null;
 }
 
 /**
@@ -116,7 +123,13 @@ export async function acknowledge(notificationId: string): Promise<BellState> {
     // Re-read anyway: the mark may have failed because it was already read,
     // in which case the fresh state is still the right thing to show.
     const state = await loadBell();
-    return { ...state, error: result.error.message };
+    const why =
+      result.error.status === 403
+        ? "only the person a notice was sent to can mark it read"
+        : result.error.kind === "http"
+          ? result.error.message
+          : "notification-svc did not answer";
+    return { ...state, notice: `Could not mark it read: ${why}.` };
   }
   return loadBell();
 }

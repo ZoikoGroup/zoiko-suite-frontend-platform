@@ -116,7 +116,11 @@ export async function loadActions(identity: SessionIdentity): Promise<ActionsDat
   };
 
   // Obligations, entity by entity.
-  const byEntity = summary.ok ? summary.data.obligations_by_entity : undefined;
+  // An empty map means the tenant holds no obligations yet, not that the
+  // session has no entity: read the session's own entity as when there is no
+  // summary, so an empty tenant shows an empty list instead of an error.
+  const summarised = summary.ok ? summary.data.obligations_by_entity : undefined;
+  const byEntity = summarised && Object.keys(summarised).length > 0 ? summarised : undefined;
   const scopedToSession = !byEntity;
   const targets = byEntity ? Object.keys(byEntity) : identity.legalEntityId ? [identity.legalEntityId] : [];
   const reads = await Promise.all(

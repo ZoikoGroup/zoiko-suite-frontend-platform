@@ -5,10 +5,15 @@ import { SESSION_COOKIE, decodeSession } from "@/lib/auth";
 import {
   listFilingRequirements,
   listComplianceEvaluations,
+  listComplianceStatusRecords,
   listComplianceGaps,
+  COMPLIANCE_DOMAIN_CODES,
+  COMPLIANCE_STATUS_CODES,
+  EVIDENCE_SUFFICIENCY_STATES,
   listEscalatedExceptions,
   type FilingRequirement,
   type ComplianceEvaluation,
+  type ComplianceStatusRecord,
   type ComplianceGap,
   type EscalatedException,
 } from "@/lib/api/compliance";
@@ -17,6 +22,17 @@ import { CreateRecordForm } from "@/components/admin/intelligence/CreateRecordFo
 import { opts, type FieldSpec } from "@/components/admin/intelligence/create-state";
 import { loadJurisdictionOptions } from "@/components/admin/tax/jurisdiction-options";
 import { createComplianceGapAction } from "@/app/admin/compliance/gap-actions";
+import { createComplianceStatusAction } from "@/app/admin/compliance/status-actions";
+
+// The recorded status of each compliance domain (Doc 04 §13.1). Every value is
+// the reader's; the service's own codes are offered, nothing is preselected.
+const STATUS_FIELDS: FieldSpec[] = [
+  { name: "domain_code", label: "Compliance domain", kind: "select", required: true, options: opts(...COMPLIANCE_DOMAIN_CODES) },
+  { name: "status_code", label: "Status", kind: "select", required: true, options: opts(...COMPLIANCE_STATUS_CODES) },
+  { name: "evidence_sufficiency_state", label: "Evidence", kind: "select", required: true, options: opts(...EVIDENCE_SUFFICIENCY_STATES) },
+  { name: "evaluated_at", label: "Evaluated at (UTC)", kind: "datetime-local", required: true },
+  { name: "status_reason", label: "Reason", kind: "textarea", required: true },
+];
 
 export async function FilingTrackerPanel() {
   const store = await cookies();
@@ -67,7 +83,8 @@ export async function StatusAndEscalationPanel() {
   if (!session) return <PanelEmptyState icon={ShieldAlert} tone="warning" label="No active session" hint="Sign in to view compliance status & escalations." />;
 
   const identity = { principalId: session.principalId, tenantId: session.tenantId, legalEntityId: session.legalEntityId };
-  const [evalRes, excRes, gapRes, jurisdictions] = await Promise.all([
+  const [statusRes, evalRes, excRes, gapRes, jurisdictions] = await Promise.all([
+    listComplianceStatusRecords(identity),
     listComplianceEvaluations(identity),
     listEscalatedExceptions(identity),
     listComplianceGaps(identity),
@@ -76,6 +93,7 @@ export async function StatusAndEscalationPanel() {
 
   // Each section reports its own failed read: a failed evaluations read must not
   // hide the gaps and exceptions, which come from separate reads.
+  const statuses: ComplianceStatusRecord[] = statusRes.ok ? statusRes.data : [];
   const evaluations: ComplianceEvaluation[] = evalRes.ok ? evalRes.data : [];
   const exceptions: EscalatedException[] = excRes.ok ? excRes.data : [];
 
@@ -99,6 +117,54 @@ export async function StatusAndEscalationPanel() {
 
   return (
     <div className="space-y-6">
+      <div className="space-y-3">
+        <h3 className="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500">
+          Compliance Status by Domain ({statuses.length})
+        </h3>
+        <CreateRecordForm
+          title="Record compliance status"
+          description="compliance-status-svc records the domain's status for your legal entity at version 1; each update bumps the version."
+          fields={STATUS_FIELDS}
+          action={createComplianceStatusAction}
+          submitLabel="Record status"
+        />
+        {!statusRes.ok ? (
+          <PanelEmptyState icon={CloudOff} tone="warning" label="compliance-status-svc status records could not be read" hint={statusRes.error.message} />
+        ) : statuses.length === 0 ? (
+          <PanelEmptyState icon={ShieldCheck} label="No compliance status recorded" hint="Status records from compliance-status-svc will appear here." />
+        ) : (
+          <div className="overflow-hidden rounded-lg border border-slate-200 dark:border-slate-800">
+            <table className="w-full text-sm">
+              <thead className="bg-slate-50 dark:bg-slate-800/60">
+                <tr>
+                  {["Domain", "Status", "Evidence", "Reason", "Evaluated", "Version", "Actions"].map((h) => (
+                    <th key={h} className="px-4 py-2.5 text-left text-xs font-semibold text-slate-500 dark:text-slate-400">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {statuses.map((cs) => (
+                  <tr key={cs.compliance_status_id}>
+                    <td className="px-4 py-3 text-xs font-medium text-slate-800 dark:text-slate-200">
+                      {cs.domain_code}
+                      <span className="block font-mono text-[10px] font-normal text-slate-400">{cs.compliance_status_id}</span>
+                    </td>
+                    <td className="px-4 py-3 text-xs font-semibold">{cs.status_code}</td>
+                    <td className="px-4 py-3 text-xs">{cs.evidence_sufficiency_state}</td>
+                    <td className="px-4 py-3 text-xs text-slate-500">{cs.status_reason}</td>
+                    <td className="px-4 py-3 text-xs text-slate-500">{cs.evaluated_at?.slice(0, 16).replace("T", " ")}</td>
+                    <td className="px-4 py-3 text-xs">{cs.version}</td>
+                    <td className="px-4 py-3 min-w-[160px]">
+                      <RowActions actions={["compliance-status.update"]} recordId={cs.compliance_status_id} status={cs.status_code} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
       <div>
         <h3 className="mb-3 text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500">
           Compliance Status Evaluations ({evaluations.length})
@@ -208,7 +274,11 @@ export async function StatusAndEscalationPanel() {
                     <td className="px-4 py-3 text-xs font-bold text-red-500">{ex.severity_level}</td>
                     <td className="px-4 py-3 text-xs font-medium text-slate-600">{ex.case_status}</td>
                     <td className="px-4 py-3 min-w-[160px]">
-                      <RowActions actions={["exception.escalate", "exception.resolve"]} recordId={ex.exception_case_id} status={ex.case_status} />
+                      <RowActions
+                        actions={["exception.investigate", "exception.escalate", "exception.record-escalation", "exception.resolve", "exception.close"]}
+                        recordId={ex.exception_case_id}
+                        status={ex.case_status}
+                      />
                     </td>
                   </tr>
                 ))}

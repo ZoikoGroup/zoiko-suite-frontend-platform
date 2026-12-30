@@ -37,6 +37,8 @@ const CSRF_COOKIE = "zoiko_login_csrf";
 
 export type RefusalReason =
   | "invalid_credentials"
+  /** Too many wrong passwords: locked until an administrator unlocks it (11 Dec 2026). */
+  | "account_locked"
   | "invalid_code"
   | "throttled"
   | "passkey_required"
@@ -46,9 +48,23 @@ export type RefusalReason =
 
 export type PasswordSignInOutcome =
   | { kind: "signed_in"; session: SessionPayload }
-  /** The account has two-step: ask for the code. `tx` must be kept for the next step. */
-  | { kind: "second_factor"; tx: LoginTransaction }
-  | { kind: "refused"; reason: RefusalReason; tx?: LoginTransaction }
+  /**
+   * The account has two-step: ask for the code, or the passkey, or either
+   * (`methods`, from the hosted login's own second-factor page). `tx` must be
+   * kept for the next step.
+   */
+  | { kind: "second_factor"; tx: LoginTransaction; methods: { code: boolean; passkey: boolean } }
+  /**
+   * The account has no authenticator and the tenant requires one (new, or
+   * reset after a lost phone): show the secret and its QR code, then ask for
+   * the first code from the app. Nothing is signed in until that code works.
+   */
+  | { kind: "enrol"; tx: LoginTransaction; secret: string; otpauthUri: string }
+  /**
+   * `attemptsLeft` is set on a wrong password only when the identity service
+   * warns (2 or 1 tries left before the lock), never on the first tries.
+   */
+  | { kind: "refused"; reason: RefusalReason; tx?: LoginTransaction; attemptsLeft?: number }
   | { kind: "unavailable" }
   | { kind: "failed"; error: "signin_failed" | "context_unresolved" };
 
@@ -84,20 +100,23 @@ export async function beginPasswordSignIn(
   return submit(cfg, { ...tx, pending, csrf }, "/oauth2/login", { email, password });
 }
 
-/** Step two, for an account with two-step: submit the authenticator code. */
+/**
+ * Step two: submit the authenticator code — to the code step, or to the
+ * setup step when the authenticator is being set up inside this sign-in.
+ */
 export async function continueWithCode(
   cfg: OidcConfig,
   tx: LoginTransaction,
   code: string,
 ): Promise<PasswordSignInOutcome> {
   if (!tx.pending || !tx.csrf) return { kind: "refused", reason: "expired" };
-  return submit(cfg, tx, "/oauth2/login/mfa", { code });
+  return submit(cfg, tx, tx.step === "enrol" ? "/oauth2/login/enrol" : "/oauth2/login/mfa", { code });
 }
 
 async function submit(
   cfg: OidcConfig,
   tx: LoginTransaction,
-  path: "/oauth2/login" | "/oauth2/login/mfa",
+  path: "/oauth2/login" | "/oauth2/login/mfa" | "/oauth2/login/enrol",
   fields: Record<string, string>,
 ): Promise<PasswordSignInOutcome> {
   let res: Response;
@@ -131,11 +150,38 @@ async function submit(
       ...tx,
       pending: formValue(html, "pending") ?? tx.pending,
       csrf: formValue(html, "csrf") ?? tx.csrf,
+      step: "code",
     };
     if (path === "/oauth2/login/mfa" && error) return { kind: "refused", reason: "invalid_code", tx: next };
-    return { kind: "second_factor", tx: next };
+    return { kind: "second_factor", tx: next, methods: { code: true, passkey: html.includes('id="pk"') } };
   }
-  if (html.includes('id="pk"')) return { kind: "refused", reason: "passkey_required" };
+  // No authenticator yet and the tenant requires one: set it up here. The
+  // secret is on the page only when the step starts; a wrong code re-shows
+  // the step without it (the reader keeps what they were first given).
+  if (html.includes('action="/oauth2/login/enrol"')) {
+    const next: LoginTransaction = {
+      ...tx,
+      pending: formValue(html, "pending") ?? tx.pending,
+      csrf: formValue(html, "csrf") ?? tx.csrf,
+      step: "enrol",
+    };
+    if (path === "/oauth2/login/enrol") return { kind: "refused", reason: "invalid_code", tx: next };
+    const secret = attrValue(html, "data-secret");
+    const otpauthUri = attrValue(html, "data-otpauth-uri");
+    if (!secret || !otpauthUri?.startsWith("otpauth://")) {
+      console.warn("[login] identity service asked for authenticator setup without its secret");
+      return { kind: "failed", error: "signin_failed" };
+    }
+    return { kind: "enrol", tx: next, secret, otpauthUri };
+  }
+  // A passkey is the only second factor: the page carries no code form, and
+  // its pending id and CSRF token sit in the page's passkey script instead.
+  if (html.includes('id="pk"')) {
+    const pending = scriptValue(html, "pending") ?? tx.pending;
+    const csrf = scriptValue(html, "csrf") ?? tx.csrf;
+    if (!pending || !csrf) return { kind: "refused", reason: "passkey_required" };
+    return { kind: "second_factor", tx: { ...tx, pending, csrf, step: "code" }, methods: { code: false, passkey: true } };
+  }
   if (res.status === 429) return { kind: "refused", reason: "throttled" };
   if (res.status >= 500) return { kind: "unavailable" };
 
@@ -143,10 +189,76 @@ async function submit(
   if (/none is enrolled/i.test(text)) return { kind: "refused", reason: "mfa_not_enrolled" };
   if (/cannot sign in interactively/i.test(text)) return { kind: "refused", reason: "not_interactive" };
   if (/start again|expired/i.test(text)) return { kind: "refused", reason: "expired" };
-  if (res.status === 401 || /sign-in failed/i.test(text)) return { kind: "refused", reason: "invalid_credentials" };
+  // The page marks a lock and a warning on its error line (identity-context-svc
+  // internal/oidc explainRefusal); the plain refusal carries neither.
+  if (attrValue(html, "data-account-locked") === "true") return { kind: "refused", reason: "account_locked" };
+  if (res.status === 401 || /sign-in failed|wrong email or password/i.test(text)) {
+    const left = Number(attrValue(html, "data-attempts-left"));
+    return Number.isInteger(left) && left > 0
+      ? { kind: "refused", reason: "invalid_credentials", attemptsLeft: left }
+      : { kind: "refused", reason: "invalid_credentials" };
+  }
 
   console.warn("[login] identity service answered the sign-in unexpectedly", { status: res.status, text });
   return { kind: "failed", error: "signin_failed" };
+}
+
+/** Passkey, step one: the request options for navigator.credentials.get (POST /oauth2/login/passkey/begin). */
+export async function passkeyBegin(
+  tx: LoginTransaction,
+): Promise<{ ok: true; options: { publicKey: Record<string, unknown> }; session: string } | { ok: false; reason: RefusalReason | "unavailable" }> {
+  if (!tx.pending || !tx.csrf) return { ok: false, reason: "expired" };
+  let res: Response;
+  try {
+    res = await fetch(backchannel("/oauth2/login/passkey/begin"), {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: `${CSRF_COOKIE}=${tx.csrf}`, "X-Correlation-ID": crypto.randomUUID() },
+      body: new URLSearchParams({ pending: tx.pending, csrf: tx.csrf }).toString(),
+      signal: timeout(),
+    });
+  } catch {
+    return { ok: false, reason: "unavailable" };
+  }
+  const body = (await res.json().catch(() => ({}))) as { options?: { publicKey: Record<string, unknown> }; session?: string; error?: string };
+  if (res.ok && body.options && body.session) return { ok: true, options: body.options, session: body.session };
+  if (body.error === "expired" || body.error === "csrf") return { ok: false, reason: "expired" };
+  return { ok: false, reason: res.status >= 500 ? "unavailable" : "passkey_required" };
+}
+
+/**
+ * Passkey, step two: hand the browser's assertion to the hosted login
+ * (POST /oauth2/login/passkey/finish); on success it answers the redirect a
+ * browser would follow, which is exchanged here exactly as after a code.
+ */
+export async function passkeyFinish(cfg: OidcConfig, tx: LoginTransaction, assertion: string, session: string): Promise<PasswordSignInOutcome> {
+  if (!tx.pending || !tx.csrf) return { kind: "refused", reason: "expired" };
+  let res: Response;
+  try {
+    res = await fetch(backchannel("/oauth2/login/passkey/finish"), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Cookie: `${CSRF_COOKIE}=${tx.csrf}`,
+        "X-Passkey-Session": session,
+        "X-Correlation-ID": crypto.randomUUID(),
+      },
+      body: new URLSearchParams({ pending: tx.pending, csrf: tx.csrf, assertion }).toString(),
+      signal: timeout(),
+    });
+  } catch {
+    return { kind: "unavailable" };
+  }
+  const body = (await res.json().catch(() => ({}))) as { redirect?: string; error?: string };
+  if (res.ok && body.redirect) return finish(cfg, tx, body.redirect);
+  if (res.status === 429) return { kind: "refused", reason: "throttled" };
+  if (res.status >= 500) return { kind: "unavailable" };
+  if (body.error === "too_many_attempts" || body.error === "expired" || body.error === "csrf") return { kind: "refused", reason: "expired" };
+  return { kind: "refused", reason: "invalid_code", tx };
+}
+
+/** A value the hosted login's passkey script holds (`pending:"…"`, `csrf:"…"`). */
+function scriptValue(html: string, name: string): string | undefined {
+  return html.match(new RegExp(`${name}:"([^"]+)"`))?.[1];
 }
 
 /** Read the redirect the identity service sent the "browser" to, and exchange its code. */
@@ -180,9 +292,19 @@ function formValue(html: string, name: string): string | undefined {
   return html.match(new RegExp(`name="${name}" value="([^"]+)"`))?.[1];
 }
 
+/** An attribute's value on the hosted login page, with html/template's entity escaping undone. */
+function attrValue(html: string, name: string): string | undefined {
+  const raw = html.match(new RegExp(`${name}="([^"]*)"`))?.[1];
+  return raw
+    ?.replace(/&#43;/g, "+")
+    .replace(/&#39;/g, "'")
+    .replace(/&#34;|&quot;/g, '"')
+    .replace(/&amp;/g, "&");
+}
+
 /** The hosted page's error line, if it shows one. */
 function errorText(html: string): string | undefined {
-  const raw = html.match(/<p class="err" role="alert">([\s\S]*?)<\/p>/)?.[1] ?? html.match(/<p>([\s\S]*?)<\/p>/)?.[1];
+  const raw = html.match(/<p class="err" role="alert"[^>]*>([\s\S]*?)<\/p>/)?.[1] ?? html.match(/<p>([\s\S]*?)<\/p>/)?.[1];
   return raw
     ?.replace(/&#39;/g, "'")
     .replace(/&#34;|&quot;/g, '"')

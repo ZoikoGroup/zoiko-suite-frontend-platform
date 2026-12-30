@@ -7,30 +7,57 @@ import type { ReactNode } from "react";
 import { ArrowDown, ArrowRight, ArrowUp, ChevronLeft, ChevronRight, ChevronsUp, Minus, MoreHorizontal, Search, SlidersHorizontal } from "lucide-react";
 import { Badge } from "@/components/ui";
 import { FilterSelect } from "@/components/admin/console/FilterSelect";
+import { LiveSearchInput } from "@/components/admin/console/LiveSearchInput";
 import { cn } from "@/lib/utils";
 import { formatDate, formatDateTime } from "@/lib/format";
-import { person } from "@/lib/directory";
+import { directory, person } from "@/lib/directory";
 import type { LegalEntity } from "@/lib/api/tenants";
 import { decisionTitle, statusView, type DecisionSummary, type GovernanceDecision, type Priority } from "@/lib/api/governance";
 import { BASE, PAGE_SIZES, entityName, href, isFiltered, type Query } from "./data";
+import { whoOf } from "./who";
+import { DateRange } from "./DateRange";
 
 const INPUT =
-  "h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-[12.5px] text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-navy-500 focus:ring-2 focus:ring-navy-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100";
+  "h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-[12.5px] text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-navy-500 focus:ring-2 focus:ring-navy-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:[color-scheme:dark]";
+
+const LABEL = "text-[11.5px] font-medium text-slate-600 dark:text-slate-300";
+
+/** Every URL parameter the toolbar form reads or carries. */
+const TOOLBAR_KEYS = ["tab", "days", "size", "q", "domain", "status", "priority", "jurisdiction", "entity", "actor", "action", "rule_basis", "from", "to"] as const;
 
 export function DecisionToolbar({
   query,
   summary,
   entities,
+  total,
 }: {
   query: Query;
   summary: DecisionSummary | null;
   entities: LegalEntity[];
+  /** Decisions matching the current filters, read out after a live search. */
+  total?: number;
 }) {
   const domains = summary?.facets.domains ?? [];
   const jurisdictions = summary?.facets.jurisdictions ?? [];
   const more = ["actor", "entity", "action", "rule_basis", "from", "to"].filter((k) => query[k]).length;
+  // The boxes below are uncontrolled (defaultValue), and a link that changes
+  // the URL without a full reload (Clear filters, a KPI card, a panel bar)
+  // keeps this form mounted, so every box would go on showing — and the next
+  // change would resend — its old value. Keying the form on the URL's filters
+  // remounts it whenever they change, so the boxes always show the URL. The
+  // search (q) is left out: it searches as the person types, and a remount on
+  // every result would take the cursor out of the box mid-word. The live box
+  // shows a q changed from outside on its own.
+  const formKey = TOOLBAR_KEYS.filter((k) => k !== "q").map((k) => query[k] ?? "").join("\u001f");
+  // Suggestions for the Decision owner box: the people the console knows (by
+  // name, which the box turns into their ID) and the services that recorded
+  // the most decisions in the period.
+  const owners = [
+    ...directory().map((p) => ({ value: p.name.replace(/\s*\(.*?\)/g, ""), label: p.email })),
+    ...(summary?.top_sources ?? []).filter((s) => !person(s.key).known).map((s) => ({ value: s.key, label: `${s.count} decisions` })),
+  ];
   return (
-    <Form action={BASE} scroll={false} className="border-b border-slate-100 px-4 py-3.5 dark:border-slate-800">
+    <Form key={formKey} action={BASE} scroll={false} className="group/toolbar border-b border-slate-100 px-4 py-3.5 dark:border-slate-800">
       {(["tab", "days", "size"] as const).map((k) => (query[k] ? <input key={k} type="hidden" name={k} value={query[k]} /> : null))}
       {/* One row: each select as wide as its "All …" label needs, so none is
           cut off beside the drawer; the search takes the rest. */}
@@ -38,14 +65,13 @@ export function DecisionToolbar({
         <label className="relative min-w-56 flex-1 lg:min-w-0">
           <span className="sr-only">Search decisions</span>
           <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            type="search"
+          <LiveSearchInput
             name="q"
             defaultValue={query.q ?? ""}
             maxLength={200}
             placeholder="Search decisions…"
             title="Search decisions, references, entities, or users"
-            autoComplete="off"
+            announce={total === undefined ? undefined : `${total.toLocaleString()} ${total === 1 ? "decision" : "decisions"} found`}
             className={cn(INPUT, "pl-9")}
           />
         </label>
@@ -57,14 +83,28 @@ export function DecisionToolbar({
           options={[["", "All Priorities"], ["CRITICAL", "Critical"], ["HIGH", "High"], ["MEDIUM", "Medium"], ["LOW", "Low"], ["UNSET", "Not set"]]} />
         <FilterSelect name="jurisdiction" aria-label="Jurisdiction" defaultValue={query.jurisdiction ?? ""} className="min-w-40 lg:min-w-0" selectClassName="pr-7"
           options={[["", "All Jurisdictions"], ...jurisdictions.map((j) => [j, j] as const)]} />
-        <details className="group relative">
-          <summary className="inline-flex h-9 cursor-pointer list-none items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-[12.5px] font-medium text-slate-700 hover:bg-slate-50 group-open:border-navy-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 [&::-webkit-details-marker]:hidden">
+        {/* The toggle only. Its panel sits below this row, in the page flow:
+            as a pop-over inside the register card (overflow-hidden) it was cut
+            off whenever the list was short, hiding the dates and Apply. It
+            closes once applied; the count on the button says how many of its
+            filters are set. */}
+        <details className="group">
+          <summary
+            aria-controls="gdl-more-filters"
+            className="inline-flex h-9 cursor-pointer list-none items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-[12.5px] font-medium text-slate-700 hover:bg-slate-50 group-open:border-navy-500 group-open:bg-navy-50 group-open:text-navy-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:group-open:border-navy-400 dark:group-open:bg-slate-800 dark:group-open:text-white [&::-webkit-details-marker]:hidden"
+          >
             <SlidersHorizontal className="h-3.5 w-3.5" />
-            More Filters{more > 0 && <span className="tabular-nums"> ({more})</span>}
+            More Filters
+            {more > 0 && <span className="rounded-full bg-navy-600 px-1.5 text-[10.5px] font-semibold leading-4 tabular-nums text-white">{more}</span>}
           </summary>
-          <div className="absolute right-0 z-30 mt-2 w-[min(40rem,calc(100vw/var(--ui-zoom)-3rem))] rounded-xl border border-slate-200 bg-white p-4 shadow-lg dark:border-slate-700 dark:bg-slate-900">
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <label className="text-[11.5px] text-slate-500">
+        </details>
+      </div>
+      <div
+        id="gdl-more-filters"
+        className="mt-3 hidden rounded-xl border border-slate-200 bg-slate-50/70 p-4 group-has-[details[open]]/toolbar:block dark:border-slate-700 dark:bg-slate-800/40"
+      >
+        <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 xl:grid-cols-3">
+          <label className={LABEL}>
             Legal entity
             <select name="entity" defaultValue={query.entity ?? ""} className={cn(INPUT, "mt-1")}>
               <option value="">All entities</option>
@@ -75,34 +115,30 @@ export function DecisionToolbar({
               ))}
             </select>
           </label>
-          <label className="text-[11.5px] text-slate-500">
-            Decision owner (principal ID)
-            <input name="actor" defaultValue={query.actor ?? ""} className={cn(INPUT, "mt-1")} />
+          <label className={LABEL}>
+            Decision owner
+            <input name="actor" list="gdl-owners" defaultValue={query.actor ?? ""} placeholder="A name, or an ID such as svc-workflow" autoComplete="off" className={cn(INPUT, "mt-1")} />
+            <datalist id="gdl-owners">
+              {owners.map((o) => (
+                <option key={o.value} value={o.value} label={o.label} />
+              ))}
+            </datalist>
           </label>
-          <label className="text-[11.5px] text-slate-500">
+          <label className={LABEL}>
             Action type
-            <input name="action" defaultValue={query.action ?? ""} placeholder="e.g. APPROVAL_THRESHOLD" className={cn(INPUT, "mt-1")} />
+            <input name="action" defaultValue={query.action ?? ""} placeholder="e.g. Workflow stage approve" autoComplete="off" className={cn(INPUT, "mt-1")} />
           </label>
-          <label className="text-[11.5px] text-slate-500">
+          <label className={LABEL}>
             Rule basis
-            <input name="rule_basis" defaultValue={query.rule_basis ?? ""} className={cn(INPUT, "mt-1")} />
+            <input name="rule_basis" defaultValue={query.rule_basis ?? ""} placeholder="Any part, e.g. PURCHASE_APPROVAL" autoComplete="off" className={cn(INPUT, "mt-1")} />
           </label>
-          <label className="text-[11.5px] text-slate-500">
-            Decided from
-            <input type="date" name="from" defaultValue={query.from ?? ""} className={cn(INPUT, "mt-1")} />
-          </label>
-          <label className="text-[11.5px] text-slate-500">
-            Decided to
-            <input type="date" name="to" defaultValue={query.to ?? ""} className={cn(INPUT, "mt-1")} />
-          </label>
+          <DateRange from={query.from} to={query.to} labelClassName={LABEL} inputClassName={cn(INPUT, "mt-1")} />
         </div>
-        <div className="mt-3 flex items-center gap-3">
-          <button type="submit" className="inline-flex h-8 items-center rounded-lg bg-navy-900 px-3 text-[12.5px] font-medium text-white hover:bg-navy-800 dark:bg-navy-600">
+        <div className="mt-4 flex items-center gap-3">
+          <button type="submit" className="inline-flex h-9 items-center rounded-lg bg-navy-900 px-4 text-[12.5px] font-semibold text-white hover:bg-navy-800 dark:bg-navy-600 dark:hover:bg-navy-500">
             Apply filters
           </button>
         </div>
-          </div>
-        </details>
       </div>
       {isFiltered(query) && (
         <p className="mt-2 text-[12px]">
@@ -190,7 +226,7 @@ export function DecisionTable({
           {rows.map((d) => {
             const open = href(query, { id: d.decision_id, pane: undefined, drawer: undefined });
             const selected = selectedId === d.decision_id;
-            const who = person(d.actor_id);
+            const who = whoOf(d);
             return (
               <tr key={d.decision_id} data-selected={selected || undefined}
                 className={cn("align-middle transition-colors", selected ? "bg-navy-50/60 dark:bg-navy-500/10" : "hover:bg-slate-50/70 dark:hover:bg-slate-800/30")}>
@@ -223,8 +259,10 @@ export function DecisionTable({
                   {formatDate(d.decided_at)}
                 </td>
                 <td className="whitespace-nowrap px-1.5 py-2.5 text-slate-600 dark:text-slate-300">{d.jurisdiction_context || "—"}</td>
-                <td className="max-w-24 truncate whitespace-nowrap px-1.5 py-2.5 text-slate-600 dark:text-slate-300" title={who.known ? who.name : d.actor_id}>
-                  {who.known ? shortName(who.name) : who.name === "System" ? d.actor_id : who.name}
+                {/* The person first (by name), then the service that recorded it. */}
+                <td className="max-w-28 px-1.5 py-2.5 text-slate-600 dark:text-slate-300" title={who.label}>
+                  <span className="block truncate whitespace-nowrap">{who.person ? (who.person.known ? shortName(who.person.name) : who.person.name) : who.service}</span>
+                  {who.person && who.service && <span className="block truncate whitespace-nowrap text-[10.5px] text-slate-500 dark:text-slate-400">via {who.service}</span>}
                 </td>
                 <td className="pr-2 text-right">
                   <Link href={open} scroll={false} aria-label={`Open ${d.display_ref}`}
@@ -259,6 +297,26 @@ function pageList(page: number, pages: number): (number | "gap")[] {
 const BOX = "inline-flex h-8 min-w-8 items-center justify-center rounded-md border px-2 text-[12px] font-medium tabular-nums transition-colors";
 const IDLE = "border-slate-200 text-slate-600 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800";
 const OFF = "pointer-events-none border-slate-100 text-slate-300 dark:border-slate-800 dark:text-slate-600";
+
+/**
+ * A register page beyond the last one (an old link, a hand-typed ?page=, or a
+ * list that shrank): says how far the list goes and links back, instead of
+ * the "nothing recorded yet" text an empty page used to fall through to.
+ */
+export function PastTheEnd({ query, page, pages, total, noun }: { query: Query; page: number; pages: number; total: number; noun: string }) {
+  const link = "font-medium text-navy-600 hover:text-navy-800 hover:underline dark:text-navy-300";
+  return (
+    <div className="px-5 py-14 text-center text-[13px] text-slate-500 dark:text-slate-400">
+      <p>
+        Page {page.toLocaleString()} is past the end: there {total === 1 ? "is" : "are"} {total.toLocaleString()} {noun} on {pages.toLocaleString()} page{pages === 1 ? "" : "s"}.
+      </p>
+      <p className="mt-2 space-x-4">
+        <Link href={href(query, { page: String(pages) })} scroll={false} className={link}>Go to the last page</Link>
+        <Link href={href(query, { page: undefined })} scroll={false} className={link}>Go to page 1</Link>
+      </p>
+    </div>
+  );
+}
 
 export function Pager({ query, page, size, total, noun }: { query: Query; page: number; size: number; total: number; noun: string }) {
   if (total === 0) return null;

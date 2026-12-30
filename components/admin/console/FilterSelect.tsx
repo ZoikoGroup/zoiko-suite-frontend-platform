@@ -27,6 +27,11 @@ export function FilterSelect({
       {icon && <span aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400">{icon}</span>}
       <select
         {...props}
+        // Uncontrolled: defaultValue applies only when the box mounts. After a
+        // navigation without a full reload (a link, or another box's form) the
+        // page passes the URL's new value here, so remount on it; otherwise the
+        // box keeps showing its old choice (Governance Log walkthrough, 15 Dec).
+        key={String(props.defaultValue ?? "")}
         onChange={(e) => e.currentTarget.form?.requestSubmit()}
         className={cn(
           "h-9 w-full appearance-none rounded-lg border border-slate-200 bg-white pl-3 pr-8 text-[12.5px] font-medium text-slate-700 outline-none transition-colors hover:border-slate-300 focus:border-navy-500 focus:ring-2 focus:ring-navy-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200",

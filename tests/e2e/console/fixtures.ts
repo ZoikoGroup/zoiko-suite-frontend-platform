@@ -1,5 +1,6 @@
 import { test as base, type Page } from "@playwright/test";
 import type { SessionIdentity } from "@/lib/auth";
+import { passCodeStep } from "./totp";
 
 // Console test fixtures: authenticated page, backend health checks, and shared data.
 
@@ -28,6 +29,7 @@ export const test = base.extend<Fixtures>({
     await page.fill('#email', "admin@zoikosuite.com");
     await page.fill('#password', "Zoiko@Governance1");
     await page.click('button[type="submit"]');
+    await passCodeStep(page, "admin@zoikosuite.com");
     
     // Wait for redirect to dashboard
     // A regex, not "/admin/**": the landing page is /admin itself, which that

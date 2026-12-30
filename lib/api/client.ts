@@ -93,6 +93,11 @@ type GetOptions = EnvelopeOptions & {
    * the next command reads it here (see lib/api/jurisdictions/core.ts).
    */
   onHeaders?: (headers: Headers) => void;
+  /**
+   * This read's own time limit, for the few reads that are slow by nature
+   * (aggregates over the decision log). Defaults to ZOIKO_API_TIMEOUT_MS.
+   */
+  timeoutMs?: number;
 };
 
 type WriteOptions = EnvelopeOptions & { 
@@ -127,7 +132,7 @@ export async function apiGet<T>(
         // materialWrite: false — a read carries no idempotency key. See envelope.ts.
         ...envelopeHeaders({ ...options, materialWrite: false }),
       },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(options.timeoutMs ?? REQUEST_TIMEOUT_MS),
     });
   } catch (cause) {
     // AbortSignal.timeout rejects with a TimeoutError DOMException; anything
@@ -138,7 +143,7 @@ export async function apiGet<T>(
       error: {
         kind: isTimeout ? "timeout" : "unreachable",
         message: isTimeout
-          ? `${serviceLabel(service)} did not respond within ${REQUEST_TIMEOUT_MS}ms`
+          ? `${serviceLabel(service)} did not respond within ${options.timeoutMs ?? REQUEST_TIMEOUT_MS}ms`
           : `${serviceLabel(service)} is unreachable at ${serviceUrl(service)}`,
       },
     };

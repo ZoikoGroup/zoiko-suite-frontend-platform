@@ -14,6 +14,7 @@ import type { LegalEntity } from "@/lib/api/tenants";
 import { DOMAIN_LABEL, DOMAIN_ORDER, EFF_LABEL, EFF_TONE, STATUS_LABEL, STATUS_ORDER, STATUS_TONE, type Row } from "./model";
 import { BASE, PAGE_SIZES, href, isFiltered, type Query } from "./data";
 import { SelectAll } from "./forms";
+import { LiveSearchInput } from "@/components/admin/console/LiveSearchInput";
 
 export const EXPORT_FORM = "pc-export";
 
@@ -31,13 +32,11 @@ export function RegisterToolbar({ query, entities }: { query: Query; entities: L
         <label className="relative min-w-48 flex-1">
           <span className="sr-only">Search policies and controls</span>
           <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            type="search"
+          <LiveSearchInput
             name="q"
             defaultValue={query.q ?? ""}
             maxLength={200}
             placeholder="Search policies, controls, owners, or reference…"
-            autoComplete="off"
             className={cn(INPUT, "pl-9")}
           />
         </label>

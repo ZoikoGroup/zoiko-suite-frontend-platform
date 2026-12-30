@@ -11,7 +11,6 @@ import type { InvoiceStatus } from "@/lib/api/accounts-payable";
 // PAID. Importing both under one name is how a payables stage would end up
 // annotating a receivable.
 import type { InvoiceStatus as CustomerInvoiceStatus } from "@/lib/api/accounts-receivable";
-import type { StatementLineStatus } from "@/lib/api/bank-reconciliation";
 import type { JournalStatus } from "@/lib/api/general-ledger";
 
 /**
@@ -175,7 +174,8 @@ export type ReconciliationActionState = {
   /** Echoed back so the operator has the id without hunting the register for
    *  the row they just created. */
   statementLineId?: string;
-  stage?: StatementLineStatus;
+  /** The status the service returned, as received (it may be one this build does not know). */
+  stage?: string;
 };
 
 export const IDLE_RECONCILIATION_STATE: ReconciliationActionState = { status: "idle", message: "" };

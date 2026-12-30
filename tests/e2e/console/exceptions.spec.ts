@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { passCodeStep } from "./totp";
 
 // My Work -> Exceptions (live): a compliance exception logged from the console
 // lands in exception-escalation-svc, which authorizes every read and write at
@@ -34,6 +35,7 @@ async function signIn(browser: Browser, who: { email: string; password: string }
   await page.fill("#email", who.email);
   await page.fill("#password", who.password);
   await page.click('button[type="submit"]');
+  await passCodeStep(page, who.email);
   await page.waitForURL(/\/admin(\/|\?|$)/, { timeout: 60_000, waitUntil: "commit" });
   return page;
 }

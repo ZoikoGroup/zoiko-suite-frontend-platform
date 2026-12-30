@@ -33,6 +33,7 @@ import {
   type Tone,
 } from "@/lib/secret-vault-console";
 import { EndLeaseButton } from "./actions-client";
+import { LiveSearchInput } from "@/components/admin/console/LiveSearchInput";
 
 export function Chip({ tone, children, title }: { tone: Tone; children: ReactNode; title?: string }) {
   return (
@@ -93,10 +94,8 @@ export function Toolbar({ query, tab }: { query: Query; tab: TabKey }) {
           <input key={k} type="hidden" name={k} value={v} />
         ))}
         <Search aria-hidden className="pointer-events-none absolute left-[15px] top-1/2 h-[14px] w-[14px] -translate-y-1/2 text-[#8a93a0]" />
-        <input
-          type="search"
+        <LiveSearchInput
           name="q"
-          key={query.q ?? ""}
           defaultValue={query.q ?? ""}
           aria-label="Search the register"
           placeholder={tab === "requests" ? "Search secret path, who asked or reason…" : "Search path, reference, type, owner or workload…"}

@@ -9,7 +9,7 @@
 // their risk shown, never typed as codes; a role starts blank or from a
 // ZoikoSuite template; a review decision is keep / remove / escalate.
 
-import { useId, useMemo, useState, type ReactNode } from "react";
+import { useDeferredValue, useId, useMemo, useState, type ReactNode } from "react";
 import { CalendarPlus, CheckCircle2, PencilLine, Plus, Search } from "lucide-react";
 import { ActionDialog } from "@/components/admin/authorization/kit/ActionDialog";
 import { FIELD, HINT, LABEL } from "@/components/admin/shared/form";
@@ -43,7 +43,9 @@ function PermissionPicker({ perms, initial, disabled }: { perms: PickPerm[]; ini
   // The role's own permissions stay pinned at the top in a fixed order: an item
   // must not jump away when it is un-ticked (the register has hundreds).
   const pinned = useMemo(() => new Set(initial), [initial]);
-  const needle = q.trim().toLowerCase();
+  // Filter on a deferred copy: the box updates on every key, the list
+  // re-filters when React has time, so typing never stutters on a long list.
+  const needle = useDeferredValue(q).trim().toLowerCase();
   const matches = all
     .filter((p) => !needle || p.action.toLowerCase().includes(needle) || p.label.toLowerCase().includes(needle) || p.description.toLowerCase().includes(needle))
     .sort((a, b) => Number(pinned.has(b.action)) - Number(pinned.has(a.action)) || a.label.localeCompare(b.label));

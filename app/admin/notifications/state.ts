@@ -17,7 +17,7 @@ import type { Notification } from "@/lib/api/notifications";
  * operator a notice was accepted by a provider that had just refused it.
  */
 export type SendNotificationState = {
-  status: "idle" | "sent" | "replayed" | "retrying" | "failed" | "denied" | "error";
+  status: "idle" | "sent" | "replayed" | "retrying" | "held" | "muted" | "failed" | "denied" | "error";
   message: string;
   notification?: Notification;
 };

@@ -9,6 +9,7 @@ import { CheckCircle2, CircleDot, Clock3, Minus, Search, TriangleAlert } from "l
 import { FilterSelect } from "@/components/admin/console/FilterSelect";
 import { Badge } from "@/components/ui";
 import { cn } from "@/lib/utils";
+import { LiveSearchInput } from "@/components/admin/console/LiveSearchInput";
 import {
   BASE,
   DEADLINE_OPTIONS,
@@ -57,13 +58,11 @@ export function TaskToolbar({ query, tab, entities }: { query: Query; tab: TabKe
         <label className="relative min-w-52 flex-1 lg:min-w-0">
           <span className="sr-only">Search ID, title or requester</span>
           <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            type="search"
+          <LiveSearchInput
             name="q"
             defaultValue={query.q ?? ""}
             maxLength={200}
             placeholder="Search ID, title or requester…"
-            autoComplete="off"
             className="h-11 w-full rounded-lg border border-slate-200 bg-slate-50/60 pl-9 pr-3 text-[13px] text-slate-900 outline-none placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
           />
         </label>

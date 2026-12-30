@@ -138,7 +138,7 @@ export default async function EvidencePage({
       <PageHeader
         title="Evidence & Audit"
         description="What evidence must exist before an action may complete, every check the gate has answered, the evidence requested from people, the manifests sealed for auditors, and the workflow history behind them."
-        meta={<SessionChip session={current.session} now={now} />}
+        meta={<SessionChip session={current.session} now={now} returnTo="/admin/evidence" />}
         actions={
           <>
             <CheckEvidenceDialog legalEntityId={entity} />

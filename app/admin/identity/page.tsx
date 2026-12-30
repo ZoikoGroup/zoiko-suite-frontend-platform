@@ -22,9 +22,13 @@ import {
   type PersonDetail,
 } from "@/components/admin/identity/console/registers";
 import { identityCommand } from "./actions";
+import { ConnectIdpDialog } from "@/components/admin/identity/console/federation-ui";
 import {
   explainContextResolution,
   getAssuranceHistory,
+  getFederationConnection,
+  listFederationLinks,
+  listFederationLogins,
   getIdentityHealth,
   getJWKS,
   getOidcDiscovery,
@@ -110,6 +114,7 @@ function AddPersonDialog() {
       title="Add a person or workload"
       description="A person starts invited and activates from their link; a workload starts active with no password."
       action={identityCommand}
+      refreshOnClose
       hidden={{ command: "create", idempotency_key: crypto.randomUUID() }}
       submitLabel="Add"
     >
@@ -167,9 +172,19 @@ export default async function IdentityContextPage({
     case "resets":
       spec = resetsRegister(data, ctx);
       break;
-    case "federation":
-      spec = federationRegister(data, ctx);
+    case "federation": {
+      // The drawer shows the open connection's versions (config, fingerprint, decisions), read only then.
+      const open = query.drawer === "closed" ? undefined : query.id === undefined ? data.federation.rows[0]?.connection_id : query.id || undefined;
+      const caller = current.identity as SessionIdentity & { principalId: string; tenantId: string };
+      const detail = open ? await getFederationConnection(caller, open) : undefined;
+      // Its recent sign-ins and the people linked through it, for the open connection only.
+      const issuer = detail?.ok ? detail.data.versions?.find((v) => v.version === (detail.data.active_version ?? detail.data.latest_version))?.config.issuer : undefined;
+      const [logins, links] = open
+        ? await Promise.all([listFederationLogins(caller, open), issuer ? listFederationLinks(caller, { issuer }) : Promise.resolve(null)])
+        : [null, null];
+      spec = federationRegister(data, ctx, detail, { logins, links });
       break;
+    }
     case "sessions":
       spec = sessionsRegister(data, ctx);
       break;
@@ -190,7 +205,7 @@ export default async function IdentityContextPage({
       <PageHeader
         title="Identity Context"
         description="Trace who is acting, under which tenant and entity, with what assurance, and with which session."
-        meta={<SessionChip session={current.session} now={now} />}
+        meta={<SessionChip session={current.session} now={now} returnTo="/admin/identity" />}
         actions={
           <>
             <ButtonLink href={idHref({ tab: "events" })} icon={History} size="md">
@@ -199,7 +214,7 @@ export default async function IdentityContextPage({
             <ButtonLink href={idHref({ tab: "sessions", state: "ACTIVE" })} size="md">
               Live sessions
             </ButtonLink>
-            <AddPersonDialog />
+            {tab === "federation" && data.federation.enabled ? <ConnectIdpDialog /> : <AddPersonDialog />}
           </>
         }
       />

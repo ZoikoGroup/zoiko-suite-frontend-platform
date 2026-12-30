@@ -24,6 +24,7 @@ import { Loader2, Search, Settings2, X } from "lucide-react";
 import { ResultBanner, type BannerTone } from "@/components/admin/shared";
 import { ReasonBadge, SearchOutcomeNotes, SearchResultList } from "@/components/admin/search/SearchResults";
 import { loadSearchSurfaces, submitSearch, type SearchSurfaceOption } from "@/app/admin/search/actions";
+import { LIVE_MAX_WAIT_MS, LIVE_WAIT_MS, createLiveTimer, type LiveTimer } from "@/lib/live-search";
 import { IDLE_SEARCH, type SearchState } from "@/app/admin/search/state";
 
 const REMEMBERED_SURFACE = "zoiko_search_surface";
@@ -74,7 +75,21 @@ export function GlobalSearch() {
   const [loadingSurfaces, startLoading] = useTransition();
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   const formId = useId();
+  // Live search (docs/superpowers/specs/2026-12-16-live-search-design.md): the
+  // form submits 350 ms after typing stops, at most once a second while it
+  // goes on, from 2 characters; Enter still submits at once.
+  const liveTimer = useRef<LiveTimer | null>(null);
+  const composing = useRef(false);
+
+  function typed(value: string) {
+    liveTimer.current ??= createLiveTimer({ wait: LIVE_WAIT_MS, maxWait: LIVE_MAX_WAIT_MS }, () => formRef.current?.requestSubmit());
+    if (value.trim().length >= 2 && scope) liveTimer.current.schedule(value);
+    else liveTimer.current.cancel();
+  }
+
+  useEffect(() => () => liveTimer.current?.cancel(), []);
 
   function ensureSurfaces() {
     if (surfaces !== null || loadingSurfaces) return;
@@ -137,6 +152,7 @@ export function GlobalSearch() {
           finishes, and a search box that cleared itself after every search
           would make refining a query impossible. */}
       <form
+        ref={formRef}
         id={formId}
         role="search"
         action={action}
@@ -152,13 +168,27 @@ export function GlobalSearch() {
             name="query"
             aria-label="Search"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              if (!composing.current) typed(e.target.value);
+            }}
+            onCompositionStart={() => {
+              composing.current = true;
+            }}
+            onCompositionEnd={(e) => {
+              composing.current = false;
+              typed(e.currentTarget.value);
+            }}
             // Focus alone is not enough: a page without window focus gets no
             // focus event for el.focus(), so the first keystroke or click also
             // asks for the surface list.
             onFocus={ensureSurfaces}
             onPointerDown={ensureSurfaces}
-            onKeyDown={ensureSurfaces}
+            onKeyDown={(e) => {
+              ensureSurfaces();
+              // Enter submits natively, now: drop the queued live search.
+              if (e.key === "Enter") liveTimer.current?.cancel();
+            }}
             minLength={2}
             required
             autoComplete="off"

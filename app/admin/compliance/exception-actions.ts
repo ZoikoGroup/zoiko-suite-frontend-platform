@@ -2,10 +2,11 @@
 
 // Raise a compliance exception case in exception-escalation-svc.
 //
-// The legal entity and created_by are the session's (createEscalatedException
-// sets both from the identity); the service refuses a created_by that is not
-// the calling principal. Everything else is the reader's, and a refusal is
-// returned as the service sent it.
+// The legal entity and created_by_principal_id are the session's
+// (createEscalatedException sets both from the identity). Everything else is
+// the reader's, and a refusal is returned as the service sent it. The service
+// (backend main, Doc 04 §13.1) keeps no jurisdiction or description, so the
+// form does not ask for them.
 
 import { cookies } from "next/headers";
 import { refresh } from "next/cache";
@@ -25,7 +26,6 @@ async function requireIdentity(): Promise<SessionIdentity> {
   };
 }
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fail = (message: string): ExceptionCreateState => ({ status: "error", message });
 
 export async function createExceptionAction(
@@ -40,28 +40,23 @@ export async function createExceptionAction(
   }
 
   const text = (k: string) => String(fd.get(k) ?? "").trim();
-  const jurisdictionId = text("jurisdiction_id");
   const exceptionType = text("exception_type");
   const severity = text("severity_level");
   const linkedObjectType = text("linked_object_type");
   const linkedObjectId = text("linked_object_id");
-  const description = text("description");
   const assignedToRole = text("assigned_to_role");
 
-  if (!UUID_RE.test(jurisdictionId)) return fail("Choose a jurisdiction from the register.");
-  // exception_type and the linked record are required by exception-escalation-svc,
-  // which refuses them empty in its own words; that refusal is shown as sent.
+  // exception_type, the linked record type and its id are validated by
+  // exception-escalation-svc, which refuses them empty or unknown in its own
+  // words; that refusal is shown as sent.
   if (!(EXCEPTION_SEVERITIES as readonly string[]).includes(severity)) return fail("Choose a severity.");
-  if (!description) return fail("A description is required.");
 
   const res = await createEscalatedException({
     identity,
-    jurisdictionId,
     exceptionType,
     severityLevel: severity as ExceptionSeverity,
     linkedObjectType,
     linkedObjectId,
-    description,
     ...(assignedToRole ? { assignedToRole } : {}),
   });
   if (!res.ok) {

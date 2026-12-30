@@ -13,7 +13,7 @@ liveOnly();
 const PAGES = [
   "/admin/legal", "/admin/commercial-ops", "/admin/purchase-requests", "/admin/tax",
   "/admin/compliance", "/admin/intelligence", "/admin/security", "/admin/integration",
-  "/admin/migrations", "/admin/service-inputs",
+  "/admin/migrations",
 ];
 
 test("the browser-health check detects console errors, page errors and failed requests", async ({ page, context, browserHealth }) => {

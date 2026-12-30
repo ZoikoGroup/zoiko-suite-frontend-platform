@@ -13,6 +13,7 @@
 
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
 import { Bell, Check, Loader2 } from "lucide-react";
 
 import { acknowledge, loadBell, type BellState } from "@/app/admin/notifications/bell-actions";
@@ -37,6 +38,8 @@ export function NotificationBell() {
   const [open, setOpen] = useState(false);
   const [pending, startTransition] = useTransition();
   const containerRef = useRef<HTMLDivElement>(null);
+  const router = useRouter();
+  const pathname = usePathname();
 
   const refresh = useCallback(() => {
     startTransition(async () => {
@@ -115,7 +118,12 @@ export function NotificationBell() {
       items: prev.items.filter((item) => item.id !== id),
     }));
     startTransition(async () => {
-      setState(await acknowledge(id));
+      const next = await acknowledge(id);
+      setState(next);
+      // The Notifications page draws the same notice server-side (its unread
+      // dot, the Unread KPI): re-render it so it does not keep showing the
+      // notice as unread after the bell has cleared it (17 Dec 2026).
+      if (!next.notice && pathname?.startsWith("/admin/notifications")) router.refresh();
     });
   }
 
@@ -167,6 +175,11 @@ export function NotificationBell() {
             {pending && <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />}
           </div>
 
+          {state.notice && !state.error && (
+            <p role="alert" className="border-b border-rose-100 bg-rose-50 px-4 py-2 text-xs text-rose-700 dark:border-rose-500/20 dark:bg-rose-500/10 dark:text-rose-300">
+              {state.notice}
+            </p>
+          )}
           {state.error ? (
             <p className="px-4 py-6 text-sm text-slate-600 dark:text-slate-300">
               Your inbox could not be read, so this is unknown rather than empty.

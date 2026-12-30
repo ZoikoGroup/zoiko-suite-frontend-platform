@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { formatDate, formatMoney } from "@/lib/format";
 import { REQUEST_STATUSES, describeRequestStatus, type POState, type PurchaseRequest, type PurchaseRequestSummary } from "@/lib/api/purchase-requests";
 import { BASE, hrefFor, PAGE_SIZE, TABS, type WorkspaceParams } from "./params";
+import { LiveSearchInput } from "@/components/admin/console/LiveSearchInput";
 
 const HEAD = "px-3 py-2.5 text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400";
 const CELL = "px-3 py-3 text-sm text-slate-700 dark:text-slate-300";
@@ -94,7 +95,7 @@ export function Filters({ p }: { p: WorkspaceParams }) {
       <label className="relative min-w-[16rem] flex-1">
         <span className="sr-only">Search requests</span>
         <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" aria-hidden="true" />
-        <input name="q" defaultValue={p.q} placeholder="Find by description, supplier, cost centre, project" className={cn(field, "w-full pl-8")} />
+        <LiveSearchInput name="q" defaultValue={p.q ?? ""} placeholder="Find by description, supplier, cost centre, project" className={cn(field, "w-full pl-8")} />
       </label>
       {!statusFixed && (
         <label>

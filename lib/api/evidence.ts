@@ -266,8 +266,9 @@ export type EvidenceRequestFilters = {
   status?: EvidenceRequestStatus;
   /** false lists closed and satisfied requests too. Default: open only. */
   open?: boolean;
-  /** Filter to requests assigned to a specific principal (assignee view). */
-  assignedTo?: string;
+  // There is no assignee filter: GET /v1/pbc/requests reads only
+  // filter[legal_entity_id|status|open] and answers any other filter with
+  // 400 unknown_filter. "Assigned to me" is a view of the rows read here.
 };
 
 /** The evidence request register, soonest due first (GET /v1/pbc/requests). */
@@ -279,7 +280,6 @@ export function listEvidenceRequests(identity: TenantIdentity, filters: Evidence
         legal_entity_id: filters.legalEntityId,
         status: filters.status,
         open: filters.open === false ? "false" : undefined,
-        assigned_to: filters.assignedTo,
       },
       page,
     ),
@@ -499,12 +499,15 @@ export type SubmitResponseInput = {
   identity: WriteIdentity;
   requestId: string;
   correlationId: string;
+  /** The artifact, as a document-vault-svc document ID. The service verifies it
+   *  there before accepting it; omitted, the response is recorded with no file. */
+  artifactDocumentId?: string;
 };
 export function submitEvidenceResponse(input: SubmitResponseInput): Promise<ApiWriteResult<{ response_id: string; version: number }>> {
   return apiPost<{ response_id: string; version: number }>(
     "evidence",
     `/v1/pbc/requests/${encodeURIComponent(input.requestId)}/responses`,
-    { correlation_id: input.correlationId },
+    { correlation_id: input.correlationId, ...(input.artifactDocumentId ? { artifact_document_id: input.artifactDocumentId } : {}) },
     { identity: input.identity },
   );
 }
@@ -514,7 +517,9 @@ export function addEvidenceRequestNote(input: { identity: WriteIdentity; request
   return apiPost<EvidenceRequest>(
     "evidence",
     `/v1/pbc/requests/${encodeURIComponent(input.requestId)}/notes`,
-    { note: input.note },
+    // The service reads `body` and a required `visibility` (SHARED: the
+    // assignee and the manager both see it; AUDIT_ONLY is for managers).
+    { body: input.note, visibility: "SHARED" },
     { identity: input.identity },
   );
 }

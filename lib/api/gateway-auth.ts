@@ -201,9 +201,10 @@ export type GatewayStage = "admission" | "identity" | "risk" | "tenant";
 
 /**
  * Each refusal the gateway can give, roughly in pipeline order, and what to do
- * about it. Taken from the handler's outcome constants rather than the openapi,
- * which still lists only seven — session revocation, step-up, CARTA outage,
- * rate limiting and request admission were added after it was written.
+ * about it, matching the handler's outcome constants and the openapi
+ * DenialReason enum (both complete since 15 Dec 2026). The pipeline order puts
+ * the tenant context before the risk stage since then: the gateway resolves
+ * the tenant first so carta-svc scores off-hours in the tenant's timezone.
  */
 export const DENIAL_REASONS: { code: string; status: number; stage: GatewayStage; meaning: string; fix: string }[] = [
   {
@@ -270,6 +271,13 @@ export const DENIAL_REASONS: { code: string; status: number; stage: GatewayStage
     fix: "Retry. If it persists, check identity-context-svc.",
   },
   {
+    code: "token_exchange_unavailable",
+    status: 503,
+    stage: "identity",
+    meaning: "The route needs its own audience and the gateway could not exchange your envelope for one (identity-context-svc failed, or exchange is not configured). Nothing was forwarded. Reported as overloaded before 15 Dec 2026.",
+    fix: "Retry after the interval the gateway gives. If it persists, check identity-context-svc's token endpoint and the gateway's exchange settings.",
+  },
+  {
     code: "tenant_hostname_mismatch",
     status: 403,
     stage: "identity",
@@ -281,7 +289,7 @@ export const DENIAL_REASONS: { code: string; status: number; stage: GatewayStage
     status: 401,
     stage: "risk",
     meaning: "Continuous risk assessment (carta-svc) wants a second factor before this request.",
-    fix: "Complete identity-context-svc's TOTP step-up, then retry. This console has no step-up screen yet, so it cannot do that for you.",
+    fix: "Complete a TOTP step-up with identity-context-svc (or sign in again with your second factor), then retry the request.",
   },
   {
     code: "carta_blocked",
@@ -294,8 +302,8 @@ export const DENIAL_REASONS: { code: string; status: number; stage: GatewayStage
     code: "carta_unavailable",
     status: 503,
     stage: "risk",
-    meaning: "carta-svc is configured but did not answer, and this was a write — writes fail closed, reads fail open.",
-    fix: "Retry. If it persists, check carta-svc.",
+    meaning: "carta-svc is configured but did not answer, and this was a write — writes fail closed, reads fail open. After repeated failures the gateway stops asking it for a short cooldown and answers this at once.",
+    fix: "Retry after the interval the gateway gives (the rest of the cooldown). If it persists, check carta-svc.",
   },
   {
     code: "tenant_context_denied",

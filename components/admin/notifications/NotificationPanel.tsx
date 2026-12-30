@@ -1,7 +1,6 @@
-import { cookies } from "next/headers";
-import { CloudOff, BellOff, BellRing } from "lucide-react";
+import { CloudOff, BellOff, BellRing, ShieldOff } from "lucide-react";
 import { PanelEmptyState } from "@/components/admin/shared";
-import { SESSION_COOKIE, decodeSession } from "@/lib/auth";
+import { currentSession } from "@/lib/authz-inbox";
 import {
   listNotifications,
   explainNotificationError,
@@ -20,11 +19,13 @@ import { NotificationTable } from "./NotificationTable";
  * the entity is what makes this the entity's register, and what makes the read
  * authorized instead of merely tenant-filtered.
  */
-export async function NotificationPanel() {
-  const store = await cookies();
-  const session = decodeSession(store.get(SESSION_COOKIE)?.value);
+/** The most rows one read returns (the service's maximum). */
+const REGISTER_LIMIT = 500;
 
-  if (!session?.email) {
+export async function NotificationPanel() {
+  const current = await currentSession();
+
+  if (!current?.session.email) {
     return (
       <PanelEmptyState
         icon={BellOff}
@@ -34,22 +35,41 @@ export async function NotificationPanel() {
     );
   }
 
+  // The whole session identity, envelope included (17 Dec 2026: this read used
+  // to go out with three hand-copied fields and no envelope, an unverified claim).
+  // 500 rows, the service's maximum: the default of 100 silently hid everything
+  // older, and the register said nothing about it.
   const result = await listNotifications({
-    identity: {
-      principalId: session.principalId,
-      tenantId: session.tenantId,
-      legalEntityId: session.legalEntityId,
-    },
-    legalEntityId: session.legalEntityId,
+    identity: current.identity,
+    legalEntityId: current.identity.legalEntityId,
+    limit: REGISTER_LIMIT,
   });
 
   if (!result.ok) {
+    const e = result.error;
+    // A refusal is the service answering, not the service missing: saying "could
+    // not be reached" after a 403 sent people looking for an outage.
+    if (e.status === 403) {
+      return (
+        <PanelEmptyState
+          icon={ShieldOff}
+          tone="warning"
+          label="You cannot read this entity's register"
+          hint="notification-svc refused the read: your role does not hold NOTIFICATION_VIEW on this legal entity. Your own notices are on the Notifications page."
+        />
+      );
+    }
+    const unreachable = e.kind === "unreachable" || e.kind === "timeout";
     return (
       <PanelEmptyState
         icon={CloudOff}
         tone="warning"
         label="Delivery register unavailable"
-        hint={`${explainNotificationError(result.error.message)} — the service itself could not be reached, so this is not a filter problem.`}
+        hint={
+          unreachable
+            ? `${explainNotificationError(e.message)} — the service itself could not be reached, so this is not a filter problem.`
+            : `notification-svc answered but did not return the register: ${explainNotificationError(e.message)}`
+        }
       />
     );
   }
@@ -66,5 +86,14 @@ export async function NotificationPanel() {
     );
   }
 
-  return <NotificationTable notifications={notifications} />;
+  return (
+    <>
+      {notifications.length >= REGISTER_LIMIT && (
+        <p className="mb-3 text-[12px] text-amber-700 dark:text-amber-300" data-testid="nt-register-capped">
+          Showing the newest {REGISTER_LIMIT} deliveries. Older ones are on record but not listed here.
+        </p>
+      )}
+      <NotificationTable notifications={notifications} />
+    </>
+  );
 }

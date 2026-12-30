@@ -4,6 +4,7 @@ import { PanelEmptyState } from "@/components/admin/shared";
 import { SESSION_COOKIE, decodeSession } from "@/lib/auth";
 import {
   listStatementLines,
+  presentStatus,
   summariseStatementLines,
   explainReconciliationError,
   formatCents,
@@ -45,17 +46,18 @@ function Tile({
 }
 
 /** Group this page's lines by (bank account, statement date), as the completion
- *  form offers them. An EXCEPTION counts as resolved — it has been looked at —
- *  so only UNMATCHED lines are "unmatched". */
+ *  form offers them. "Undecided" is UNMATCHED, PENDING_CONFIRMATION or a status this
+ *  build does not know (fail closed); an EXCEPTION is decided but is not a match. */
 function groupStatementLines(lines: StatementLine[]): StatementGroup[] {
   const groups = new Map<string, StatementGroup>();
   for (const line of lines) {
     const key = `${line.bank_account_id}|${line.statement_date}`;
     const group =
       groups.get(key) ??
-      ({ bankAccountId: line.bank_account_id, statementDate: line.statement_date, total: 0, unmatched: 0 } satisfies StatementGroup);
+      ({ bankAccountId: line.bank_account_id, statementDate: line.statement_date, total: 0, undecided: 0, exceptions: 0 } satisfies StatementGroup);
     group.total += 1;
-    if (line.status === "UNMATCHED") group.unmatched += 1;
+    if (presentStatus(line.status).undecided) group.undecided += 1;
+    if (line.status === "EXCEPTION") group.exceptions += 1;
     groups.set(key, group);
   }
   return [...groups.values()];
@@ -168,7 +170,11 @@ export async function BankReconciliationPanel({
           wrap="bg-amber-50 dark:bg-amber-500/10"
           colour="text-amber-600 dark:text-amber-400"
           value={stats.open}
-          label="Open — untouched, nothing accounts for them yet"
+          label={
+            stats.pendingConfirmation + stats.unknown > 0
+              ? `Undecided — ${stats.unmatched} untouched, ${stats.pendingConfirmation} awaiting a checker${stats.unknown > 0 ? `, ${stats.unknown} unrecognised` : ""}`
+              : "Undecided — untouched, nothing accounts for them yet"
+          }
         />
         <Tile
           icon={Landmark}
@@ -182,7 +188,7 @@ export async function BankReconciliationPanel({
           wrap="bg-rose-50 dark:bg-rose-500/10"
           colour="text-rose-600 dark:text-rose-400"
           value={stats.exception}
-          label="Exceptions — looked at, recorded as unexplained"
+          label="Exceptions — recorded as unexplained, still open, not matched"
         />
         <Tile
           icon={Scale}
@@ -201,13 +207,14 @@ export async function BankReconciliationPanel({
           <p className="mt-0.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
             {groups.length === 0
               ? "— no statements on this page"
-              : `${groups.filter((group) => group.unmatched === 0).length} of ${groups.length} statement${
+              : `${groups.filter((group) => group.undecided === 0).length} of ${groups.length} statement${
                   groups.length === 1 ? "" : "s"
-                } fully resolved`}
+                } with every line decided`}
           </p>
           <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
-            Completing publishes reconciliation.completed and stores nothing. An exception counts as
-            resolved; an untouched line does not.
+            Completing publishes reconciliation.completed and stores nothing; it is not a certification.
+            It is refused while a line is untouched or awaiting confirmation. An exception does not
+            block it, but it stays an open, unexplained item: it is not a match.
           </p>
         </div>
       </div>
