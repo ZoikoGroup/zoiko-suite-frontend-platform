@@ -69,7 +69,8 @@ export async function registerSecretAction(_prev: AuthzResult, fd: FormData): Pr
   const path = text(fd, "secret_path");
   const cls = text(fd, "secret_class");
   const classification = text(fd, "data_classification");
-  const scope = text(fd, "scope") === "global" ? "global" : "tenant";
+  const rawScope = text(fd, "scope");
+  const scope = rawScope === "global" ? "global" : rawScope === "entity" ? "entity" : "tenant";
   const minutes = Number(text(fd, "lease_minutes"));
   const workloads = text(fd, "workloads")
     .split(/[\n,]/)
@@ -84,6 +85,7 @@ export async function registerSecretAction(_prev: AuthzResult, fd: FormData): Pr
   if (!LEASE_MINUTES.includes(minutes)) return { status: "refused", message: "Choose how long one lease may last." };
   const rotateDays = Number(text(fd, "rotate_days") || "0");
   if (!ROTATE_DAYS.includes(rotateDays)) return { status: "refused", message: "Choose how often the vault rotates it, or Off." };
+  if (scope === "entity" && !identity.legalEntityId) return { status: "refused", message: "Your sign-in names no legal entity, so a rule for your legal entity cannot be made. Choose your tenant or all tenants." };
 
   const caller = { principalId: identity.principalId, callerTenantId: identity.tenantId };
   const done: { label: string; value: string }[] = [];
@@ -100,6 +102,7 @@ export async function registerSecretAction(_prev: AuthzResult, fd: FormData): Pr
     maxLeaseDurationSeconds: minutes * 60,
     effectiveFrom: new Date().toISOString(),
     tenantId: scope === "global" ? undefined : identity.tenantId,
+    legalEntityId: scope === "entity" ? identity.legalEntityId : undefined,
     rotationIntervalSeconds: rotateDays ? rotateDays * 86_400 : undefined,
     ...caller,
   });
@@ -145,6 +148,105 @@ export async function registerSecretAction(_prev: AuthzResult, fd: FormData): Pr
       ? "The secret is registered and switched on. Listed workloads can now ask the vault for a short lease."
       : "The secret is registered but locked: no workload is on its allow list yet.",
     details: done,
+  };
+}
+
+// ── Change who can use it (a new rule version, switched on) ──────────────────
+
+/** The longest lease the dialog offers: 24 hours. */
+const MAX_LEASE_SECONDS = 86_400;
+
+/**
+ * Replace a secret's access rule: who may ask for a lease, and how long one
+ * lasts. The vault keeps rules as versions, so this adds a version in the SAME
+ * scope as the current one (tenant, all tenants or one legal entity), carrying
+ * its automatic rotation, and switches it on. Switching it on replaces the old
+ * version, which stays in the rule history.
+ */
+export async function changeAccessAction(_prev: AuthzResult, fd: FormData): Promise<AuthzResult> {
+  const identity = await requireIdentity();
+  if (!identity) return EXPIRED;
+
+  const id = text(fd, "secret_policy_id");
+  const path = text(fd, "secret_path");
+  const seconds = Number(text(fd, "lease_seconds"));
+  const rotation = Number(text(fd, "rotation_seconds") || "0");
+  const workloads = [
+    ...new Set(
+      text(fd, "workloads")
+        .split(/[\n,]/)
+        .map((w) => w.trim())
+        .filter(Boolean),
+    ),
+  ];
+  if (!id) return { status: "refused", message: "No secret was named." };
+  if (!Number.isInteger(seconds) || seconds < 60 || seconds > MAX_LEASE_SECONDS) return { status: "refused", message: "Choose how long one lease may last." };
+  if (workloads.some((w) => /\s/.test(w))) return { status: "refused", message: "A workload ID cannot contain spaces. Put one ID on each line." };
+  const rawScope = text(fd, "scope");
+  const scope = rawScope === "global" ? "global" : rawScope === "entity" ? "entity" : "tenant";
+  const entity = text(fd, "legal_entity_id");
+  if (scope === "entity" && !/^[0-9a-f-]{36}$/i.test(entity)) return { status: "refused", message: "This rule's legal entity could not be read. Reload the page and try again." };
+
+  const caller = { principalId: identity.principalId, callerTenantId: identity.tenantId };
+  const version = await createSecretPolicyVersion({
+    secretPolicyId: id,
+    allowedWorkloadIds: workloads,
+    maxLeaseDurationSeconds: seconds,
+    effectiveFrom: new Date().toISOString(),
+    // Same scope as the current rule. The tenant is always the reader's own,
+    // never one named by the form.
+    tenantId: scope === "global" ? undefined : identity.tenantId,
+    legalEntityId: scope === "entity" ? entity : undefined,
+    rotationIntervalSeconds: rotation > 0 ? rotation : undefined,
+    ...caller,
+  });
+  if (!version.ok) return fail(version.error, "change access rules");
+
+  const active = await activateSecretPolicyVersion({
+    secretPolicyId: id,
+    versionId: version.data.secret_policy_version_id,
+    recordVersion: version.data.record_version,
+    ...caller,
+  });
+  if (!active.ok) {
+    const f = fail(active.error, "switch on access rules", "version");
+    return { ...f, message: `The new rule was saved as a draft, but it is not switched on, so the old one still applies: ${f.message}` };
+  }
+  const details = [
+    { label: "Secret", value: path || id },
+    { label: "Who can use it", value: workloads.length ? workloads.join(", ") : "Nobody (locked)" },
+    { label: "Lease length", value: seconds >= 3600 ? `${seconds / 3600} h` : `${Math.round(seconds / 60)} min` },
+  ];
+  return {
+    status: "done",
+    message: workloads.length
+      ? "The new rule is on. Only the listed workloads can ask for a lease from now on; the old rule is kept in the history."
+      : "The new rule is on and the secret is locked: the vault refuses every request until a workload is added.",
+    details,
+  };
+}
+
+// ── Store a value ────────────────────────────────────────────────────────────
+
+/** Store (or replace) a secret's value by hand. Sent once, never echoed back. */
+export async function storeValueAction(_prev: AuthzResult, fd: FormData): Promise<AuthzResult> {
+  const identity = await requireIdentity();
+  if (!identity) return EXPIRED;
+  const id = text(fd, "secret_policy_id");
+  const value = String(fd.get("value") ?? "");
+  if (!id) return { status: "refused", message: "No secret was named." };
+  if (!value.trim()) return { status: "refused", message: "Type the value to store." };
+  const stored = await putSecretMaterial({
+    secretPolicyId: id,
+    materialBase64: Buffer.from(value, "utf-8").toString("base64"),
+    principalId: identity.principalId,
+    callerTenantId: identity.tenantId,
+  });
+  if (!stored.ok) return fail(stored.error, "store secret values");
+  return {
+    status: "done",
+    message: "The value is stored encrypted in the vault. Workloads on the allow list get it through a short lease; it is never shown on this page.",
+    details: [{ label: "Secret", value: stored.data.secret_path }],
   };
 }
 

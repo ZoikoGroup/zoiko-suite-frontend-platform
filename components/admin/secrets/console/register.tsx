@@ -14,6 +14,8 @@ import { ClickRow, RowMenu, RowsPerPage } from "@/components/admin/delegations/c
 import { CHIP, INK, LINK, MUTED } from "@/components/admin/delegations/console/palette";
 import { SECRET_CLASSES } from "@/lib/api/secret-vault";
 import {
+  AUDIT_EVENTS,
+  AUDIT_PERIODS,
   BASE,
   ENVIRONMENTS,
   SCOPE_LABEL,
@@ -26,6 +28,8 @@ import {
   href,
   isLive,
   typeLabel,
+  periodOf,
+  type AuditRow,
   type Query,
   type Request,
   type Secret,
@@ -80,7 +84,7 @@ export function RegisterTabs({ query, tab, counts }: { query: Query; tab: TabKey
 
 export function Toolbar({ query, tab }: { query: Query; tab: TabKey }) {
   const keep = (omit: string[]) =>
-    Object.entries({ tab: tab === "all" ? undefined : tab, q: query.q, env: query.env, type: query.type, scope: query.scope, outcome: query.outcome, rows: query.rows }).filter(
+    Object.entries({ tab: tab === "all" ? undefined : tab, q: query.q, env: query.env, type: query.type, scope: query.scope, outcome: query.outcome, ev: query.ev, days: query.days, rows: query.rows }).filter(
       ([k, v]) => v && !omit.includes(k),
     ) as [string, string][];
   const extra = filterCount(query);
@@ -98,16 +102,29 @@ export function Toolbar({ query, tab }: { query: Query; tab: TabKey }) {
           name="q"
           defaultValue={query.q ?? ""}
           aria-label="Search the register"
-          placeholder={tab === "requests" ? "Search secret path, who asked or reason…" : "Search path, reference, type, owner or workload…"}
+          placeholder={
+            tab === "requests"
+              ? "Search secret path, who asked, lease ID or reason…"
+              : tab === "audit"
+                ? "Search secret path, who, lease ID or what happened…"
+                : "Search path, reference, type, owner or workload…"
+          }
           data-testid="sv-search"
           className="h-[44px] w-full rounded-[8px] border border-[#e3e8ef] bg-white pl-[38px] pr-3 text-[12.5px] text-[#0d1f3c] outline-none placeholder:text-[#8a93a0] focus:border-[#1b4b7a] focus:ring-2 focus:ring-[#1b4b7a]/15 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
         />
       </Form>
-      <Form action={BASE} scroll={false} key={`${tab}|${query.env}|${query.type}|${query.scope}|${query.outcome}`} className="flex flex-wrap items-center gap-[10px]">
-        {keep(["env", "type", "scope", "outcome"]).map(([k, v]) => (
+      <Form action={BASE} scroll={false} key={`${tab}|${query.env}|${query.type}|${query.scope}|${query.outcome}|${query.ev}|${query.days}`} className="flex flex-wrap items-center gap-[10px]">
+        {keep(tab === "audit" ? ["env", "type", "ev", "days"] : ["env", "type", "scope", "outcome"]).map(([k, v]) => (
           <input key={k} type="hidden" name={k} value={v} />
         ))}
-        <FilterSelect name="env" aria-label="Environment" defaultValue={query.env ?? ""} options={envs} className="w-[150px]" selectClassName={select} />
+        {tab === "audit" ? (
+          <>
+            <FilterSelect name="ev" aria-label="What happened" defaultValue={query.ev ?? ""} options={[["", "All events"], ...AUDIT_EVENTS.map((e) => [e.key, e.label] as [string, string])]} className="w-[170px]" selectClassName={select} data-testid="sv-audit-event" />
+            <FilterSelect name="days" aria-label="Period" defaultValue={String(periodOf(query))} options={AUDIT_PERIODS.map((d) => [String(d), `Last ${d} days`] as [string, string])} className="w-[140px]" selectClassName={select} data-testid="sv-audit-period" />
+          </>
+        ) : (
+          <FilterSelect name="env" aria-label="Environment" defaultValue={query.env ?? ""} options={envs} className="w-[150px]" selectClassName={select} />
+        )}
         <FilterSelect name="type" aria-label="Secret type" defaultValue={query.type ?? ""} options={types} className="w-[150px]" selectClassName={select} />
         <details className="relative">
           <summary
@@ -118,7 +135,12 @@ export function Toolbar({ query, tab }: { query: Query; tab: TabKey }) {
             {extra > 0 && <span className="rounded-full bg-[#1b4b7a] px-[6px] text-[10px] font-semibold leading-[16px] text-white">{extra}</span>}
           </summary>
           <div className="absolute right-0 top-[calc(100%+6px)] z-40 w-[260px] space-y-3 rounded-xl border border-slate-200 bg-white p-3 text-[12px] shadow-xl dark:border-slate-700 dark:bg-slate-900">
-            {tab === "requests" ? (
+            {tab === "audit" ? (
+              <label className="block">
+                <span className="mb-1 block font-medium text-slate-700 dark:text-slate-200">Environment</span>
+                <FilterSelect name="env" defaultValue={query.env ?? ""} options={envs} className="w-full" selectClassName="h-[32px] text-[12px] font-normal" />
+              </label>
+            ) : tab === "requests" ? (
               <label className="block">
                 <span className="mb-1 block font-medium text-slate-700 dark:text-slate-200">Outcome</span>
                 <FilterSelect name="outcome" defaultValue={query.outcome ?? ""} options={[["", "Granted and refused"], ["granted", "Granted"], ["refused", "Refused"]]} className="w-full" selectClassName="h-[32px] text-[12px] font-normal" />
@@ -292,6 +314,61 @@ export function RequestTable({ rows, query, selected, now, empty }: { rows: Requ
               </ClickRow>
             ) : (
               <tr key={r.key} data-testid="sv-request" className="h-[54px] border-b border-[#edf0f4] dark:border-slate-800">
+                {cells}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {rows.length === 0 && empty}
+    </div>
+  );
+}
+
+// ── audit log ────────────────────────────────────────────────────────────────
+
+export function AuditTable({ rows, query, selected, empty }: { rows: AuditRow[]; query: Query; selected?: string; empty: ReactNode }) {
+  return (
+    <div className="min-h-0 overflow-x-auto px-[14px]">
+      <table className="w-full min-w-[1000px] table-fixed border-collapse">
+        <Head cols={["When", "What happened", "Secret", "Who", "Lease", "Detail"]} widths={[13, 12, 27, 17, 11, 20]} min={1000} />
+        <tbody>
+          {rows.map((r) => {
+            const open = r.secretId ? href(query, { id: r.secretId, pane: "audit" }) : null;
+            const cells = (
+              <>
+                <td className={cn(TD, "whitespace-nowrap pl-[10px] text-[#2b3445] dark:text-slate-200")}>{fmtTime(r.at)}</td>
+                <td className={TD}>
+                  <Chip tone={r.tone}>{r.label}</Chip>
+                </td>
+                <td className={TD}>
+                  <span className={cn("flex items-center gap-[6px] truncate text-[12.5px] font-semibold", open ? "text-[#1b4b7a] dark:text-blue-300" : INK)} title={r.path}>
+                    <KeyRound className="h-[13px] w-[13px] shrink-0 opacity-70" aria-hidden />
+                    <span className="truncate">{r.path}</span>
+                  </span>
+                  <span className={cn("block truncate text-[11px]", MUTED)}>
+                    {/* A "Requested" entry is written before the vault knows the secret's type. */}
+                    {[r.cls ? typeLabel(r.cls) : null, envLabel(envOf(r.path))].filter(Boolean).join(" · ")}
+                  </span>
+                </td>
+                <td className={TD} title={r.actor ? `${r.who} (done by ${r.actor})` : r.who}>
+                  <span className="block truncate text-[#2b3445] dark:text-slate-200">{principalLabel(r.who)}</span>
+                  {r.actor && <span className={cn("block truncate text-[11px]", MUTED)}>by {principalLabel(r.actor)}</span>}
+                </td>
+                <td className={cn(TD, "truncate font-mono text-[11px]", MUTED)} title={r.leaseId ?? undefined}>
+                  {r.leaseId ? `${r.leaseId.slice(0, 8)}…` : "—"}
+                </td>
+                <td className={cn(TD, "truncate", MUTED)} title={r.detail}>
+                  {r.detail || "—"}
+                </td>
+              </>
+            );
+            return open ? (
+              <ClickRow key={r.key} href={open} selected={r.secretId === selected} testId="sv-audit-row" className="h-[54px]">
+                {cells}
+              </ClickRow>
+            ) : (
+              <tr key={r.key} data-testid="sv-audit-row" className="h-[54px] border-b border-[#edf0f4] dark:border-slate-800">
                 {cells}
               </tr>
             );

@@ -18,7 +18,7 @@
 //
 // Values are never part of any of this: the service does not return them.
 
-import type { ApplicableSecretPolicyVersion, SecretAuditEntry, SecretLease, SharedSecretException } from "@/lib/api/secret-vault";
+import type { ApplicableSecretPolicyVersion, SecretAuditEntry, SecretLease, SecretPolicyVersion, SharedSecretException } from "@/lib/api/secret-vault";
 
 export const BASE = "/admin/secrets";
 export const DAY = 86_400_000;
@@ -61,7 +61,7 @@ export const typeLabel = (cls: string) =>
 
 // ── URL state ────────────────────────────────────────────────────────────────
 
-export type Query = Partial<Record<"tab" | "q" | "env" | "type" | "scope" | "outcome" | "page" | "rows" | "id" | "pane", string>>;
+export type Query = Partial<Record<"tab" | "q" | "env" | "type" | "scope" | "outcome" | "ev" | "days" | "page" | "rows" | "id" | "pane", string>>;
 
 export const TABS = [
   { key: "all", label: "All secrets" },
@@ -70,6 +70,7 @@ export const TABS = [
   { key: "locked", label: "Locked" },
   { key: "healthy", label: "Healthy" },
   { key: "requests", label: "Access requests" },
+  { key: "audit", label: "Audit log" },
 ] as const;
 export type TabKey = (typeof TABS)[number]["key"];
 
@@ -115,14 +116,41 @@ export function href(q: Query, patch: Query = {}): string {
   return s ? `${BASE}?${s}` : BASE;
 }
 
-/** Filters beyond the tab (search, environment, type, scope, outcome). */
+/** Filters beyond the tab (search, environment, type, scope, outcome, event, period). */
 export function isFiltered(q: Query): boolean {
-  return !!(q.q || q.env || q.type || q.scope || q.outcome);
+  return !!(q.q || q.env || q.type || q.scope || q.outcome || q.ev || (q.days && periodOf(q) !== WINDOW_DAYS));
 }
 
 /** Filters set inside the "Filters" popover, for its badge. */
 export function filterCount(q: Query): number {
-  return [q.scope, q.outcome].filter(Boolean).length;
+  return [q.scope, q.outcome, q.ev].filter(Boolean).length;
+}
+
+// ── the audit log tab ────────────────────────────────────────────────────────
+
+/** The periods the audit log tab offers, in days. 30 is the page's own window. */
+export const AUDIT_PERIODS = [7, 30, 90] as const;
+export type AuditPeriod = (typeof AUDIT_PERIODS)[number];
+
+export function periodOf(q: Query): AuditPeriod {
+  const n = Number(q.days);
+  return (AUDIT_PERIODS as readonly number[]).includes(n) ? (n as AuditPeriod) : 30;
+}
+
+/** Every event the vault writes to its access audit log, in plain words. */
+export const AUDIT_EVENTS: { key: string; label: string; tone: "blue" | "green" | "amber" | "red" | "slate" }[] = [
+  { key: "REQUESTED", label: "Requested", tone: "slate" },
+  { key: "GRANTED", label: "Granted", tone: "green" },
+  { key: "DENIED", label: "Refused", tone: "red" },
+  { key: "REVOKED", label: "Lease ended", tone: "amber" },
+  { key: "ROTATED", label: "Rotated", tone: "blue" },
+  { key: "EMERGENCY_RETRIEVAL", label: "Emergency retrieval", tone: "red" },
+  { key: "USED", label: "Used", tone: "slate" },
+  { key: "SIGNED", label: "Signed", tone: "slate" },
+];
+
+export function eventLabel(type: string): string {
+  return AUDIT_EVENTS.find((e) => e.key === type)?.label ?? type.toLowerCase().replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 }
 
 // ── environment, read from the path ──────────────────────────────────────────
@@ -193,6 +221,35 @@ export type Secret = {
   /** Days from now to nextDue (negative when overdue). */
   daysToDue: number;
   liveLeases: SecretLease[];
+  /** The newest leases on this path that have ended (expired or ended early), at most RECENT_LEASES. */
+  recentLeases: SecretLease[];
+  /** The current rule's scope, so a changed rule lands in the same one. */
+  tenantId: string | null;
+  legalEntityId: string | null;
+  /** The vault's automatic rotation interval on the current rule, in seconds; null when none. */
+  rotationSeconds: number | null;
+};
+
+/** How many ended leases the details card lists. */
+export const RECENT_LEASES = 5;
+
+/** One audit log entry as the "Audit log" tab lists it. */
+export type AuditRow = {
+  key: string;
+  at: string;
+  type: string;
+  label: string;
+  tone: "blue" | "green" | "amber" | "red" | "slate";
+  path: string;
+  cls: string;
+  /** Whose access the entry is about. */
+  who: string;
+  /** Who did it, when that is someone else (an operator ending a lease); null on old rows. */
+  actor: string | null;
+  leaseId: string | null;
+  detail: string;
+  /** The secret the entry is about, when it is in the register. */
+  secretId: string | null;
 };
 
 export type Request = {
@@ -211,6 +268,8 @@ export type Request = {
 export type Model = {
   secrets: Secret[];
   requests: Request[];
+  /** Every audit entry of the page's window (WINDOW_DAYS), newest first. */
+  events: AuditRow[];
   byId: Map<string, Secret>;
   byPath: Map<string, Secret>;
 };
@@ -307,6 +366,13 @@ export function buildModel(input: Input): Model {
       status: workloads.length === 0 ? "locked" : rot.status,
       daysToDue: Math.floor((rot.due - now) / DAY),
       liveLeases: leases.filter((l) => l.secret_path === v.secret_path && isLive(l, now)),
+      recentLeases: leases
+        .filter((l) => l.secret_path === v.secret_path && !isLive(l, now))
+        .sort((a, b) => Date.parse(b.granted_at) - Date.parse(a.granted_at))
+        .slice(0, RECENT_LEASES),
+      tenantId: v.tenant_id,
+      legalEntityId: v.legal_entity_id,
+      rotationSeconds: scheduled ? (v.rotation_interval_seconds as number) : null,
     });
   }
   // Most urgent first: overdue (oldest first), due soon, then the rest by path.
@@ -330,14 +396,37 @@ export function buildModel(input: Input): Model {
     }))
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 
-  return { secrets, requests, byId: new Map(secrets.map((s) => [s.id, s])), byPath };
+  return { secrets, requests, events: toAuditRows(input.audit ?? [], byPath), byId: new Map(secrets.map((s) => [s.id, s])), byPath };
+}
+
+/** Audit entries as audit log rows, newest first. */
+export function toAuditRows(entries: SecretAuditEntry[], byPath: Map<string, Secret>): AuditRow[] {
+  return entries
+    .map((e) => {
+      const ev = AUDIT_EVENTS.find((x) => x.key === e.event_type);
+      return {
+        key: e.audit_log_id,
+        at: e.recorded_at,
+        type: e.event_type,
+        label: eventLabel(e.event_type),
+        tone: ev?.tone ?? ("slate" as const),
+        path: e.secret_path,
+        cls: e.secret_class,
+        who: e.requested_by_principal_id,
+        actor: e.acted_by_principal_id && e.acted_by_principal_id !== e.requested_by_principal_id ? e.acted_by_principal_id : null,
+        leaseId: e.lease_id,
+        detail: e.outcome_detail,
+        secretId: byPath.get(e.secret_path)?.id ?? null,
+      };
+    })
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }
 
 // ── register views ───────────────────────────────────────────────────────────
 
 export function tabCounts(m: Model): Record<TabKey, number> {
   const c = (s: Status) => m.secrets.filter((x) => x.status === s).length;
-  return { all: m.secrets.length, overdue: c("overdue"), due: c("due"), locked: c("locked"), healthy: c("healthy"), requests: m.requests.length };
+  return { all: m.secrets.length, overdue: c("overdue"), due: c("due"), locked: c("locked"), healthy: c("healthy"), requests: m.requests.length, audit: m.events.length };
 }
 
 const has = (hay: (string | null | undefined)[], needle: string) => hay.some((h) => h?.toLowerCase().includes(needle));
@@ -348,7 +437,7 @@ export function secretRows(m: Model, q: Query, names: (id: string) => string = (
   const needle = q.q?.trim().toLowerCase() ?? "";
   return m.secrets.filter(
     (s) =>
-      (tab === "all" || tab === "requests" || s.status === tab) &&
+      (tab === "all" || tab === "requests" || tab === "audit" || s.status === tab) &&
       (!q.env || (q.env === "none" ? s.env === null : s.env === q.env)) &&
       (!q.type || s.cls === q.type) &&
       (!q.scope || s.scope === q.scope) &&
@@ -364,9 +453,65 @@ export function requestRows(m: Model, q: Query, names: (id: string) => string = 
       (!q.outcome || r.outcome === q.outcome) &&
       (!q.env || (q.env === "none" ? env === null : env === q.env)) &&
       (!q.type || r.cls === q.type) &&
-      (!needle || has([r.path, r.who, names(r.who), r.detail, typeLabel(r.cls)], needle))
+      (!needle || has([r.path, r.who, names(r.who), r.detail, typeLabel(r.cls), r.lease?.lease_id], needle))
     );
   });
+}
+
+/** Audit log rows of the chosen event and period, filtered. `now` bounds the period. */
+export function auditRows(rows: AuditRow[], q: Query, now: number, names: (id: string) => string = (id) => id): AuditRow[] {
+  const needle = q.q?.trim().toLowerCase() ?? "";
+  const since = now - periodOf(q) * DAY;
+  return rows.filter((r) => {
+    const env = envOf(r.path);
+    return (
+      Date.parse(r.at) >= since &&
+      (!q.ev || r.type === q.ev) &&
+      (!q.env || (q.env === "none" ? env === null : env === q.env)) &&
+      (!q.type || r.cls === q.type) &&
+      (!needle || has([r.path, r.who, names(r.who), r.actor, r.actor ? names(r.actor) : null, r.leaseId, r.detail, r.label, typeLabel(r.cls)], needle))
+    );
+  });
+}
+
+// ── rule history ─────────────────────────────────────────────────────────────
+
+export type VersionRow = {
+  id: string;
+  status: "Active" | "Replaced" | "Draft" | "Retired";
+  tone: Tone;
+  /** When it took effect (created_at for a draft). */
+  at: string;
+  by: string;
+  workloads: string[];
+  leaseSeconds: number;
+  scope: Scope;
+};
+
+const VERSION_STATUS: Record<string, [VersionRow["status"], Tone]> = {
+  ACTIVE: ["Active", "green"],
+  SUPERSEDED: ["Replaced", "slate"],
+  DRAFT: ["Draft", "amber"],
+  RETIRED: ["Retired", "slate"],
+};
+
+/** Every version of one secret's access rule, newest first, in plain words. */
+export function versionRows(versions: SecretPolicyVersion[]): VersionRow[] {
+  return [...versions]
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+    .map((v) => {
+      const [status, tone] = VERSION_STATUS[v.version_status] ?? (["Retired", "slate"] as [VersionRow["status"], Tone]);
+      return {
+        id: v.secret_policy_version_id,
+        status,
+        tone,
+        at: v.version_status === "DRAFT" ? v.created_at : v.effective_from,
+        by: v.created_by_principal_id,
+        workloads: workloadsOf(v.allowed_workload_ids),
+        leaseSeconds: v.max_lease_duration_seconds,
+        scope: v.legal_entity_id ? "entity" : v.tenant_id ? "tenant" : "global",
+      };
+    });
 }
 
 // ── KPIs and charts ──────────────────────────────────────────────────────────
@@ -553,7 +698,7 @@ export function pathwayOf(s: Secret): { steps: Step[]; callout: { tone: "amber" 
       text: `${s.path} passed its ${s.targetDays}-day rotation target on ${fmt(s.nextDue)}. Rotating replaces the value and ends ${live === 1 ? "its 1 live lease" : `its ${live} live leases`}.`,
     };
   else if (s.status === "locked")
-    callout = { tone: "amber", lead: "Locked:", text: "no workload is on this secret's allow list, so the vault refuses every request for it. Add a workload in Access policies to unlock it." };
+    callout = { tone: "amber", lead: "Locked:", text: "no workload is on this secret's allow list, so the vault refuses every request for it. Add a workload with “Change who can use it” on the Access tab to unlock it." };
   else if (s.status === "due")
     callout = { tone: "amber", lead: "Rotation due soon:", text: `${s.path} reaches its ${s.targetDays}-day rotation target on ${fmt(s.nextDue)}.` };
   else callout = { tone: "green", lead: "All checks pass:", text: `only listed workloads get short leases, and the next rotation is due ${fmt(s.nextDue)}.` };

@@ -9,37 +9,45 @@
 // lib/secret-vault-console.ts, so every figure is counted from rows its link
 // opens; a read that failed is named under "Partial data" and its figures show
 // "—". State is in the URL (?tab, ?q, ?env, ?type, ?scope, ?outcome, ?page,
-// ?rows, ?id, ?pane). Changes go through short dialogs; the vault decides.
-// Every other vault tool is on /admin/secrets/tools ("Access policies").
+// ?rows, ?id, ?pane, ?ev, ?days). Changes go through short dialogs; the vault
+// decides. Every vault tool is on this page: the old "Access policies" page
+// (/admin/secrets/tools) now redirects here. Its unique tools live in the
+// details card (Store a value; Change who can use it, rule history and ended
+// leases on Access) and in the "Audit log" register tab.
 
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
-import { ChevronRight, CircleAlert, Download, Lock, RefreshCcw, ShieldCheck, Timer } from "lucide-react";
+import { ChevronRight, CircleAlert, Download, Lock, RefreshCcw, Timer } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { currentSession } from "@/lib/authz-inbox";
 import {
   PAGE_SIZES,
+  auditRows,
   chartOf,
   href,
   isFiltered,
   kpisOf,
   pageOf,
   paneOf,
+  periodOf,
   postureOf,
   requestRows,
   secretRows,
   sizeOf,
   tabCounts,
   tabOf,
+  toAuditRows,
+  versionRows,
+  WINDOW_DAYS,
   type Query,
 } from "@/lib/secret-vault-console";
 import { principalLabel } from "@/lib/directory";
-import { loadVault } from "@/components/admin/secrets/console/data";
+import { loadAuditPeriod, loadRuleHistory, loadVault } from "@/components/admin/secrets/console/data";
 import { VaultKpis } from "@/components/admin/secrets/console/kpis";
 import { EventsPanel, PathwayPanel, PosturePanel } from "@/components/admin/secrets/console/panels";
-import { Pager, RegisterTabs, RequestTable, SecretTable, Toolbar, type PagerModel } from "@/components/admin/secrets/console/register";
+import { AuditTable, Pager, RegisterTabs, RequestTable, SecretTable, Toolbar, type PagerModel } from "@/components/admin/secrets/console/register";
 import { DetailCard } from "@/components/admin/secrets/console/drawer";
 import { RegisterSecretButton } from "@/components/admin/secrets/console/actions-client";
 import { pageList } from "@/components/admin/delegations/console/register";
@@ -79,16 +87,27 @@ export default async function SecretVaultPage({ searchParams }: { searchParams: 
   const counts = tabCounts(model);
   const names = principalLabel;
 
-  const secrets = tab === "requests" ? [] : secretRows(model, query, names);
+  // The Audit log tab: the page's own 30 days, or a longer period read only when asked for.
+  const period = periodOf(query);
+  const longer = tab === "audit" && period > WINDOW_DAYS ? await loadAuditPeriod(identity, period) : null;
+  const auditSource = longer ? (longer.rows ? toAuditRows(longer.rows, model.byPath) : null) : input.audit ? model.events : null;
+  const events = tab === "audit" && auditSource ? auditRows(auditSource, query, input.now, names) : [];
+
+  const secrets = tab === "requests" || tab === "audit" ? [] : secretRows(model, query, names);
   const requests = tab === "requests" ? requestRows(model, query, names) : [];
-  const total = tab === "requests" ? requests.length : secrets.length;
+  const total = tab === "requests" ? requests.length : tab === "audit" ? events.length : secrets.length;
   const size = sizeOf(query);
   const pages = Math.max(1, Math.ceil(total / size));
   const page = Math.min(pageOf(query), pages);
   const from = (page - 1) * size;
 
   // The open secret: ?id=<policy id>; else the first row of the view; ?id=none closes it.
-  const firstId = tab === "requests" ? (requests.slice(from).find((r) => r.secretId)?.secretId ?? undefined) : secrets[from]?.id;
+  const firstId =
+    tab === "requests"
+      ? (requests.slice(from).find((r) => r.secretId)?.secretId ?? undefined)
+      : tab === "audit"
+        ? (events.slice(from).find((r) => r.secretId)?.secretId ?? undefined)
+        : secrets[from]?.id;
   const picked = query.id === "none" ? null : (model.byId.get(query.id ?? firstId ?? "") ?? null);
   const pane = paneOf(query);
   const closeHref = href(query, { id: "none", pane: undefined });
@@ -104,7 +123,7 @@ export default async function SecretVaultPage({ searchParams }: { searchParams: 
           from: from + 1,
           to: Math.min(total, from + size),
           total,
-          noun: tab === "requests" ? "requests" : "secrets",
+          noun: tab === "requests" ? "requests" : tab === "audit" ? "events" : "secrets",
           page,
           pages: pageList(page, pages).map((n) => (n === "gap" ? { n } : { n, href: at(n) })),
           prevHref: page > 1 ? at(page - 1) : null,
@@ -120,8 +139,9 @@ export default async function SecretVaultPage({ searchParams }: { searchParams: 
     </div>
   );
   let empty: ReactNode;
-  if (input.versions === null && tab !== "requests") empty = emptyBox("The vault could not be read, so there is nothing to list. The reason is under “Partial data” above.");
+  if (input.versions === null && tab !== "requests" && tab !== "audit") empty = emptyBox("The vault could not be read, so there is nothing to list. The reason is under “Partial data” above.");
   else if (tab === "requests" && input.audit === null) empty = emptyBox("The access audit log could not be read, so requests cannot be listed.");
+  else if (tab === "audit" && auditSource === null) empty = emptyBox(longer?.problem ?? "The access audit log could not be read. The reason is under “Partial data” above.");
   else if (isFiltered(query))
     empty = emptyBox(
       <>
@@ -132,6 +152,7 @@ export default async function SecretVaultPage({ searchParams }: { searchParams: 
       </>,
     );
   else if (tab === "requests") empty = emptyBox("No access request in the last 30 days.");
+  else if (tab === "audit") empty = emptyBox(`Nothing was recorded in the last ${period} days.`);
   else if (tab === "all") empty = emptyBox("No secret has a switched-on access rule yet. Add one with “Register secret”.");
   else if (tab === "overdue") empty = emptyBox("Nothing is past its rotation target.");
   else if (tab === "due") empty = emptyBox("Nothing reaches its rotation target in the next 14 days.");
@@ -141,9 +162,17 @@ export default async function SecretVaultPage({ searchParams }: { searchParams: 
   const view =
     tab === "requests" ? (
       <RequestTable rows={requests.slice(from, from + size)} query={query} selected={picked?.id} now={input.now} empty={empty} />
+    ) : tab === "audit" ? (
+      <AuditTable rows={events.slice(from, from + size)} query={query} selected={picked?.id} empty={empty} />
     ) : (
       <SecretTable rows={secrets.slice(from, from + size)} query={query} selected={picked?.id} empty={empty} />
     );
+
+  // Rule history: one read, only while the Access pane of an open secret is shown.
+  const history =
+    picked && pane === "access"
+      ? await loadRuleHistory(identity, picked.id).then((h) => ({ rows: h.versions ? versionRows(h.versions) : null, problem: h.problem }))
+      : undefined;
 
   const drawer = picked ? (
     <DetailCard
@@ -157,6 +186,7 @@ export default async function SecretVaultPage({ searchParams }: { searchParams: 
       now={input.now}
       keys={{ access: crypto.randomUUID(), rotate: crypto.randomUUID() }}
       me={identity.principalId}
+      history={history}
     />
   ) : null;
 
@@ -202,14 +232,6 @@ export default async function SecretVaultPage({ searchParams }: { searchParams: 
           <p className={cn("mt-[6px] text-[14px] leading-[20px]", MUTED)}>Keep credentials, keys and service secrets safe: only named workloads get short-lived access, and every secret is rotated on time.</p>
         </div>
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-[12px] @min-[64rem]:mt-[8px] @min-[64rem]:shrink-0">
-          <Link
-            href="/admin/secrets/tools"
-            title="Every vault tool: rules per type, rule versions, storing values, leases, the full audit log."
-            className={cn("inline-flex h-[44px] items-center justify-center gap-[8px] rounded-[8px] px-[16px] text-[13px] font-semibold", OUTLINE)}
-            data-testid="sv-policies"
-          >
-            <ShieldCheck className="h-[15px] w-[15px]" aria-hidden /> Access policies
-          </Link>
           <a
             href="/admin/secrets/export"
             title="Download the last 30 days of the access audit log as CSV. It holds no secret values."

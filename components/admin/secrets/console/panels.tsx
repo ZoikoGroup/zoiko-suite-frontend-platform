@@ -43,7 +43,7 @@ export function EventsPanel({ days }: { days: ChartDay[] | null }) {
       title="Rotation events & refused requests"
       sub="Rotations completed versus access requests the vault refused, per day."
       meta={
-        <Link href="/admin/secrets/tools#audit" className={META}>
+        <Link href={href({}, { tab: "audit" })} scroll={false} className={META} data-testid="sv-events-audit-link">
           {CHART_DAYS} days · UTC <ArrowUpRight className="h-[11px] w-[11px]" aria-hidden />
         </Link>
       }
@@ -117,8 +117,8 @@ export function PosturePanel({ rows }: { rows: PostureRow[] }) {
       title="Zero-trust secrets posture"
       sub="Keep values out of sight and give access only to named workloads."
       meta={
-        <Link href="/admin/secrets/tools" className={META}>
-          Access policies <ArrowUpRight className="h-[11px] w-[11px]" aria-hidden />
+        <Link href={href({}, { tab: "locked" })} scroll={false} className={META} data-testid="sv-posture-locked-link">
+          Locked secrets <ArrowUpRight className="h-[11px] w-[11px]" aria-hidden />
         </Link>
       }
     >

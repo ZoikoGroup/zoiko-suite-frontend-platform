@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { SECRET_CLASSES, type ApplicableSecretPolicyVersion, type SecretAuditEntry, type SecretLease, type SharedSecretException } from "@/lib/api/secret-vault";
+import { SECRET_CLASSES, type ApplicableSecretPolicyVersion, type SecretAuditEntry, type SecretLease, type SecretPolicyVersion, type SharedSecretException } from "@/lib/api/secret-vault";
 import {
   DAY,
   auditCsv,
+  auditRows,
   buildModel,
   chartOf,
   dayEnds,
@@ -11,11 +12,13 @@ import {
   kpisOf,
   openException,
   pathwayOf,
+  periodOf,
   postureOf,
   refOf,
   requestRows,
   secretRows,
   tabCounts,
+  versionRows,
   type Input,
 } from "./secret-vault-console";
 
@@ -245,7 +248,7 @@ describe("register views", () => {
 
   it("counts each tab from the same rows the tab lists", () => {
     const counts = tabCounts(m);
-    expect(counts).toEqual({ all: 3, overdue: 1, due: 0, locked: 1, healthy: 1, requests: 2 });
+    expect(counts).toEqual({ all: 3, overdue: 1, due: 0, locked: 1, healthy: 1, requests: 2, audit: 3 });
     expect(secretRows(m, { tab: "overdue" })).toHaveLength(counts.overdue);
     expect(secretRows(m, { tab: "locked" })).toHaveLength(counts.locked);
   });
@@ -362,5 +365,95 @@ describe("audit report", () => {
     const [head, row] = csv.trim().split("\n");
     expect(head.split(",")[0]).toBe("recorded_at");
     expect(row).toContain(`"'=HYPERLINK(""x""), denied"`);
+  });
+});
+
+describe("moved from the tools page", () => {
+  const leaseA = lease("payments/prod/api", { lease_id: "lease-find-me", status: "REVOKED", granted_at: iso(-2), revoked_at: iso(-2) });
+  const m = buildModel(
+    input({
+      versions: [
+        version("payments/prod/api", "INTEGRATION_TOKEN", { rotation_interval_seconds: 30 * 86_400, next_rotation_at: iso(20) }),
+        version("legal/prod/key", "PRIVATE_KEY", { tenant_id: null }),
+        version("hr/prod/entity-key", "PRIVATE_KEY", { legal_entity_id: "ent-1" }),
+      ],
+      leases: [
+        leaseA,
+        ...[3, 4, 5, 6, 7, 8].map((d) => lease("payments/prod/api", { status: "EXPIRED", granted_at: iso(-d), expires_at: iso(-d) })),
+        lease("payments/prod/api"),
+      ],
+      audit: [
+        audit("GRANTED", "payments/prod/api", iso(-2), { lease_id: "lease-find-me" }),
+        audit("REVOKED", "payments/prod/api", iso(-2), { lease_id: "lease-find-me", acted_by_principal_id: "ops-admin" }),
+        audit("ROTATED", "legal/prod/key", iso(-10), { secret_class: "PRIVATE_KEY" }),
+        audit("DENIED", "hr/prod/entity-key", iso(-20), { requested_by_principal_id: "intruder-svc", secret_class: "PRIVATE_KEY" }),
+        audit("USED", "payments/prod/api", iso(-1)),
+      ],
+    }),
+  );
+  const pay = m.byPath.get("payments/prod/api")!;
+
+  it("keeps each rule's scope and rotation schedule, for changing who can use it", () => {
+    expect(pay.tenantId).toBe(T);
+    expect(pay.rotationSeconds).toBe(30 * 86_400);
+    expect(m.byPath.get("legal/prod/key")!.tenantId).toBeNull();
+    expect(m.byPath.get("hr/prod/entity-key")!.legalEntityId).toBe("ent-1");
+    expect(m.byPath.get("legal/prod/key")!.rotationSeconds).toBeNull();
+  });
+
+  it("keeps the 5 newest ended leases of a secret, apart from its live ones", () => {
+    expect(pay.liveLeases).toHaveLength(1);
+    expect(pay.recentLeases.map((l) => l.lease_id)).toEqual(["lease-find-me", ...pay.recentLeases.slice(1).map((l) => l.lease_id)]);
+    expect(pay.recentLeases).toHaveLength(5);
+    expect(pay.recentLeases.every((l) => l.status !== "GRANTED")).toBe(true);
+  });
+
+  it("finds a lease by its id in the requests and the audit log", () => {
+    expect(requestRows(m, { q: "lease-find-me" })).toHaveLength(1);
+    expect(auditRows(m.events, { q: "LEASE-FIND-ME" }, NOW).map((r) => r.type)).toEqual(["GRANTED", "REVOKED"]);
+  });
+
+  it("lists every event type in the audit log, newest first, in plain words", () => {
+    expect(m.events.map((e) => e.type)).toEqual(["USED", "GRANTED", "REVOKED", "ROTATED", "DENIED"]);
+    expect(m.events.find((e) => e.type === "DENIED")!.label).toBe("Refused");
+    expect(m.events.find((e) => e.type === "REVOKED")!.label).toBe("Lease ended");
+    expect(m.events[0].secretId).toBe(pay.id);
+  });
+
+  it("filters the audit log by event, period and actor", () => {
+    expect(auditRows(m.events, { ev: "ROTATED" }, NOW)).toHaveLength(1);
+    expect(auditRows(m.events, { days: "7" }, NOW)).toHaveLength(3);
+    expect(auditRows(m.events, { q: "ops-admin" }, NOW).map((r) => r.type)).toEqual(["REVOKED"]);
+    expect(auditRows(m.events, { type: "PRIVATE_KEY", env: "production" }, NOW)).toHaveLength(2);
+  });
+
+  it("reads the period from the URL, 30 days unless 7 or 90 is asked for", () => {
+    expect(periodOf({})).toBe(30);
+    expect(periodOf({ days: "90" })).toBe(90);
+    expect(periodOf({ days: "7" })).toBe(7);
+    expect(periodOf({ days: "365" })).toBe(30);
+  });
+
+  it("counts the audit tab from the rows it lists by default", () => {
+    expect(tabCounts(m).audit).toBe(auditRows(m.events, { tab: "audit" }, NOW).length);
+  });
+
+  it("names each rule version in plain words, newest first", () => {
+    const base = { secret_policy_id: "p", tenant_id: T, legal_entity_id: null, effective_to: null, created_by_principal_id: "ops-admin", max_lease_duration_seconds: 900 };
+    const rows = versionRows([
+      { ...base, secret_policy_version_id: "v1", allowed_workload_ids: [], effective_from: iso(-30), created_at: iso(-30), version_status: "SUPERSEDED" },
+      { ...base, secret_policy_version_id: "v2", allowed_workload_ids: ["a-svc", "b-svc"], effective_from: iso(-1), created_at: iso(-1), version_status: "ACTIVE" },
+      { ...base, secret_policy_version_id: "v0", allowed_workload_ids: ["a-svc"], effective_from: iso(-40), created_at: iso(-40), version_status: "DRAFT" },
+    ] as SecretPolicyVersion[]);
+    expect(rows.map((r) => [r.id, r.status, r.workloads.length])).toEqual([
+      ["v2", "Active", 2],
+      ["v1", "Replaced", 0],
+      ["v0", "Draft", 1],
+    ]);
+  });
+
+  it("tells a locked secret's reader where to unlock it on this page", () => {
+    const locked = buildModel(input({ versions: [version("a/prod/x", "INTEGRATION_TOKEN", { allowed_workload_ids: [] })] })).secrets[0];
+    expect(pathwayOf(locked).callout.text).toContain("Change who can use it");
   });
 });

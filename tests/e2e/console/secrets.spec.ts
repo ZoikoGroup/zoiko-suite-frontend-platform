@@ -1,8 +1,9 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { passCodeStep } from "./totp";
 
-// Secret Vault (/admin/secrets and /admin/secrets/tools), live: every read,
-// figure, tab, filter, link, export and command against the real
+// Secret Vault (/admin/secrets; the old /admin/secrets/tools only redirects
+// here now), live: every read, figure, tab, filter, link, export and command
+// against the real
 // secret-vault-integration-svc. Signs in through the console's own login as
 // admin@ (VAULT_FULL through CONSOLE_DEMO_OPERATOR) and hr.director@ (no vault
 // grant). Writes register SV-E2E secrets only.
@@ -97,9 +98,11 @@ test("admin: the page reads live, with every figure and no partial data", async 
   await expect(page.getByTestId("sv-kpi-health")).toContainText(/ms|ready/i);
   for (const name of ["Secrets register", "Secret details"]) await expect(page.getByLabel(name).first()).toBeVisible();
   expect(await total(page)).toBeGreaterThan(0);
-  // Header links.
-  await expect(page.getByTestId("sv-policies")).toHaveAttribute("href", "/admin/secrets/tools");
+  // Header links: the old "Access policies" page is gone; its tools are on this page.
+  await expect(page.getByTestId("sv-policies")).toHaveCount(0);
   await expect(page.getByTestId("sv-audit-report")).toHaveAttribute("href", "/admin/secrets/export");
+  await expect(page.getByTestId("sv-events-audit-link")).toHaveAttribute("href", "/admin/secrets?tab=audit");
+  await expect(page.getByTestId("sv-posture-locked-link")).toHaveAttribute("href", "/admin/secrets?tab=locked");
 });
 
 test("register secret: path, allow list, lease length and value in one dialog", async ({ page }) => {
@@ -184,7 +187,7 @@ test("request access issues a lease, End lease ends it", async ({ page }) => {
   await closeResult(page);
   await openSecret(page, OPEN, "access");
   await expect(page.getByTestId("sv-drawer")).toContainText("Live leases (0)");
-  await expect(page.getByTestId("sv-drawer")).toContainText(/1 granted, 0 refused/);
+  await expect(page.getByTestId("sv-drawer")).toContainText(/1 granted · 0 refused/);
 });
 
 test("rotate now ends the live lease and is recorded", async ({ page }) => {
@@ -240,7 +243,7 @@ test("a locked secret refuses everyone, and a secret with no value issues nothin
 test("tabs, search, filters, rows per page and pager agree with the counts", async ({ page }) => {
   await signIn(page, "admin");
   await open(page);
-  for (const key of ["all", "overdue", "due", "locked", "healthy", "requests"]) {
+  for (const key of ["all", "overdue", "due", "locked", "healthy", "requests", "audit"]) {
     await open(page, key === "all" ? "" : `?tab=${key}`);
     await expect(page.getByTestId(`sv-tab-${key}`)).toHaveAttribute("aria-current", /page|true/);
     expect(await total(page), `tab ${key}`).toBe(await tabCount(page, key));
@@ -306,77 +309,103 @@ test("audit report: CSV of the last 30 days, no values", async ({ page }) => {
   expect(body).not.toMatch(/ltk:v3:|local-lease:/);
 });
 
-test("access policies (tools): every read and command answers", async ({ page }) => {
+test("moved from the old tools page: change who can use it, rule history, store a value, ended leases", async ({ page }) => {
+  await signIn(page, "admin");
+  // Rule history of a freshly registered secret: one active version.
+  await openSecret(page, NO_VALUE, "access");
+  const card = page.getByTestId("sv-drawer");
+  await expect(page.getByTestId("sv-rule-version")).toHaveCount(1);
+  await expect(page.getByTestId("sv-rule-history")).toContainText("Active");
+
+  // Change who can use it: the dialog starts from the current list.
+  await page.getByTestId("sv-change-access").click();
+  const d = dialog(page);
+  await expect(d.locator("#sv-ch-workloads")).toHaveValue(ADMIN_ID);
+  await d.locator("#sv-ch-workloads").fill(`${ADMIN_ID}\nreporting-svc`);
+  await d.locator("#sv-ch-lease").selectOption("900");
+  await d.getByRole("button", { name: "Save and switch on" }).click();
+  await expect(d).toContainText("The new rule is on");
+  await expect(d).toContainText("15 min");
+  await closeResult(page);
+  await openSecret(page, NO_VALUE, "access");
+  await expect(page.getByTestId("sv-rule-version")).toHaveCount(2);
+  await expect(page.getByTestId("sv-rule-version").first()).toContainText("Active");
+  await expect(page.getByTestId("sv-rule-version").nth(1)).toContainText("Replaced");
+  await expect(card).toContainText("reporting-svc");
+  await page.getByTestId("sv-pane-details").click();
+  await expect(card).toContainText("2 workloads");
+  await expect(card).toContainText("15 min");
+
+  // A secret with no value issued nothing; Store a value fixes that, and the value never comes back.
+  await page.getByTestId("sv-store-value").click();
+  await dialog(page).locator("#sv-st-value").fill(`stored-${VALUE}`);
+  await dialog(page).getByRole("button", { name: "Store value" }).click();
+  await expect(dialog(page)).toContainText("stored encrypted");
+  await expect(dialog(page)).not.toContainText(VALUE);
+  await closeResult(page);
+  await openSecret(page, NO_VALUE, "access");
+  await page.getByTestId("sv-request-access").click();
+  await dialog(page).getByRole("button", { name: "Ask the vault" }).click();
+  await expect(dialog(page)).toContainText("Access granted");
+  await closeResult(page);
+
+  // End it: it moves from live to ended leases, with its id.
+  await openSecret(page, NO_VALUE, "access");
+  await expect(card).toContainText("Live leases (1)");
+  await page.getByTestId("sv-end-lease").click();
+  await dialog(page).getByRole("button", { name: "End lease" }).click();
+  await expect(dialog(page)).toContainText("Lease ended");
+  await closeResult(page);
+  await openSecret(page, NO_VALUE, "access");
+  await expect(card).toContainText("Live leases (0)");
+  const ended = page.getByTestId("sv-ended-leases").locator("li").first();
+  await expect(ended).toContainText("Ended early");
+  const leaseId = (await ended.getAttribute("data-lease-id")) ?? "";
+  expect(leaseId).not.toBe("");
+
+  // Find a lease by its id (the old "Read one lease"), in requests and in the audit log.
+  await open(page, `?tab=requests&q=${leaseId}`);
+  await expect(page.getByTestId("sv-request")).toHaveCount(1);
+  await open(page, `?tab=audit&q=${leaseId}`);
+  await expect(page.getByTestId("sv-audit-row").filter({ hasText: "Lease ended" })).toHaveCount(1);
+  await expect(page.getByTestId("sv-audit-row").filter({ hasText: "Granted" })).toHaveCount(1);
+});
+
+test("audit log tab: every event type, event and period filters, rows open the secret", async ({ page }) => {
+  await signIn(page, "admin");
+  await open(page, `?tab=audit&q=${encodeURIComponent(NO_VALUE)}`);
+  await expect(page.getByTestId("sv-audit-row").first()).toBeVisible();
+  for (const ev of ["Requested", "Granted", "Lease ended"]) {
+    await expect(page.getByTestId("sv-audit-row").filter({ hasText: ev }).first()).toBeVisible();
+  }
+  // Event filter.
+  await page.getByTestId("sv-audit-event").selectOption("REVOKED");
+  await expect(page).toHaveURL(/ev=REVOKED/);
+  const rows = page.getByTestId("sv-audit-row");
+  await expect(rows.first()).toBeVisible();
+  const n = await rows.count();
+  for (let i = 0; i < n; i++) await expect(rows.nth(i)).toContainText("Lease ended");
+  // Period: 90 days holds at least what 30 days holds; 7 days at most.
+  await open(page, "?tab=audit");
+  const d30 = await total(page);
+  expect(d30).toBe(await tabCount(page, "audit"));
+  await page.getByTestId("sv-audit-period").selectOption("90");
+  await expect(page).toHaveURL(/days=90/);
+  expect(await total(page)).toBeGreaterThanOrEqual(d30);
+  await open(page, "?tab=audit&days=7");
+  expect(await total(page)).toBeLessThanOrEqual(d30);
+  // A row opens its secret on the Audit pane.
+  await open(page, `?tab=audit&q=${encodeURIComponent(OPEN)}&id=none`);
+  await page.getByTestId("sv-audit-row").first().click();
+  await expect(page).toHaveURL(/pane=audit/);
+  await expect(page.getByTestId("sv-drawer-path")).toHaveText(OPEN);
+});
+
+test("the old tools page sends you to the Secret Vault page", async ({ page }) => {
   await signIn(page, "admin");
   await page.goto("/admin/secrets/tools?secret_class=INTEGRATION_TOKEN", { waitUntil: "networkidle" });
-  await expect(page.getByTestId("applicable-policies-table")).toContainText(OPEN);
-  await expect(page.getByTestId("lease-table")).toBeVisible();
-  await expect(page.getByTestId("audit-table")).toContainText(OPEN);
-  await expect(page.locator("main")).not.toContainText(/did not accept your sign-in|not granted|authorization_denied/i);
-
-  // Version history of the e2e secret, from its policy id in the register.
-  await open(page, `?q=${encodeURIComponent(OPEN)}&id=none`);
-  await page.getByTestId("sv-row").first().click();
-  await page.waitForURL(/[?&]id=[0-9a-f-]{36}/);
-  const id = new URL(page.url()).searchParams.get("id");
-  expect(id).toBeTruthy();
-  await page.goto(`/admin/secrets/tools?secret_class=INTEGRATION_TOKEN&history_policy_id=${id}`, { waitUntil: "networkidle" });
-  await expect(page.getByTestId("version-history-table")).toContainText("ACTIVE");
-
-  // Broker for yourself, look the lease up, revoke it (If-Match read inside).
-  const broker = page.getByTestId("broker-form");
-  // No "request as somebody else" field: the lease is always for the signed-in user.
-  await expect(broker.locator('[name="requested_by"]')).toHaveCount(0);
-  await expect(broker.getByTestId("broker-for-you")).toContainText("issued to you");
-  await broker.locator('[name="secret_path"]').fill(OPEN);
-  await broker.getByRole("button").last().click();
-  await expect(page.getByTestId("broker-result")).toContainText("Access granted");
-  const leaseId = ((await page.getByTestId("broker-result").innerText()).match(/[0-9a-f]{8}-[0-9a-f-]{27}/) ?? [""])[0];
-  expect(leaseId).not.toBe("");
-  const lookup = page.locator("form").filter({ has: page.locator('[name="lease_id"]') }).first();
-  await lookup.locator('[name="lease_id"]').fill(leaseId);
-  await lookup.getByRole("button").last().click();
-  await expect(page.locator("main")).toContainText("GRANTED");
-  const revoke = page.getByTestId("revoke-lease-form");
-  await revoke.locator('[name="lease_id"]').fill(leaseId);
-  await revoke.getByRole("button").last().click();
-  await expect(page.getByTestId("revoke-lease-result")).toContainText("Lease revoked");
-  await revoke.locator('[name="lease_id"]').fill(leaseId);
-  await revoke.getByRole("button").last().click();
-  await expect(page.getByTestId("revoke-lease-result")).toContainText("already REVOKED");
-
-  // Register → version → activate → material → rotate, the long way.
-  const path = `e2e/test/sv-${STAMP}-tools`;
-  const reg = page.getByTestId("register-policy-form");
-  await reg.locator('[name="secret_path"]').fill(path);
-  await reg.getByRole("button").last().click();
-  await expect(page.getByTestId("register-policy-result")).toBeVisible();
-  const pid = ((await page.getByTestId("register-policy-result").innerText()).match(/[0-9a-f]{8}-[0-9a-f-]{27}/) ?? [""])[0];
-  expect(pid).not.toBe("");
-  const ver = page.getByTestId("create-version-form");
-  await ver.locator('[name="secret_policy_id"]').fill(pid);
-  await ver.locator('[name="allowed_workload_ids"]').fill(ADMIN_ID);
-  await ver.locator('[name="effective_from"]').fill(new Date().toISOString().slice(0, 10));
-  await ver.getByRole("button").last().click();
-  await expect(page.getByTestId("create-version-result")).toBeVisible();
-  const vid = ((await page.getByTestId("create-version-result").innerText()).match(/[0-9a-f]{8}-[0-9a-f-]{27}/g) ?? []).find((x) => x !== pid) ?? "";
-  expect(vid).not.toBe("");
-  const act = page.getByTestId("activate-version-form");
-  await act.locator('[name="secret_policy_id"]').fill(pid);
-  await act.locator('[name="version_id"]').fill(vid);
-  await act.getByRole("button").last().click();
-  await expect(page.getByTestId("activate-version-result")).toContainText("ACTIVE");
-  const mat = page.getByTestId("put-material-form");
-  await mat.locator('[name="secret_policy_id"]').fill(pid);
-  await mat.locator('[name="material"]').fill(`tools-${VALUE}`);
-  await mat.getByRole("button").last().click();
-  await expect(page.getByTestId("put-material-result")).toBeVisible();
-  await expect(page.getByTestId("put-material-result")).not.toContainText(VALUE);
-  const rot = page.getByTestId("rotate-secret-form");
-  await rot.locator('[name="secret_policy_id"]').fill(pid);
-  await rot.getByRole("button").last().click();
-  await expect(page.getByTestId("rotate-secret-result")).toBeVisible();
-  await expect(page.getByTestId("rotate-secret-result")).not.toContainText(/error|could not/i);
+  await expect(page).toHaveURL(/\/admin\/secrets$/);
+  await expect(page.getByTestId("sv-page")).toBeVisible();
 });
 
 test("hr.director (no vault grant): reads refused in plain words, writes refused", async ({ page }) => {

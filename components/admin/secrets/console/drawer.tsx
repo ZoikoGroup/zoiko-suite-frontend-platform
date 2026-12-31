@@ -3,6 +3,9 @@
 // Emergency), the "values are never shown" callout, and two commands: Request
 // access and Rotate now. Everything shown is metadata; the one exception is a
 // governed emergency retrieval, which shows the value once in its own dialog.
+// The tools that used to live on a separate "Access policies" page are here
+// too: Store a value (Details), and on Access: change who can use it, the
+// rule's version history and the leases that have ended.
 
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -10,9 +13,9 @@ import { Check, Diamond, KeyRound, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { principalLabel } from "@/lib/directory";
 import type { SecretAuditEntry } from "@/lib/api/secret-vault";
-import { PANES, SCOPE_LABEL, STATUS_LABEL, STATUS_TONE, WINDOW_DAYS, duration, envLabel, href, openException, type PaneKey, type Query, type Request, type Secret } from "@/lib/secret-vault-console";
+import { PANES, SCOPE_LABEL, STATUS_LABEL, STATUS_TONE, WINDOW_DAYS, duration, envLabel, href, openException, type PaneKey, type Query, type Request, type Secret, type VersionRow } from "@/lib/secret-vault-console";
 import { CARD, CHIP, INK, MUTED } from "@/components/admin/delegations/console/palette";
-import { EmergencyRetrievalButton, EndLeaseButton, OpenExceptionButton, RequestAccessButton, RevokeExceptionButton, RotateButton } from "./actions-client";
+import { ChangeAccessButton, EmergencyRetrievalButton, EndLeaseButton, OpenExceptionButton, RequestAccessButton, RevokeExceptionButton, RotateButton, StoreValueButton } from "./actions-client";
 import { fmtDate, fmtTime } from "./register";
 
 function Fact({ k, children, tone }: { k: string; children: ReactNode; tone?: "red" | "green" }) {
@@ -38,7 +41,66 @@ const EVENT: Record<string, { label: string; tone: keyof typeof CHIP }> = {
   REVOKED: { label: "Ended early", tone: "amber" },
   ROTATED: { label: "Rotated", tone: "blue" },
   EMERGENCY_RETRIEVAL: { label: "Break-glass", tone: "red" },
+  USED: { label: "Used", tone: "slate" },
+  SIGNED: { label: "Signed", tone: "slate" },
 };
+
+const SECTION = cn("text-[11px] font-semibold uppercase tracking-[0.05em]", MUTED);
+
+/** One block of a pane: a small heading, an optional action on its right, then the rows. */
+function Section({ title, action, children, testId }: { title: string; action?: ReactNode; children: ReactNode; testId?: string }) {
+  return (
+    <section className="py-[12px]" data-testid={testId}>
+      <div className="flex min-h-[28px] items-center justify-between gap-2">
+        <h3 className={SECTION}>{title}</h3>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** How many rule versions show before "Show all". */
+const HISTORY_SHOWN = 3;
+
+/** A person's name reads as text; a raw workload or service ID stays in code font. */
+const isRawId = (id: string) => principalLabel(id) === id;
+
+/** The rule's versions, newest first: who could use it, and from when. */
+function RuleHistory({ history }: { history: { rows: VersionRow[] | null; problem: string | null } }) {
+  if (history.rows === null) return <p className={cn("mt-2 text-[12px]", MUTED)}>{history.problem ?? "The rule history could not be read."}</p>;
+  if (!history.rows.length) return <p className={cn("mt-2 text-[12px]", MUTED)}>No version recorded.</p>;
+  const total = history.rows.length;
+  const row = (v: VersionRow, i: number) => (
+    <li key={v.id} className="flex items-start gap-[10px] py-[8px]" data-testid="sv-rule-version">
+      <span className={cn("mt-[1px] inline-flex h-[20px] w-[66px] shrink-0 items-center justify-center rounded-[5px] text-[10.5px] font-semibold", CHIP[v.tone])}>{v.status}</span>
+      <span className="min-w-0 flex-1">
+        <span className={cn("block truncate text-[12px] font-medium", INK)} title={v.workloads.join(", ")}>
+          v{total - i} · {v.workloads.length ? v.workloads.map(principalLabel).join(", ") : "Nobody (locked)"}
+        </span>
+        <span className={cn("block truncate text-[11px]", MUTED)}>
+          {fmtDate(v.at)} · lease {duration(v.leaseSeconds)} · by {principalLabel(v.by)}
+        </span>
+      </span>
+    </li>
+  );
+  return (
+    <div data-testid="sv-rule-history">
+      <ol className="divide-y divide-[#eef1f5] dark:divide-slate-800">{history.rows.slice(0, HISTORY_SHOWN).map(row)}</ol>
+      {total > HISTORY_SHOWN && (
+        <details className="group">
+          <summary className="cursor-pointer list-none py-[6px] text-[12px] font-medium text-[#1b4b7a] hover:underline dark:text-blue-300 [&::-webkit-details-marker]:hidden">
+            <span className="group-open:hidden">Show all {total} versions</span>
+            <span className="hidden group-open:inline">Show fewer</span>
+          </summary>
+          <ol className="divide-y divide-[#eef1f5] border-t border-[#eef1f5] dark:divide-slate-800 dark:border-slate-800">
+            {history.rows.slice(HISTORY_SHOWN).map((v, i) => row(v, i + HISTORY_SHOWN))}
+          </ol>
+        </details>
+      )}
+    </div>
+  );
+}
 
 function EventList({ rows, empty }: { rows: SecretAuditEntry[]; empty: string }) {
   if (!rows.length) return <p className={cn("py-6 text-center text-[12px]", MUTED)}>{empty}</p>;
@@ -75,6 +137,7 @@ export function DetailCard({
   now,
   keys,
   me,
+  history,
 }: {
   s: Secret;
   query: Query;
@@ -90,6 +153,8 @@ export function DetailCard({
   keys: { access: string; rotate: string };
   /** The reader: the person who opened a break-glass window may not use it. */
   me: string;
+  /** The rule's versions; read only while the Access pane is open (undefined otherwise). */
+  history?: { rows: VersionRow[] | null; problem: string | null };
 }) {
   const open = openException(s.exceptions, now);
   const granted = requests?.filter((r) => r.outcome === "granted").length ?? 0;
@@ -167,31 +232,50 @@ export function DetailCard({
               <Check className="mr-1 inline h-[12px] w-[12px]" strokeWidth={3} aria-hidden />
               Every request recorded
             </Fact>
+            <Fact k="Secret value">
+              <span className="inline-flex items-center gap-[8px]">
+                <span className={cn("font-normal", MUTED)}>Hidden</span>
+                <StoreValueButton id={s.id} path={s.path} />
+              </span>
+            </Fact>
           </dl>
         )}
 
         {pane === "access" && (
-          <div className="space-y-4 py-2">
-            <div>
-              <p className={cn("text-[11px] font-semibold uppercase tracking-[0.05em]", MUTED)}>Allowed to ask for a lease</p>
+          <div className="divide-y divide-[#eef1f5] dark:divide-slate-800">
+            <Section
+              title="Allowed to ask for a lease"
+              action={
+                <ChangeAccessButton
+                  s={{ id: s.id, path: s.path, workloads: s.workloads, maxLeaseSeconds: s.maxLeaseSeconds, scope: s.scope, legalEntityId: s.legalEntityId, rotationSeconds: s.rotationSeconds }}
+                />
+              }
+            >
               {s.workloads.length ? (
-                <ul className="mt-2 flex flex-wrap gap-[6px]">
+                <ul className="mt-[6px] flex flex-wrap gap-[6px]">
                   {s.workloads.map((w) => (
-                    <li key={w} title={w} className={cn("max-w-full truncate rounded-[6px] px-[8px] py-[3px] font-mono text-[11px]", CHIP.blue)}>
+                    <li key={w} title={w} className={cn("max-w-full truncate rounded-[6px] px-[8px] py-[3px] text-[11.5px] font-medium", isRawId(w) && "font-mono text-[11px]", CHIP.blue)}>
                       {principalLabel(w)}
                     </li>
                   ))}
                 </ul>
               ) : (
-                <p className={cn("mt-2 text-[12px]", MUTED)}>Nobody. The vault refuses every request for this secret.</p>
+                <p className={cn("mt-[6px] text-[12px]", MUTED)}>Nobody. The vault refuses every request for this secret.</p>
               )}
-            </div>
-            <div>
-              <p className={cn("text-[11px] font-semibold uppercase tracking-[0.05em]", MUTED)}>Live leases ({s.liveLeases.length})</p>
+              <p className={cn("mt-[10px] text-[11.5px]", MUTED)}>
+                {requests === null ? "Requests could not be read." : `Last ${WINDOW_DAYS} days: ${granted} granted · ${refused} refused`}
+                {" · "}
+                <Link href={href({ tab: "requests", q: s.path })} scroll={false} className="font-medium text-[#1b4b7a] hover:underline dark:text-blue-300">
+                  See requests
+                </Link>
+              </p>
+            </Section>
+
+            <Section title={`Live leases (${s.liveLeases.length})`}>
               {s.liveLeases.length ? (
-                <ul className="mt-1 divide-y divide-[#eef1f5] dark:divide-slate-800">
+                <ul className="divide-y divide-[#eef1f5] dark:divide-slate-800">
                   {s.liveLeases.map((l) => (
-                    <li key={l.lease_id} className="flex items-center justify-between gap-3 py-[8px]">
+                    <li key={l.lease_id} className="flex items-center justify-between gap-3 py-[7px]">
                       <span className="min-w-0">
                         <span className={cn("block truncate text-[12px] font-medium", INK)}>{principalLabel(l.requested_by_principal_id)}</span>
                         <span className={cn("block text-[11px]", MUTED)}>Ends {fmtTime(l.expires_at)}</span>
@@ -201,15 +285,38 @@ export function DetailCard({
                   ))}
                 </ul>
               ) : (
-                <p className={cn("mt-2 text-[12px]", MUTED)}>No lease is live right now.</p>
+                <p className={cn("mt-[2px] text-[12px]", MUTED)}>No lease is live right now.</p>
               )}
-            </div>
-            <p className={cn("text-[12px]", MUTED)}>
-              {requests === null ? "Requests could not be read." : `Last ${WINDOW_DAYS} days: ${granted} granted, ${refused} refused.`}{" "}
-              <Link href={href({ tab: "requests", q: s.path })} scroll={false} className="font-medium text-[#1b4b7a] hover:underline dark:text-blue-300">
-                See requests
-              </Link>
-            </p>
+            </Section>
+
+            <Section title={`Ended leases (${s.recentLeases.length})`}>
+              {s.recentLeases.length ? (
+                <ul className="divide-y divide-[#eef1f5] dark:divide-slate-800" data-testid="sv-ended-leases">
+                  {s.recentLeases.map((l) => (
+                    <li key={l.lease_id} data-lease-id={l.lease_id} className="flex items-center justify-between gap-3 py-[7px]">
+                      <span className="min-w-0">
+                        <span className={cn("block truncate text-[12px] font-medium", INK)}>{principalLabel(l.requested_by_principal_id)}</span>
+                        <span className={cn("block truncate text-[11px]", MUTED)} title={`Lease ${l.lease_id}`}>
+                          Lease <span className="font-mono">{l.lease_id.slice(0, 8)}</span>
+                        </span>
+                      </span>
+                      <span className={cn("shrink-0 text-right text-[11px] leading-[15px]", MUTED)}>
+                        <span className={cn("block font-medium", l.status === "REVOKED" ? "text-[#b07a22] dark:text-amber-300" : "")}>{l.status === "REVOKED" ? "Ended early" : "Expired"}</span>
+                        {fmtTime(l.revoked_at ?? l.expires_at)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className={cn("mt-[2px] text-[12px]", MUTED)}>No lease on this secret has ended yet.</p>
+              )}
+            </Section>
+
+            {history && (
+              <Section title="Rule history">
+                <RuleHistory history={history} />
+              </Section>
+            )}
           </div>
         )}
 

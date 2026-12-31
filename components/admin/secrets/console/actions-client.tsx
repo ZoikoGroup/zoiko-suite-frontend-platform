@@ -7,13 +7,14 @@
 
 import { useActionState, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowUpRight, Eye, EyeOff, Plus, RefreshCw, ShieldAlert, X } from "lucide-react";
+import { ArrowUpRight, Eye, EyeOff, LockKeyhole, Plus, RefreshCw, ShieldAlert, UserCog, X } from "lucide-react";
 import { ActionDialog } from "@/components/admin/authorization/kit/ActionDialog";
 import { FIELD, HINT, LABEL } from "@/components/admin/shared/form";
 import { cn } from "@/lib/utils";
 import { DATA_CLASSIFICATIONS, SECRET_CLASSES } from "@/lib/api/secret-vault";
 import { typeLabel } from "@/lib/secret-vault-console";
 import {
+  changeAccessAction,
   emergencyRetrievalAction,
   endLeaseAction,
   openExceptionAction,
@@ -21,6 +22,7 @@ import {
   requestAccessAction,
   revokeExceptionAction,
   rotateSecretAction,
+  storeValueAction,
 } from "@/app/admin/secrets/console-actions";
 import { EMERGENCY_IDLE, type EmergencyResult } from "@/app/admin/secrets/state";
 import { GOLD, OUTLINE } from "@/components/admin/delegations/console/palette";
@@ -106,6 +108,7 @@ export function RegisterSecretButton() {
           </label>
           <select id="sv-scope" name="scope" required defaultValue="tenant" className={FIELD}>
             <option value="tenant">Your tenant</option>
+            <option value="entity">Your legal entity</option>
             <option value="global">All tenants</option>
           </select>
         </div>
@@ -129,7 +132,116 @@ export function RegisterSecretButton() {
           Secret value (optional)
         </label>
         <input id="sv-value" name="value" type="password" autoComplete="new-password" spellCheck={false} className={FIELD} />
-        <p className={HINT}>You can leave this empty and store it later under Access policies. Until a value is stored, leases cannot be issued.</p>
+        <p className={HINT}>You can leave this empty and store it later with “Store a value” in the secret’s details. Until a value is stored, leases cannot be issued.</p>
+      </div>
+    </ActionDialog>
+  );
+}
+
+// ── Change who can use it (Access pane) ──────────────────────────────────────
+
+const LEASE_CHOICES: [number, string][] = [
+  [300, "5 minutes"],
+  [900, "15 minutes"],
+  [3600, "1 hour"],
+  [14_400, "4 hours"],
+  [86_400, "24 hours"],
+];
+
+export type ChangeAccessTarget = {
+  id: string;
+  path: string;
+  workloads: string[];
+  maxLeaseSeconds: number;
+  scope: "global" | "tenant" | "entity";
+  legalEntityId: string | null;
+  rotationSeconds: number | null;
+};
+
+export function ChangeAccessButton({ s }: { s: ChangeAccessTarget }) {
+  // A lease length the dialog does not list (set elsewhere) stays choosable as it is.
+  const choices = LEASE_CHOICES.some(([n]) => n === s.maxLeaseSeconds) || s.maxLeaseSeconds > 86_400 || s.maxLeaseSeconds < 60
+    ? LEASE_CHOICES
+    : [...LEASE_CHOICES, [s.maxLeaseSeconds, `Keep ${Math.round(s.maxLeaseSeconds / 60)} minutes`] as [number, string]].sort((a, b) => a[0] - b[0]);
+  const current = choices.some(([n]) => n === s.maxLeaseSeconds) ? s.maxLeaseSeconds : 900;
+  return (
+    <ActionDialog
+      label="Change who can use it"
+      title="Change who can use this secret"
+      description={`Edit the allow list and the lease length of ${s.path}. The vault saves this as a new version of the rule and switches it on; the old version stays in the rule history.`}
+      action={changeAccessAction}
+      hidden={{
+        secret_policy_id: s.id,
+        secret_path: s.path,
+        scope: s.scope,
+        legal_entity_id: s.legalEntityId ?? "",
+        rotation_seconds: s.rotationSeconds ? String(s.rotationSeconds) : "",
+      }}
+      submitLabel="Save and switch on"
+      refreshOnClose
+      footnote="Workloads removed from the list lose access at their next request. Leases already issued end on their own."
+      renderTrigger={(open) => (
+        <button type="button" onClick={open} data-testid="sv-change-access" className={cn("inline-flex h-[28px] shrink-0 items-center justify-center gap-[5px] rounded-[7px] px-[10px] text-[11.5px] font-semibold", OUTLINE)}>
+          <UserCog className="h-[12px] w-[12px]" aria-hidden /> Change who can use it
+        </button>
+      )}
+    >
+      <div>
+        <label htmlFor="sv-ch-workloads" className={LABEL}>
+          Who can use it
+        </label>
+        <textarea
+          id="sv-ch-workloads"
+          name="workloads"
+          rows={4}
+          defaultValue={s.workloads.join("\n")}
+          placeholder={"payments-svc\nreporting-svc"}
+          spellCheck={false}
+          className={cn(FIELD, "h-auto py-2 font-mono text-[13px]")}
+        />
+        <p className={HINT}>One workload or service ID per line. Leave it empty to lock the secret: the vault then refuses every request.</p>
+      </div>
+      <div>
+        <label htmlFor="sv-ch-lease" className={LABEL}>
+          One lease lasts {REQ}
+        </label>
+        <select id="sv-ch-lease" name="lease_seconds" required defaultValue={String(current)} className={FIELD}>
+          {choices.map(([n, label]) => (
+            <option key={n} value={n}>
+              {label}
+            </option>
+          ))}
+        </select>
+        {s.rotationSeconds ? <p className={HINT}>Automatic rotation (every {Math.round(s.rotationSeconds / 86_400)} days) carries over to the new rule.</p> : null}
+      </div>
+    </ActionDialog>
+  );
+}
+
+// ── Store a value (Details pane) ─────────────────────────────────────────────
+
+export function StoreValueButton({ id, path }: { id: string; path: string }) {
+  return (
+    <ActionDialog
+      label="Store a value"
+      title="Store a value for this secret"
+      description={`Type the value of ${path}. It goes straight to the vault, encrypted, and replaces any value stored before. Workloads get it only through a short lease.`}
+      action={storeValueAction}
+      hidden={{ secret_policy_id: id }}
+      submitLabel="Store value"
+      refreshOnClose
+      footnote="The value is never shown again on any page or export. To have the vault make a new value itself, use Rotate now instead."
+      renderTrigger={(open) => (
+        <button type="button" onClick={open} data-testid="sv-store-value" className={cn("inline-flex h-[26px] shrink-0 items-center justify-center gap-[5px] rounded-[6px] px-[9px] text-[11.5px] font-semibold", OUTLINE)}>
+          <LockKeyhole className="h-[12px] w-[12px]" aria-hidden /> Store a value
+        </button>
+      )}
+    >
+      <div>
+        <label htmlFor="sv-st-value" className={LABEL}>
+          Secret value {REQ}
+        </label>
+        <input id="sv-st-value" name="value" type="password" required autoComplete="new-password" spellCheck={false} className={FIELD} />
       </div>
     </ActionDialog>
   );

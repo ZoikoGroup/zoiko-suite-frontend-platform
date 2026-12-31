@@ -14,10 +14,12 @@ import { apiGet, type ApiError, type ApiResult } from "@/lib/api/client";
 import { serviceUrl } from "@/lib/api/config";
 import {
   SECRET_CLASSES,
+  listSecretPolicyVersions,
   listSharedSecretExceptions,
   type ApplicableSecretPolicyVersion,
   type SecretAuditEntry,
   type SecretLease,
+  type SecretPolicyVersion,
 } from "@/lib/api/secret-vault";
 import { DAY, WINDOW_DAYS, buildModel, type Input, type Model, type Probe } from "@/lib/secret-vault-console";
 
@@ -109,3 +111,21 @@ export const loadVault = cache(async (identity: SessionIdentity): Promise<VaultD
   };
   return { input, model: buildModel(input), problems };
 });
+
+/**
+ * The audit log for a period longer than the page's own window (the Audit log
+ * tab's 90 days). Read only when that tab asks for it. Its failure is reported
+ * by the tab itself, not under "Partial data".
+ */
+export async function loadAuditPeriod(identity: SessionIdentity, days: number): Promise<{ rows: SecretAuditEntry[] | null; problem: string | null; capped: boolean }> {
+  const r = await pages<SecretAuditEntry>("/v1/secrets/audit", identity, { from: rfc3339(Date.now() - days * DAY) });
+  if (!r.ok) return { rows: null, problem: `The audit log for the last ${days} days could not be read: ${why(r.error)}.`, capped: false };
+  return { rows: r.data.rows, problem: null, capped: r.data.capped };
+}
+
+/** Every version of one secret's access rule, for the details card's rule history. */
+export async function loadRuleHistory(identity: SessionIdentity, secretPolicyId: string): Promise<{ versions: SecretPolicyVersion[] | null; problem: string | null }> {
+  const r = await listSecretPolicyVersions(secretPolicyId, identity);
+  if (!r.ok) return { versions: null, problem: `The rule history could not be read: ${why(r.error)}.` };
+  return { versions: r.data, problem: null };
+}
