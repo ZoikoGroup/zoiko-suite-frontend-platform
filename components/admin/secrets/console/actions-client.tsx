@@ -28,6 +28,8 @@ import { EMERGENCY_IDLE, type EmergencyResult } from "@/app/admin/secrets/state"
 import { GOLD, OUTLINE } from "@/components/admin/delegations/console/palette";
 
 const REQ = <span className="text-rose-500">*</span>;
+/** The small trigger of a "Needs attention" row. */
+const ROW_BTN = cn("inline-flex h-[26px] shrink-0 items-center justify-center gap-[5px] rounded-[6px] px-[9px] text-[11.5px] font-semibold", OUTLINE);
 const cap = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
 
 // ── Register secret (header, gold) ───────────────────────────────────────────
@@ -158,7 +160,7 @@ export type ChangeAccessTarget = {
   rotationSeconds: number | null;
 };
 
-export function ChangeAccessButton({ s }: { s: ChangeAccessTarget }) {
+export function ChangeAccessButton({ s, compact = false }: { s: ChangeAccessTarget; compact?: boolean }) {
   // A lease length the dialog does not list (set elsewhere) stays choosable as it is.
   const choices = LEASE_CHOICES.some(([n]) => n === s.maxLeaseSeconds) || s.maxLeaseSeconds > 86_400 || s.maxLeaseSeconds < 60
     ? LEASE_CHOICES
@@ -180,11 +182,17 @@ export function ChangeAccessButton({ s }: { s: ChangeAccessTarget }) {
       submitLabel="Save and switch on"
       refreshOnClose
       footnote="Workloads removed from the list lose access at their next request. Leases already issued end on their own."
-      renderTrigger={(open) => (
-        <button type="button" onClick={open} data-testid="sv-change-access" className={cn("inline-flex h-[28px] shrink-0 items-center justify-center gap-[5px] rounded-[7px] px-[10px] text-[11.5px] font-semibold", OUTLINE)}>
-          <UserCog className="h-[12px] w-[12px]" aria-hidden /> Change who can use it
-        </button>
-      )}
+      renderTrigger={(open) =>
+        compact ? (
+          <button type="button" onClick={open} data-testid="sv-attn-change-access" className={ROW_BTN}>
+            <UserCog className="h-[12px] w-[12px]" aria-hidden /> Unlock
+          </button>
+        ) : (
+          <button type="button" onClick={open} data-testid="sv-change-access" className={cn("inline-flex h-[28px] shrink-0 items-center justify-center gap-[5px] rounded-[7px] px-[10px] text-[11.5px] font-semibold", OUTLINE)}>
+            <UserCog className="h-[12px] w-[12px]" aria-hidden /> Change who can use it
+          </button>
+        )
+      }
     >
       <div>
         <label htmlFor="sv-ch-workloads" className={LABEL}>
@@ -270,7 +278,7 @@ export function RequestAccessButton({ path, requestId }: { path: string; request
 
 // ── Rotate now (details card, gold) ──────────────────────────────────────────
 
-export function RotateButton({ id, path, live, requestId }: { id: string; path: string; live: number; requestId: string }) {
+export function RotateButton({ id, path, live, requestId, compact = false }: { id: string; path: string; live: number; requestId: string; compact?: boolean }) {
   return (
     <ActionDialog
       label="Rotate now"
@@ -280,11 +288,17 @@ export function RotateButton({ id, path, live, requestId }: { id: string; path: 
       hidden={{ secret_policy_id: id, request_id: requestId }}
       submitLabel="Rotate now"
       refreshOnClose
-      renderTrigger={(open) => (
-        <button type="button" onClick={open} data-testid="sv-rotate" className={cn("inline-flex h-[42px] flex-1 items-center justify-center gap-[6px] rounded-[8px] text-[12.5px] font-semibold", GOLD)}>
-          <RefreshCw className="h-[13px] w-[13px]" strokeWidth={2.4} aria-hidden /> Rotate now
-        </button>
-      )}
+      renderTrigger={(open) =>
+        compact ? (
+          <button type="button" onClick={open} data-testid="sv-attn-rotate" className={ROW_BTN}>
+            <RefreshCw className="h-[12px] w-[12px]" strokeWidth={2.4} aria-hidden /> Rotate
+          </button>
+        ) : (
+          <button type="button" onClick={open} data-testid="sv-rotate" className={cn("inline-flex h-[42px] flex-1 items-center justify-center gap-[6px] rounded-[8px] text-[12.5px] font-semibold", GOLD)}>
+            <RefreshCw className="h-[13px] w-[13px]" strokeWidth={2.4} aria-hidden /> Rotate now
+          </button>
+        )
+      }
     />
   );
 }
@@ -372,7 +386,7 @@ export function OpenExceptionButton({ path }: { path: string }) {
   );
 }
 
-export function RevokeExceptionButton({ id, version, path }: { id: string; version?: number; path: string }) {
+export function RevokeExceptionButton({ id, version, path, compact = false }: { id: string; version?: number; path: string; compact?: boolean }) {
   return (
     <ActionDialog
       label="Close"
@@ -386,10 +400,13 @@ export function RevokeExceptionButton({ id, version, path }: { id: string; versi
         <button
           type="button"
           onClick={open}
-          data-testid="sv-revoke-exception"
-          className="inline-flex h-[24px] items-center rounded-[6px] border border-rose-200 bg-white px-[8px] text-[11px] font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-500/30 dark:bg-slate-900 dark:text-rose-300"
+          data-testid={compact ? "sv-attn-close" : "sv-revoke-exception"}
+          className={cn(
+            "inline-flex items-center rounded-[6px] border border-rose-200 bg-white font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-500/30 dark:bg-slate-900 dark:text-rose-300",
+            compact ? "h-[26px] shrink-0 px-[9px] text-[11.5px]" : "h-[24px] px-[8px] text-[11px]",
+          )}
         >
-          Close
+          {compact ? "Close window" : "Close"}
         </button>
       )}
     />

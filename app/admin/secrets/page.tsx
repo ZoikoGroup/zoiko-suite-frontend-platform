@@ -2,7 +2,7 @@
 // (2048×1751 = a 1536 window at the 0.75 ui-zoom, built 1:1 CSS px): header
 // with three commands, five 144px KPI cards, three 325px panels (516/550/568fr),
 // the register card (55px tabs, 72px toolbar, 44px head, 54px rows, pager)
-// beside the 415px details card, and three "how it is kept safe" cards.
+// beside the 415px details card.
 //
 // Everything is live with the reader's own session
 // (components/admin/secrets/console/data.ts) and computed in
@@ -19,11 +19,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
-import { ChevronRight, CircleAlert, Download, Lock, RefreshCcw, Timer } from "lucide-react";
+import { ChevronRight, CircleAlert, Download, KeyRound } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { currentSession } from "@/lib/authz-inbox";
 import {
   PAGE_SIZES,
+  attentionOf,
   auditRows,
   chartOf,
   href,
@@ -32,7 +33,7 @@ import {
   pageOf,
   paneOf,
   periodOf,
-  postureOf,
+  refusalGroups,
   requestRows,
   secretRows,
   sizeOf,
@@ -46,32 +47,15 @@ import {
 import { principalLabel } from "@/lib/directory";
 import { loadAuditPeriod, loadRuleHistory, loadVault } from "@/components/admin/secrets/console/data";
 import { VaultKpis } from "@/components/admin/secrets/console/kpis";
-import { EventsPanel, PathwayPanel, PosturePanel } from "@/components/admin/secrets/console/panels";
+import { AttentionPanel, EventsPanel, RefusedPanel } from "@/components/admin/secrets/console/panels";
 import { AuditTable, Pager, RegisterTabs, RequestTable, SecretTable, Toolbar, type PagerModel } from "@/components/admin/secrets/console/register";
 import { DetailCard } from "@/components/admin/secrets/console/drawer";
+import { FocusOnArrive } from "@/components/admin/secrets/console/focus";
 import { RegisterSecretButton } from "@/components/admin/secrets/console/actions-client";
 import { pageList } from "@/components/admin/delegations/console/register";
 import { CARD, INK, LINK, MUTED, OUTLINE } from "@/components/admin/delegations/console/palette";
 
 export const metadata: Metadata = { title: "Secret Vault | Zoiko Suite" };
-
-const SAFE = [
-  {
-    icon: Lock,
-    title: "Values hidden by design",
-    body: "Only names, dates and lease records are shown. A value leaves the vault only through one governed emergency retrieval, shown once to the person who asked, never in logs or the audit report.",
-  },
-  {
-    icon: Timer,
-    title: "Short-lived access only",
-    body: "A workload must be on a secret's allow list. It gets a lease that ends on its own, and anyone with the right role can end it early.",
-  },
-  {
-    icon: RefreshCcw,
-    title: "Governed rotation & recovery",
-    body: "Rotating gives the secret a new value and ends every live lease. Emergency access needs a recorded exception and a second person.",
-  },
-];
 
 export default async function SecretVaultPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const current = await currentSession();
@@ -111,9 +95,6 @@ export default async function SecretVaultPage({ searchParams }: { searchParams: 
   const picked = query.id === "none" ? null : (model.byId.get(query.id ?? firstId ?? "") ?? null);
   const pane = paneOf(query);
   const closeHref = href(query, { id: "none", pane: undefined });
-  // The pathway panel follows the open secret; with none open, the most urgent one.
-  const focus = picked ?? model.secrets[0] ?? null;
-  const focusRequests = focus ? model.requests.filter((r) => r.path === focus.path) : [];
 
   const at = (p: number) => href(query, { page: String(p) });
   const pager: PagerModel | null =
@@ -157,6 +138,8 @@ export default async function SecretVaultPage({ searchParams }: { searchParams: 
   else if (tab === "overdue") empty = emptyBox("Nothing is past its rotation target.");
   else if (tab === "due") empty = emptyBox("Nothing reaches its rotation target in the next 14 days.");
   else if (tab === "locked") empty = emptyBox("No secret is locked: every one has at least one workload on its allow list.");
+  else if (tab === "emergency")
+    empty = emptyBox(input.exceptions === null ? "The emergency-access register is not visible to your role." : "No emergency window is open, so no raw value can leave the vault.");
   else empty = emptyBox("No secret is fully healthy right now.");
 
   const view =
@@ -192,6 +175,7 @@ export default async function SecretVaultPage({ searchParams }: { searchParams: 
 
   return (
     <div className="@container" data-testid="sv-page">
+      <FocusOnArrive />
       {/* Breadcrumb + data scope */}
       <div className="flex min-h-[24px] items-center justify-between gap-3">
         <p className="flex items-center gap-[8px] text-[12.5px] leading-[16px]">
@@ -252,28 +236,37 @@ export default async function SecretVaultPage({ searchParams }: { searchParams: 
       {/* Panels */}
       <div className="mt-[18px] grid grid-cols-1 gap-[16px] @min-[64rem]:grid-cols-2 @min-[90rem]:grid-cols-[minmax(0,516fr)_minmax(0,550fr)_minmax(0,568fr)]">
         <EventsPanel days={chartOf(input)} />
-        <PosturePanel rows={postureOf(input, model)} />
-        <PathwayPanel
-          secret={focus}
-          query={query}
-          requests={input.audit ? focusRequests.length : null}
-          refused={input.audit ? focusRequests.filter((r) => r.outcome === "refused").length : null}
-        />
+        <AttentionPanel attention={input.versions === null ? null : attentionOf(input, model)} readable={input.versions !== null} query={query} />
+        <RefusedPanel groups={input.audit ? refusalGroups(model) : null} total={model.requests.filter((r) => r.outcome === "refused").length} />
       </div>
 
       {/* Register + details */}
-      <div className={cn("mt-[18px] grid grid-cols-1 gap-[17px]", drawer && "@min-[90rem]:grid-cols-[minmax(0,1fr)_415px]")}>
-        <section aria-label="Secrets register" className={cn(CARD, "flex min-w-0 flex-col overflow-hidden @min-[90rem]:min-h-[867px]")}>
+      {/* Both cards keep one size whatever the view holds: the register scrolls inside, and the
+          details slot stays (with a placeholder when no secret is open) so nothing jumps. */}
+      <div className="mt-[18px] grid grid-cols-1 gap-[17px] @min-[90rem]:grid-cols-[minmax(0,1fr)_415px]">
+        <section aria-label="Secrets register" data-sv-focus="register" tabIndex={-1} className={cn(CARD, "flex min-w-0 scroll-mt-[16px] flex-col overflow-hidden outline-none @min-[90rem]:h-[780px]")}>
           <RegisterTabs query={query} tab={tab} counts={counts} />
           <Toolbar query={query} tab={tab} />
           {view}
           {pager && <Pager m={pager} />}
         </section>
-        {drawer && (
-          <div className="relative min-h-[640px]">
-            <div className="@min-[90rem]:absolute @min-[90rem]:inset-0">{drawer}</div>
+        <div className={cn("relative", drawer ? "min-h-[640px]" : "hidden @min-[90rem]:block")}>
+          <div data-sv-focus="details" tabIndex={-1} className="scroll-mt-[16px] rounded-[10px] outline-none @min-[90rem]:absolute @min-[90rem]:inset-0">
+            {drawer ?? (
+              <aside aria-label="Secret details" data-testid="sv-drawer-empty" className={cn(CARD, "flex h-full flex-col")}>
+                <div className="flex h-[56px] shrink-0 items-center border-b border-[#eef1f5] px-[20px] dark:border-slate-800">
+                  <h2 className={cn("text-[15px] font-semibold", INK)}>Secret details</h2>
+                </div>
+                <div className={cn("m-auto flex max-w-[260px] flex-col items-center gap-[10px] px-[20px] text-center text-[12.5px] leading-[19px]", MUTED)}>
+                  <span className="flex h-[46px] w-[46px] items-center justify-center rounded-[10px] bg-[#f3f6fb] text-[#8a93a0] dark:bg-slate-800 dark:text-slate-400">
+                    <KeyRound className="h-[20px] w-[20px]" aria-hidden />
+                  </span>
+                  No secret is open. Click a secret in the register to see its details, access and rotation here.
+                </div>
+              </aside>
+            )}
           </div>
-        )}
+        </div>
       </div>
       {query.id && query.id !== "none" && !picked && (
         <p role="status" className={cn("mt-3 text-[12px]", MUTED)}>
@@ -283,21 +276,6 @@ export default async function SecretVaultPage({ searchParams }: { searchParams: 
           </Link>
         </p>
       )}
-
-      {/* How it is kept safe */}
-      <div className="mt-[18px] grid grid-cols-1 gap-[16px] @min-[64rem]:grid-cols-3">
-        {SAFE.map((c) => {
-          const Icon = c.icon;
-          return (
-            <div key={c.title} className={cn(CARD, "px-[20px] py-[17px]")}>
-              <p className={cn("flex items-center gap-[10px] text-[13.5px] font-semibold", INK)}>
-                <Icon className="h-[15px] w-[15px] text-[#b98222] dark:text-amber-300" aria-hidden /> {c.title}
-              </p>
-              <p className={cn("mt-[7px] text-[12px] leading-[18px]", MUTED)}>{c.body}</p>
-            </div>
-          );
-        })}
-      </div>
     </div>
   );
 }

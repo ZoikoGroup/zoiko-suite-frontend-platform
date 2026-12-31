@@ -47,7 +47,7 @@ export function Chip({ tone, children, title }: { tone: Tone; children: ReactNod
   );
 }
 
-const TH = "h-[44px] whitespace-nowrap px-[8px] text-left text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[#4e5864] dark:text-slate-400";
+const TH = "sticky top-0 z-[1] h-[44px] whitespace-nowrap bg-[#f3f6fb] px-[8px] text-left text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[#4e5864] dark:bg-slate-800 dark:text-slate-400";
 const TD = "px-[8px] align-middle text-[12px]";
 export const fmtDate = (v: string) => new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(v));
 export const fmtTime = (v: string) =>
@@ -197,7 +197,7 @@ function Head({ cols, widths, min }: { cols: string[]; widths: number[]; min: nu
 
 export function SecretTable({ rows, query, selected, empty }: { rows: Secret[]; query: Query; selected?: string; empty: ReactNode }) {
   return (
-    <div className="min-h-0 overflow-x-auto px-[14px]">
+    <div className="min-h-0 flex-1 overflow-auto px-[14px]">
       <table className="w-full min-w-[1040px] table-fixed border-collapse">
         <Head cols={["Secret path / ID", "Type", "Scope / environment", "Set up by", "Who can use it", "Last rotated", "Next due", "Health", ""]} widths={[25, 11, 11.5, 11, 10, 9.5, 9, 8.5, 4.5]} min={1040} />
         <tbody>
@@ -261,7 +261,7 @@ export function SecretTable({ rows, query, selected, empty }: { rows: Secret[]; 
 
 export function RequestTable({ rows, query, selected, now, empty }: { rows: Request[]; query: Query; selected?: string; now: number; empty: ReactNode }) {
   return (
-    <div className="min-h-0 overflow-x-auto px-[14px]">
+    <div className="min-h-0 flex-1 overflow-auto px-[14px]">
       <table className="w-full min-w-[1000px] table-fixed border-collapse">
         <Head cols={["When", "Secret", "Requested by", "Outcome", "Lease", "What the vault said"]} widths={[13, 27, 14, 10, 15, 21]} min={1000} />
         <tbody>
@@ -329,7 +329,7 @@ export function RequestTable({ rows, query, selected, now, empty }: { rows: Requ
 
 export function AuditTable({ rows, query, selected, empty }: { rows: AuditRow[]; query: Query; selected?: string; empty: ReactNode }) {
   return (
-    <div className="min-h-0 overflow-x-auto px-[14px]">
+    <div className="min-h-0 flex-1 overflow-auto px-[14px]">
       <table className="w-full min-w-[1000px] table-fixed border-collapse">
         <Head cols={["When", "What happened", "Secret", "Who", "Lease", "Detail"]} widths={[13, 12, 27, 17, 11, 20]} min={1000} />
         <tbody>

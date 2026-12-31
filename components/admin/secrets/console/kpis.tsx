@@ -5,8 +5,9 @@
 import Link from "next/link";
 import { Activity, CircleAlert, KeyRound, ShieldCheck, Waypoints, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { WINDOW_DAYS, href, type Kpis } from "@/lib/secret-vault-console";
+import { BASE, WINDOW_DAYS, href, type Kpis } from "@/lib/secret-vault-console";
 import { CARD, INK, MUTED } from "@/components/admin/delegations/console/palette";
+import { FocusLink } from "./focus";
 
 const TONES = {
   blue: { tile: "bg-[#e6f0fb] text-[#2563b0] dark:bg-blue-500/15 dark:text-blue-300", line: "#3b7fd0" },
@@ -120,15 +121,9 @@ export function VaultKpis({ k }: { k: Kpis }) {
         const Icon = c.icon;
         const t = TONES[c.tone];
         const bad = c.key === "health" && h.state !== "ready";
-        return (
-          <Link
-            key={c.key}
-            href={c.link}
-            scroll={false}
-            title={c.title}
-            data-testid={`sv-kpi-${c.key}`}
-            className={cn(CARD, "relative block h-[144px] overflow-hidden px-[20px] pt-[19px] transition-shadow hover:shadow-[0_4px_14px_rgba(16,24,40,0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1b4b7a]/40")}
-          >
+        const cls = cn(CARD, "relative block h-[144px] overflow-hidden px-[20px] pt-[19px] transition-shadow hover:shadow-[0_4px_14px_rgba(16,24,40,0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1b4b7a]/40");
+        const body = (
+          <>
             <p className="text-[13px] font-semibold leading-[18px] text-[#2b3445] dark:text-slate-200">{c.label}</p>
             <span className={cn("absolute right-[20px] top-[18px] flex h-[40px] w-[40px] items-center justify-center rounded-[10px]", t.tile)}>
               <Icon className="h-[19px] w-[19px]" strokeWidth={2} aria-hidden />
@@ -136,6 +131,16 @@ export function VaultKpis({ k }: { k: Kpis }) {
             <p className={cn("mt-[12px] text-[34px] font-bold leading-[40px] tracking-[-0.02em] tabular-nums", bad ? "text-[#c23b50] dark:text-rose-300" : INK)}>{c.value}</p>
             <p className={cn("relative z-[1] mt-[14px] max-w-[60%] truncate text-[11.5px] leading-[16px]", MUTED)}>{c.helper}</p>
             {c.spark && <Sparkline values={c.spark} color={t.line} label={c.sparkLabel ?? c.label} />}
+          </>
+        );
+        // Cards that open a register tab scroll down to it; the health card opens another page.
+        return c.link.startsWith(BASE) ? (
+          <FocusLink key={c.key} href={c.link} target="register" title={c.title} data-testid={`sv-kpi-${c.key}`} className={cls}>
+            {body}
+          </FocusLink>
+        ) : (
+          <Link key={c.key} href={c.link} title={c.title} data-testid={`sv-kpi-${c.key}`} className={cls}>
+            {body}
           </Link>
         );
       })}

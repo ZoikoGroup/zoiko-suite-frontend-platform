@@ -68,6 +68,7 @@ export const TABS = [
   { key: "overdue", label: "Overdue" },
   { key: "due", label: "Due soon" },
   { key: "locked", label: "Locked" },
+  { key: "emergency", label: "Emergency" },
   { key: "healthy", label: "Healthy" },
   { key: "requests", label: "Access requests" },
   { key: "audit", label: "Audit log" },
@@ -217,6 +218,8 @@ export type Secret = {
   scheduled: boolean;
   /** Break-glass windows on this path visible to the reader (any status), newest first; null when the register is not visible. */
   exceptions: SharedSecretException[] | null;
+  /** The emergency window open on this path now, if any. */
+  openWindow: SharedSecretException | null;
   status: Status;
   /** Days from now to nextDue (negative when overdue). */
   daysToDue: number;
@@ -363,6 +366,7 @@ export function buildModel(input: Input): Model {
       nextDue: new Date(rot.due).toISOString(),
       scheduled,
       exceptions: input.exceptions === null ? null : exceptionsFor(input.exceptions, v.secret_path),
+      openWindow: input.exceptions === null ? null : openException(exceptionsFor(input.exceptions, v.secret_path), now),
       status: workloads.length === 0 ? "locked" : rot.status,
       daysToDue: Math.floor((rot.due - now) / DAY),
       liveLeases: leases.filter((l) => l.secret_path === v.secret_path && isLive(l, now)),
@@ -426,7 +430,16 @@ export function toAuditRows(entries: SecretAuditEntry[], byPath: Map<string, Sec
 
 export function tabCounts(m: Model): Record<TabKey, number> {
   const c = (s: Status) => m.secrets.filter((x) => x.status === s).length;
-  return { all: m.secrets.length, overdue: c("overdue"), due: c("due"), locked: c("locked"), healthy: c("healthy"), requests: m.requests.length, audit: m.events.length };
+  return {
+    all: m.secrets.length,
+    overdue: c("overdue"),
+    due: c("due"),
+    locked: c("locked"),
+    emergency: m.secrets.filter((x) => x.openWindow).length,
+    healthy: c("healthy"),
+    requests: m.requests.length,
+    audit: m.events.length,
+  };
 }
 
 const has = (hay: (string | null | undefined)[], needle: string) => hay.some((h) => h?.toLowerCase().includes(needle));
@@ -437,7 +450,7 @@ export function secretRows(m: Model, q: Query, names: (id: string) => string = (
   const needle = q.q?.trim().toLowerCase() ?? "";
   return m.secrets.filter(
     (s) =>
-      (tab === "all" || tab === "requests" || tab === "audit" || s.status === tab) &&
+      (tab === "all" || tab === "requests" || tab === "audit" || (tab === "emergency" ? !!s.openWindow : s.status === tab)) &&
       (!q.env || (q.env === "none" ? s.env === null : s.env === q.env)) &&
       (!q.type || s.cls === q.type) &&
       (!q.scope || s.scope === q.scope) &&
@@ -606,103 +619,98 @@ export function chartOf(input: Input): ChartDay[] | null {
 // ── panels ───────────────────────────────────────────────────────────────────
 
 export type Tone = "blue" | "green" | "amber" | "red" | "slate";
-export type PostureRow = { key: string; title: string; body: string; chip: string; tone: Tone; ok: boolean; link: string | null };
 
-export function postureOf(input: Input, m: Model): PostureRow[] {
-  const overdue = m.secrets.filter((s) => s.status === "overdue").length;
-  const now = input.now;
-  const open = input.exceptions?.filter((e) => e.status === "ACTIVE" && Date.parse(e.expires_at) > now) ?? null;
-  return [
-    {
-      key: "values",
-      title: "Secret values never shown",
-      body: "This page and its exports hold names, dates and lease records only",
-      chip: "Enforced",
-      tone: "green",
-      ok: true,
-      link: null,
-    },
-    {
-      key: "tenant",
-      title: "Tenant boundary",
-      body: "Every rule, lease and audit entry is limited to your tenant",
-      chip: "Enforced",
-      tone: "green",
-      ok: true,
-      link: href({}, { scope: "tenant" }),
-    },
-    {
-      key: "rotation",
-      title: "Rotation on schedule",
-      body:
-        input.versions === null
-          ? "Secrets could not be read"
-          : overdue
-            ? `${overdue} ${overdue === 1 ? "secret is" : "secrets are"} past the rotation target and need rotating`
-            : "Every usable secret is within its rotation target",
-      chip: input.versions === null ? "—" : overdue ? `${overdue} overdue` : "On track",
-      tone: input.versions === null ? "slate" : overdue ? "amber" : "green",
-      ok: input.versions !== null && overdue === 0,
-      link: href({}, { tab: "overdue" }),
-    },
-    {
-      key: "breakglass",
-      title: "Emergency (break-glass) access",
-      body:
-        open === null
-          ? "The emergency-access register is not visible to your role"
-          : open.length
-            ? `${open.length} emergency ${open.length === 1 ? "window is" : "windows are"} open — raw values can be retrieved by a second person`
-            : "No emergency window is open, so no raw value can leave the vault",
-      chip: open === null ? "Not visible" : open.length ? `${open.length} open` : "None open",
-      tone: open === null ? "slate" : open.length ? "red" : "green",
-      ok: open !== null && open.length === 0,
-      link: null,
-    },
-  ];
+/** What needs someone to act, most urgent first. */
+export type AttentionKind = "emergency" | "overdue" | "due" | "locked";
+
+export type AttentionItem = {
+  key: string;
+  kind: AttentionKind;
+  secret: Secret;
+  /** The open window, for an emergency item. */
+  exception: SharedSecretException | null;
+};
+
+export type Attention = {
+  items: AttentionItem[];
+  /** Items per kind, equal to the register tab each opens; emergency is null when the emergency register is not visible to the reader. */
+  counts: Record<AttentionKind, number | null>;
+};
+
+/** How many attention items the panel lists; the count links above it open the rest. */
+export const ATTENTION_SHOWN = 4;
+
+/**
+ * Secrets with an open emergency window (newest window first), overdue
+ * secrets (production first, then the longest overdue), secrets due soon
+ * (soonest first), then locked secrets (by path).
+ */
+export function attentionOf(input: Input, m: Model): Attention {
+  const open =
+    input.exceptions === null
+      ? null
+      : m.secrets.filter((s) => s.openWindow).sort((a, b) => Date.parse(b.openWindow!.created_at) - Date.parse(a.openWindow!.created_at));
+  const of = (st: Status) => m.secrets.filter((s) => s.status === st);
+  const overdue = of("overdue").sort((a, b) => Number(b.env === "production") - Number(a.env === "production") || a.daysToDue - b.daysToDue);
+  const due = of("due").sort((a, b) => a.daysToDue - b.daysToDue);
+  const locked = of("locked").sort((a, b) => a.path.localeCompare(b.path));
+  const item = (kind: AttentionKind, s: Secret): AttentionItem => ({ key: `${kind}:${s.id}`, kind, secret: s, exception: kind === "emergency" ? s.openWindow : null });
+  return {
+    items: [
+      ...(open ?? []).map((s) => item("emergency", s)),
+      ...overdue.map((s) => item("overdue", s)),
+      ...due.map((s) => item("due", s)),
+      ...locked.map((s) => item("locked", s)),
+    ],
+    counts: { emergency: open === null ? null : open.length, overdue: overdue.length, due: due.length, locked: locked.length },
+  };
 }
 
-export type Step = { key: string; label: string; state: "ok" | "warn" | "bad" | "idle"; hint: string };
+/** Refused requests from one caller for one secret, over the page's window. */
+export type RefusalGroup = {
+  key: string;
+  who: string;
+  path: string;
+  secretId: string | null;
+  count: number;
+  lastAt: string;
+  /** What the vault said on the newest refusal, in plain words. */
+  reason: string;
+};
 
-/** The checks one secret passes before a workload can use it, and its callout. */
-export function pathwayOf(s: Secret): { steps: Step[]; callout: { tone: "amber" | "red" | "green"; lead: string; text: string } } {
-  const fmt = (v: string) => new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(v));
-  const live = s.liveLeases.length;
-  const steps: Step[] = [
-    { key: "registered", label: "Registered", state: "ok", hint: `Path registered as a ${s.type.toLowerCase()}.` },
-    {
-      key: "allow",
-      label: "Allow list",
-      state: s.workloads.length ? "ok" : "warn",
-      hint: s.workloads.length ? `${s.workloads.length} ${s.workloads.length === 1 ? "workload may" : "workloads may"} ask for it.` : "Nobody may use it: every request is refused.",
-    },
-    {
-      key: "lease",
-      label: "Lease",
-      state: live ? "ok" : "idle",
-      hint: live ? `${live} short-lived ${live === 1 ? "lease is" : "leases are"} live now.` : "No live lease right now.",
-    },
-    {
-      key: "rotation",
-      label: "Rotation",
-      state: s.status === "overdue" ? "bad" : s.status === "due" ? "warn" : "ok",
-      hint: s.status === "overdue" ? `Overdue since ${fmt(s.nextDue)}.` : `Next due ${fmt(s.nextDue)}.`,
-    },
-    { key: "audit", label: "Audit", state: "ok", hint: "Every request, grant, refusal and rotation is recorded." },
-  ];
-  let callout: { tone: "amber" | "red" | "green"; lead: string; text: string };
-  if (s.status === "overdue")
-    callout = {
-      tone: "amber",
-      lead: "Rotation overdue:",
-      text: `${s.path} passed its ${s.targetDays}-day rotation target on ${fmt(s.nextDue)}. Rotating replaces the value and ends ${live === 1 ? "its 1 live lease" : `its ${live} live leases`}.`,
-    };
-  else if (s.status === "locked")
-    callout = { tone: "amber", lead: "Locked:", text: "no workload is on this secret's allow list, so the vault refuses every request for it. Add a workload with “Change who can use it” on the Access tab to unlock it." };
-  else if (s.status === "due")
-    callout = { tone: "amber", lead: "Rotation due soon:", text: `${s.path} reaches its ${s.targetDays}-day rotation target on ${fmt(s.nextDue)}.` };
-  else callout = { tone: "green", lead: "All checks pass:", text: `only listed workloads get short leases, and the next rotation is due ${fmt(s.nextDue)}.` };
-  return { steps, callout };
+/** How many caller–secret pairs the refused panel lists. */
+export const REFUSALS_SHOWN = 5;
+
+/** Refused requests grouped by caller and secret: the most recent first, then the most refused. */
+export function refusalGroups(m: Model): RefusalGroup[] {
+  const groups = new Map<string, RefusalGroup>();
+  for (const r of m.requests) {
+    if (r.outcome !== "refused") continue;
+    const key = `${r.who}\u0000${r.path}`;
+    const g = groups.get(key);
+    if (!g) groups.set(key, { key, who: r.who, path: r.path, secretId: r.secretId, count: 1, lastAt: r.at, reason: reasonOf(r.detail) });
+    else {
+      g.count += 1;
+      if (Date.parse(r.at) > Date.parse(g.lastAt)) {
+        g.lastAt = r.at;
+        g.reason = reasonOf(r.detail);
+      }
+    }
+  }
+  return [...groups.values()].sort((a, b) => Date.parse(b.lastAt) - Date.parse(a.lastAt) || b.count - a.count);
+}
+
+const REASONS: [RegExp, string][] = [
+  [/not in allowed_workload_ids/i, "Not on the allow list"],
+  [/no applicable secret policy/i, "No access rule for this path"],
+  [/not a signing class/i, "This kind of secret cannot sign"],
+  [/may not be returned/i, "This kind of secret is never handed out"],
+  [/does not match the gateway-verified/i, "Caller identity did not match"],
+];
+
+/** The vault's refusal detail in plain words; unknown details are shown as they are. */
+export function reasonOf(detail: string): string {
+  return REASONS.find(([re]) => re.test(detail))?.[1] ?? (detail.trim() || "No reason given");
 }
 
 // ── formatting ───────────────────────────────────────────────────────────────

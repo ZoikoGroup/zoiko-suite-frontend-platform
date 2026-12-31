@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { SECRET_CLASSES, type ApplicableSecretPolicyVersion, type SecretAuditEntry, type SecretLease, type SecretPolicyVersion, type SharedSecretException } from "@/lib/api/secret-vault";
 import {
   DAY,
+  attentionOf,
   auditCsv,
   auditRows,
   buildModel,
@@ -11,10 +12,10 @@ import {
   href,
   kpisOf,
   openException,
-  pathwayOf,
   periodOf,
-  postureOf,
+  reasonOf,
   refOf,
+  refusalGroups,
   requestRows,
   secretRows,
   tabCounts,
@@ -248,7 +249,7 @@ describe("register views", () => {
 
   it("counts each tab from the same rows the tab lists", () => {
     const counts = tabCounts(m);
-    expect(counts).toEqual({ all: 3, overdue: 1, due: 0, locked: 1, healthy: 1, requests: 2, audit: 3 });
+    expect(counts).toEqual({ all: 3, overdue: 1, due: 0, locked: 1, emergency: 0, healthy: 1, requests: 2, audit: 3 });
     expect(secretRows(m, { tab: "overdue" })).toHaveLength(counts.overdue);
     expect(secretRows(m, { tab: "locked" })).toHaveLength(counts.locked);
   });
@@ -330,10 +331,10 @@ describe("KPIs, chart and panels", () => {
     expect(new Date(ends[0]).toISOString()).toBe("2026-12-01T23:59:59.999Z");
   });
 
-  it("reports break-glass windows, and says when the register is not visible", () => {
+  it("lists what needs attention: open emergency windows, overdue (production first), due soon, then locked", () => {
     const open: SharedSecretException = {
       exception_id: "e",
-      secret_path: "a",
+      secret_path: "a/dev/old",
       reason: "incident",
       evidence_reference: "INC-1",
       approved_by_principal_id: "x",
@@ -344,18 +345,69 @@ describe("KPIs, chart and panels", () => {
       revoked_at: null,
       revoked_by: null,
     };
-    const visible = postureOf(input({ exceptions: [open, { ...open, exception_id: "f", expires_at: iso(-1) }] }), buildModel(input()));
-    expect(visible.find((r) => r.key === "breakglass")).toMatchObject({ chip: "1 open", tone: "red", ok: false });
-    const hidden = postureOf(input({ exceptions: null }), buildModel(input()));
-    expect(hidden.find((r) => r.key === "breakglass")).toMatchObject({ chip: "Not visible", tone: "slate" });
+    const i = input({
+      versions: [
+        version("a/dev/old", "INTEGRATION_TOKEN", { effective_from: iso(-200) }),
+        version("a/prod/late", "INTEGRATION_TOKEN", { effective_from: iso(-100) }),
+        version("a/dev/soon", "INTEGRATION_TOKEN", { effective_from: iso(-80) }),
+        version("a/dev/locked", "INTEGRATION_TOKEN", { allowed_workload_ids: [] }),
+        version("a/dev/fine", "INTEGRATION_TOKEN"),
+      ],
+      exceptions: [open, { ...open, exception_id: "closed", status: "REVOKED" }, { ...open, exception_id: "expired", expires_at: iso(-1) }],
+    });
+    const att = attentionOf(i, buildModel(i));
+    expect(att.items.map((x) => [x.kind, x.secret.path])).toEqual([
+      ["emergency", "a/dev/old"],
+      ["overdue", "a/prod/late"],
+      ["overdue", "a/dev/old"],
+      ["due", "a/dev/soon"],
+      ["locked", "a/dev/locked"],
+    ]);
+    expect(att.items[0].exception?.exception_id).toBe("e");
+    expect(att.counts).toEqual({ emergency: 1, overdue: 2, due: 1, locked: 1 });
+    // Each count equals the register tab it opens.
+    const m = buildModel(i);
+    const tabs = tabCounts(m);
+    for (const k of ["emergency", "overdue", "due", "locked"] as const) expect(att.counts[k], k).toBe(tabs[k]);
+    expect(secretRows(m, { tab: "emergency" }).map((x) => x.path)).toEqual(["a/dev/old"]);
   });
 
-  it("explains an overdue secret's pathway in one callout", () => {
-    const m = buildModel(input({ versions: [version("a/prod/x", "INTEGRATION_TOKEN", { effective_from: iso(-120) })], leases: [lease("a/prod/x")] }));
-    const p = pathwayOf(m.secrets[0]);
-    expect(p.steps.map((s) => s.state)).toEqual(["ok", "ok", "ok", "bad", "ok"]);
-    expect(p.callout.lead).toBe("Rotation overdue:");
-    expect(p.callout.text).toContain("its 1 live lease");
+  it("leaves emergency windows out, and counts them as unknown, when the register is not visible", () => {
+    const i = input({ versions: [version("a/dev/locked", "INTEGRATION_TOKEN", { allowed_workload_ids: [] })], exceptions: null });
+    const att = attentionOf(i, buildModel(i));
+    expect(att.counts.emergency).toBeNull();
+    expect(att.items.map((x) => x.kind)).toEqual(["locked"]);
+  });
+
+  it("groups refused requests by caller and secret, newest first, with the newest reason in plain words", () => {
+    const m = buildModel(
+      input({
+        versions: [version("a/prod/x", "INTEGRATION_TOKEN")],
+        audit: [
+          audit("DENIED", "a/prod/x", iso(-3), { requested_by_principal_id: "billing-svc", outcome_detail: "no applicable secret policy for this path/scope" }),
+          audit("DENIED", "a/prod/x", iso(-1), { requested_by_principal_id: "billing-svc", outcome_detail: "requesting principal not in allowed_workload_ids" }),
+          audit("DENIED", "b/dev/y", iso(0), { requested_by_principal_id: "probe", outcome_detail: "something new" }),
+          audit("GRANTED", "a/prod/x", iso(0), { requested_by_principal_id: "billing-svc" }),
+        ],
+      }),
+    );
+    const g = refusalGroups(m);
+    expect(g.map((x) => [x.who, x.path, x.count, x.reason])).toEqual([
+      ["probe", "b/dev/y", 1, "something new"],
+      ["billing-svc", "a/prod/x", 2, "Not on the allow list"],
+    ]);
+    expect(g[1].lastAt).toBe(iso(-1));
+    expect(g[1].secretId).toBe(m.byPath.get("a/prod/x")?.id);
+    expect(g[0].secretId).toBeNull();
+  });
+
+  it("puts the vault's refusal details in plain words", () => {
+    expect(reasonOf("requesting principal not in allowed_workload_ids")).toBe("Not on the allow list");
+    expect(reasonOf("no applicable secret policy for this path/scope")).toBe("No access rule for this path");
+    expect(reasonOf("secret class is not a signing class")).toBe("This kind of secret cannot sign");
+    expect(reasonOf("secret class may not be returned by the use operation")).toBe("This kind of secret is never handed out");
+    expect(reasonOf("requested_by_principal_id does not match the gateway-verified envelope")).toBe("Caller identity did not match");
+    expect(reasonOf("  ")).toBe("No reason given");
   });
 });
 
@@ -450,10 +502,5 @@ describe("moved from the tools page", () => {
       ["v1", "Replaced", 0],
       ["v0", "Draft", 1],
     ]);
-  });
-
-  it("tells a locked secret's reader where to unlock it on this page", () => {
-    const locked = buildModel(input({ versions: [version("a/prod/x", "INTEGRATION_TOKEN", { allowed_workload_ids: [] })] })).secrets[0];
-    expect(pathwayOf(locked).callout.text).toContain("Change who can use it");
   });
 });

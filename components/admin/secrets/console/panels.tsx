@@ -1,13 +1,29 @@
 // The three panels of the Secret Vault mock (325px): rotation events against
-// refused requests (14 days), the zero-trust posture checklist, and the access
-// pathway of the secret open in the details card.
+// refused requests (14 days), what needs someone to act (each row with the
+// button that fixes it), and the refused requests grouped by caller and secret.
 
-import Link from "next/link";
 import type { ReactNode } from "react";
-import { ArrowUpRight, Check, ChevronRight, Dot, Info, TriangleAlert, X } from "lucide-react";
+import { ArrowUpRight, CircleCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { CHART_DAYS, WINDOW_DAYS, href, pathwayOf, type ChartDay, type PostureRow, type Query, type Secret, type Step } from "@/lib/secret-vault-console";
+import { principalLabel } from "@/lib/directory";
+import {
+  ATTENTION_SHOWN,
+  CHART_DAYS,
+  REFUSALS_SHOWN,
+  WINDOW_DAYS,
+  href,
+  type Attention,
+  type AttentionItem,
+  type AttentionKind,
+  type ChartDay,
+  type Query,
+  type RefusalGroup,
+  type Tone,
+} from "@/lib/secret-vault-console";
 import { CARD, CHIP, INK, MUTED } from "@/components/admin/delegations/console/palette";
+import { ChangeAccessButton, RevokeExceptionButton, RotateButton } from "./actions-client";
+import { fmtDate, fmtTime } from "./register";
+import { FocusLink } from "./focus";
 
 function Panel({ title, sub, meta, children, testId }: { title: string; sub: string; meta?: ReactNode; children: ReactNode; testId: string }) {
   return (
@@ -43,9 +59,9 @@ export function EventsPanel({ days }: { days: ChartDay[] | null }) {
       title="Rotation events & refused requests"
       sub="Rotations completed versus access requests the vault refused, per day."
       meta={
-        <Link href={href({}, { tab: "audit" })} scroll={false} className={META} data-testid="sv-events-audit-link">
+        <FocusLink href={href({}, { tab: "audit" })} target="register" className={META} data-testid="sv-events-audit-link">
           {CHART_DAYS} days · UTC <ArrowUpRight className="h-[11px] w-[11px]" aria-hidden />
-        </Link>
+        </FocusLink>
       }
     >
       {!days ? (
@@ -95,132 +111,140 @@ export function EventsPanel({ days }: { days: ChartDay[] | null }) {
   );
 }
 
-// ── zero-trust posture ───────────────────────────────────────────────────────
+// ── needs attention ──────────────────────────────────────────────────────────
 
-function Row({ link, testId, children }: { link: string | null; testId: string; children: ReactNode }) {
-  const cls = "group flex items-center gap-[13px] py-[11px]";
-  return link ? (
-    <Link href={link} scroll={false} className={cls} data-testid={testId}>
-      {children}
-    </Link>
-  ) : (
-    <div className={cls} data-testid={testId}>
-      {children}
-    </div>
-  );
+// Each count opens the register tab that lists exactly those secrets.
+const KIND: Record<AttentionKind, { label: string; tone: Tone; link: Query; title: string }> = {
+  emergency: { label: "Emergency", tone: "red", link: { tab: "emergency" }, title: "Secrets with an open emergency (break-glass) window" },
+  overdue: { label: "Overdue", tone: "red", link: { tab: "overdue" }, title: "Secrets past their rotation target" },
+  due: { label: "Due soon", tone: "amber", link: { tab: "due" }, title: "Secrets that reach their rotation target in the next 14 days" },
+  locked: { label: "Locked", tone: "slate", link: { tab: "locked" }, title: "Secrets no workload may use" },
+};
+
+/** The line under the path, in plain words. */
+function noteOf(i: AttentionItem): string {
+  const s = i.secret;
+  if (i.kind === "emergency" && i.exception) return `Opened by ${principalLabel(i.exception.approved_by_principal_id)} · closes ${fmtTime(i.exception.expires_at)}`;
+  if (i.kind === "overdue") return `Overdue since ${fmtDate(s.nextDue)} · ${s.type}`;
+  if (i.kind === "due") return `Due ${fmtDate(s.nextDue)} · ${s.type}`;
+  return "No workload may use it, so every request is refused";
 }
 
-export function PosturePanel({ rows }: { rows: PostureRow[] }) {
+function AttentionAction({ i }: { i: AttentionItem }) {
+  const s = i.secret;
+  if (i.kind === "emergency" && i.exception) return <RevokeExceptionButton id={i.exception.exception_id} version={i.exception.record_version} path={s.path} compact />;
+  if (i.kind === "locked")
+    return (
+      <ChangeAccessButton
+        s={{ id: s.id, path: s.path, workloads: s.workloads, maxLeaseSeconds: s.maxLeaseSeconds, scope: s.scope, legalEntityId: s.legalEntityId, rotationSeconds: s.rotationSeconds }}
+        compact
+      />
+    );
+  return <RotateButton id={s.id} path={s.path} live={s.liveLeases.length} requestId={crypto.randomUUID()} compact />;
+}
+
+export function AttentionPanel({ attention, readable, query }: { attention: Attention | null; readable: boolean; query: Query }) {
+  const shown = attention?.items.slice(0, ATTENTION_SHOWN) ?? [];
+  const pane: Record<AttentionKind, string> = { emergency: "emergency", overdue: "rotation", due: "rotation", locked: "access" };
   return (
-    <Panel
-      testId="sv-panel-posture"
-      title="Zero-trust secrets posture"
-      sub="Keep values out of sight and give access only to named workloads."
-      meta={
-        <Link href={href({}, { tab: "locked" })} scroll={false} className={META} data-testid="sv-posture-locked-link">
-          Locked secrets <ArrowUpRight className="h-[11px] w-[11px]" aria-hidden />
-        </Link>
-      }
-    >
-      <ul className="mt-[10px] divide-y divide-[#eef1f5] dark:divide-slate-800">
-        {rows.map((r) => (
-          <li key={r.key}>
-            <Row link={r.link} testId={`sv-posture-${r.key}`}>
-              <span
-                className={cn(
-                  "flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-[8px]",
-                  r.ok ? "bg-[#e3f5ea] text-[#1c8a55] dark:bg-emerald-500/15 dark:text-emerald-300" : r.tone === "slate" ? "bg-[#eef1f5] text-[#5b6472] dark:bg-slate-800 dark:text-slate-300" : r.tone === "red" ? "bg-[#fde8ea] text-[#d23f52] dark:bg-rose-500/15 dark:text-rose-300" : "bg-[#fcf1dc] text-[#c3841f] dark:bg-amber-500/15 dark:text-amber-300",
-                )}
-              >
-                {r.ok ? <Check className="h-[16px] w-[16px]" strokeWidth={2.4} aria-hidden /> : r.tone === "slate" ? <Info className="h-[15px] w-[15px]" aria-hidden /> : <TriangleAlert className="h-[15px] w-[15px]" strokeWidth={2.2} aria-hidden />}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className={cn("block truncate text-[13px] font-semibold leading-[18px]", r.link && "group-hover:underline", INK)}>{r.title}</span>
-                <span className={cn("block truncate text-[11.5px] leading-[16px]", MUTED)} title={r.body}>
-                  {r.body}
-                </span>
-              </span>
-              <span className={cn("inline-flex h-[24px] shrink-0 items-center rounded-[6px] px-[9px] text-[11px] font-semibold", CHIP[r.tone])}>{r.chip}</span>
-            </Row>
-          </li>
-        ))}
-      </ul>
+    <Panel testId="sv-panel-attention" title="Needs attention" sub="The most urgent first. Fix each one from here, or open it for the details.">
+      {!readable || !attention ? (
+        <p className={cn("m-auto max-w-[260px] text-center text-[12px]", MUTED)}>The vault could not be read, so there is nothing to list.</p>
+      ) : (
+        <>
+          <div className="mt-[12px] flex flex-wrap gap-[6px]">
+            {(Object.keys(KIND) as AttentionKind[]).map((k) => {
+              const n = attention.counts[k];
+              const cls = cn("inline-flex h-[24px] items-center gap-[5px] rounded-[6px] px-[8px] text-[11px] font-semibold", n ? CHIP[KIND[k].tone] : CHIP.slate);
+              const body = (
+                <>
+                  {KIND[k].label} <span className="tabular-nums">{n === null ? "—" : n.toLocaleString()}</span>
+                </>
+              );
+              const title = n === null ? "The emergency-access register is not visible to your role" : KIND[k].title;
+              return (
+                <FocusLink key={k} href={href({}, KIND[k].link)} target="register" className={cn(cls, "hover:underline")} data-testid={`sv-attn-count-${k}`} title={title}>
+                  {body}
+                </FocusLink>
+              );
+            })}
+          </div>
+          {shown.length === 0 ? (
+            <p className={cn("m-auto flex max-w-[280px] flex-col items-center gap-[8px] text-center text-[12px]", MUTED)} data-testid="sv-attn-empty">
+              <CircleCheck className="h-[22px] w-[22px] text-[#1c8250] dark:text-emerald-300" aria-hidden />
+              Nothing needs attention: no secret is overdue, due soon or locked, and no emergency window is open.
+            </p>
+          ) : (
+            <ul className="mt-[8px] divide-y divide-[#eef1f5] dark:divide-slate-800">
+              {shown.map((i) => (
+                <li key={i.key} className="flex h-[50px] items-center gap-[10px]" data-testid="sv-attn-row" data-kind={i.kind}>
+                  <span className={cn("inline-flex h-[20px] w-[74px] shrink-0 items-center justify-center rounded-[5px] text-[10.5px] font-semibold", CHIP[KIND[i.kind].tone])}>{KIND[i.kind].label}</span>
+                  <span className="min-w-0 flex-1">
+                    <FocusLink href={href(query, { id: i.secret.id, pane: pane[i.kind] })} target="details" className={cn("block truncate text-[12.5px] font-semibold leading-[17px] hover:underline", INK)} title={i.secret.path}>
+                      {i.secret.path}
+                    </FocusLink>
+                    <span className={cn("block truncate text-[11px] leading-[15px]", MUTED)}>{noteOf(i)}</span>
+                  </span>
+                  <AttentionAction i={i} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
     </Panel>
   );
 }
 
-// ── access pathway of one secret ─────────────────────────────────────────────
+// ── refused requests ─────────────────────────────────────────────────────────
 
-const STEP_BOX: Record<Step["state"], string> = {
-  ok: "border-[#cfe8d9] bg-[#f1faf4] text-[#1c8a55] dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300",
-  warn: "border-[#f1d9ad] bg-[#fdf5e6] text-[#b07a22] dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300",
-  bad: "border-[#f4c7cd] bg-[#fdeff1] text-[#c23b50] dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300",
-  idle: "border-[#e3e8ef] bg-[#f7f9fc] text-[#5b6472] dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300",
-};
-
-function StepIcon({ state }: { state: Step["state"] }) {
-  if (state === "ok") return <Check className="h-[13px] w-[13px]" strokeWidth={2.6} aria-hidden />;
-  if (state === "bad") return <X className="h-[13px] w-[13px]" strokeWidth={2.6} aria-hidden />;
-  if (state === "warn") return <span className="text-[13px] font-bold leading-[13px]">!</span>;
-  return <Dot className="h-[16px] w-[16px]" strokeWidth={4} aria-hidden />;
-}
-
-export function PathwayPanel({ secret, query, requests, refused }: { secret: Secret | null; query: Query; requests: number | null; refused: number | null }) {
-  const p = secret ? pathwayOf(secret) : null;
-  const callout = {
-    amber: "border-[#f1d9ad] bg-[#fdf6e9] text-[#7a5418] dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200",
-    red: "border-[#f4c7cd] bg-[#fdeff1] text-[#8f2636] dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200",
-    green: "border-[#cfe8d9] bg-[#f1faf4] text-[#1d5c3d] dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200",
-  };
-  const lead = { amber: "text-[#a8711c] dark:text-amber-300", red: "text-[#c23b50] dark:text-rose-300", green: "text-[#1c8250] dark:text-emerald-300" };
+export function RefusedPanel({ groups, total }: { groups: RefusalGroup[] | null; total: number }) {
+  const shown = groups?.slice(0, REFUSALS_SHOWN) ?? [];
   return (
     <Panel
-      testId="sv-panel-pathway"
-      title="Secret access pathway"
-      sub="The checks a secret passes before a workload can use it."
+      testId="sv-panel-refused"
+      title="Refused requests"
+      sub={`Who the vault turned away in the last ${WINDOW_DAYS} days, newest first, by caller and secret.`}
       meta={
-        secret ? (
-          <Link href={href(query, { id: secret.id, pane: "access" })} scroll={false} className={META} title={secret.path}>
-            Secret: {secret.ref} <ArrowUpRight className="h-[11px] w-[11px]" aria-hidden />
-          </Link>
-        ) : undefined
+        <FocusLink href={href({}, { tab: "requests", outcome: "refused" })} target="register" className={META} data-testid="sv-refused-link">
+          All refused <ArrowUpRight className="h-[11px] w-[11px]" aria-hidden />
+        </FocusLink>
       }
     >
-      {!secret || !p ? (
-        <p className={cn("m-auto max-w-[260px] text-center text-[12px]", MUTED)}>Open a secret in the register to see its pathway.</p>
+      {!groups ? (
+        <p className={cn("m-auto max-w-[260px] text-center text-[12px]", MUTED)}>The access audit log could not be read, so refused requests cannot be listed.</p>
+      ) : shown.length === 0 ? (
+        <p className={cn("m-auto flex max-w-[260px] flex-col items-center gap-[8px] text-center text-[12px]", MUTED)} data-testid="sv-refused-empty">
+          <CircleCheck className="h-[22px] w-[22px] text-[#1c8250] dark:text-emerald-300" aria-hidden />
+          No request was refused in the last {WINDOW_DAYS} days.
+        </p>
       ) : (
         <>
-          <p className={cn("mt-[10px] truncate text-[12px] font-semibold", INK)} title={secret.path}>
-            {secret.path}
+          <ul className="mt-[10px] divide-y divide-[#eef1f5] dark:divide-slate-800">
+            {shown.map((g) => {
+              const link = href({}, { tab: "requests", outcome: "refused", q: g.path, id: g.secretId ?? undefined, pane: g.secretId ? "access" : undefined });
+              return (
+                <li key={g.key}>
+                  <FocusLink href={link} target={g.secretId ? "details" : "register"} className="group flex h-[44px] items-center gap-[10px]" data-testid="sv-refused-row">
+                    <span className={cn("inline-flex h-[22px] min-w-[36px] shrink-0 items-center justify-center rounded-[5px] px-[6px] text-[11px] font-bold tabular-nums", CHIP.red)}>{g.count}×</span>
+                    <span className="min-w-0 flex-1">
+                      <span className={cn("block truncate text-[12.5px] leading-[17px]", INK)} title={`${g.who} → ${g.path}`}>
+                        <b className="font-semibold group-hover:underline">{principalLabel(g.who)}</b>
+                        <span className={MUTED}> → {g.path}</span>
+                      </span>
+                      <span className={cn("block truncate text-[11px] leading-[15px]", MUTED)}>
+                        {g.reason} · last {fmtTime(g.lastAt)}
+                      </span>
+                    </span>
+                  </FocusLink>
+                </li>
+              );
+            })}
+          </ul>
+          <p className={cn("mt-auto pt-[8px] text-center text-[10.5px]", MUTED)} data-testid="sv-refused-summary">
+            {total.toLocaleString()} refused · {groups.length.toLocaleString()} caller–secret {groups.length === 1 ? "pair" : "pairs"}
+            {groups.length > shown.length ? ` · showing the newest ${shown.length}` : ""}
           </p>
-          <ol className="mt-[8px] flex items-stretch gap-[4px]">
-            {p.steps.map((s, i) => (
-              <li key={s.key} className="flex min-w-0 flex-1 items-center gap-[4px]">
-                <span title={s.hint} className={cn("flex h-[60px] min-w-0 flex-1 flex-col items-center justify-center gap-[6px] rounded-[7px] border px-1", STEP_BOX[s.state])}>
-                  <StepIcon state={s.state} />
-                  <span className="max-w-full truncate text-[10.5px] font-medium">{s.label}</span>
-                  <span className="sr-only">: {s.hint}</span>
-                </span>
-                {i < p.steps.length - 1 && <ChevronRight className="h-[12px] w-[12px] shrink-0 text-[#b3bac4]" aria-hidden />}
-              </li>
-            ))}
-          </ol>
-          <div className={cn("mt-[12px] rounded-[8px] border px-[13px] py-[10px] text-[12px] leading-[18px]", callout[p.callout.tone])} role="status">
-            <b className={cn("font-semibold", lead[p.callout.tone])}>{p.callout.lead}</b> {p.callout.text}
-          </div>
-          <dl className="mt-auto grid grid-cols-3 gap-[8px] pt-[12px] text-center">
-            {[
-              ["Requests", requests === null ? "—" : requests.toLocaleString()],
-              ["Refused", refused === null ? "—" : refused.toLocaleString()],
-              ["Live leases", secret.liveLeases.length.toLocaleString()],
-            ].map(([k, v]) => (
-              <div key={k} className="rounded-[7px] bg-[#f6f8fb] py-[6px] dark:bg-slate-800/60">
-                <dt className={cn("text-[10px] uppercase tracking-[0.05em]", MUTED)}>{k}</dt>
-                <dd className={cn("text-[15px] font-bold tabular-nums", INK)}>{v}</dd>
-              </div>
-            ))}
-          </dl>
-          <p className={cn("mt-[6px] text-center text-[10px]", MUTED)}>Requests and refusals: last {WINDOW_DAYS} days.</p>
         </>
       )}
     </Panel>

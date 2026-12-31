@@ -102,7 +102,46 @@ test("admin: the page reads live, with every figure and no partial data", async 
   await expect(page.getByTestId("sv-policies")).toHaveCount(0);
   await expect(page.getByTestId("sv-audit-report")).toHaveAttribute("href", "/admin/secrets/export");
   await expect(page.getByTestId("sv-events-audit-link")).toHaveAttribute("href", "/admin/secrets?tab=audit");
-  await expect(page.getByTestId("sv-posture-locked-link")).toHaveAttribute("href", "/admin/secrets?tab=locked");
+  await expect(page.getByTestId("sv-refused-link")).toHaveAttribute("href", "/admin/secrets?tab=requests&outcome=refused");
+});
+
+test("panels: needs attention lists what to fix with its button; refused requests open the requests tab", async ({ page }) => {
+  await signIn(page, "admin");
+  await open(page);
+  // The explanation-only panels are gone.
+  await expect(page.getByTestId("sv-panel-posture")).toHaveCount(0);
+  await expect(page.getByTestId("sv-panel-pathway")).toHaveCount(0);
+  const attn = page.getByTestId("sv-panel-attention");
+  // Each count opens its tab, and the tab holds that many secrets.
+  for (const k of ["emergency", "overdue", "due", "locked"]) {
+    const link = attn.getByTestId(`sv-attn-count-${k}`);
+    await expect(link).toHaveAttribute("href", `/admin/secrets?tab=${k}`);
+    const n = Number(((await link.innerText()).replace(/,/g, "").match(/\d+/) ?? ["NaN"])[0]);
+    expect(n, `${k} count`).toBe(await tabCount(page, k));
+  }
+  // Every listed row carries the button that fixes it.
+  const BUTTON: Record<string, string> = { emergency: "sv-attn-close", overdue: "sv-attn-rotate", due: "sv-attn-rotate", locked: "sv-attn-change-access" };
+  const rows = attn.getByTestId("sv-attn-row");
+  const shown = await rows.count();
+  expect(shown).toBeLessThanOrEqual(4);
+  for (let i = 0; i < shown; i++) {
+    const kind = (await rows.nth(i).getAttribute("data-kind")) ?? "";
+    await expect(rows.nth(i).getByTestId(BUTTON[kind])).toBeVisible();
+  }
+  // Rotate opens the same confirmation as the details card; Cancel changes nothing.
+  if (await attn.getByTestId("sv-attn-rotate").count()) {
+    await attn.getByTestId("sv-attn-rotate").first().click();
+    await expect(dialog(page)).toContainText("Rotate this secret now?");
+    await dialog(page).getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog(page)).toHaveCount(0);
+  }
+  // A refused row opens the refused requests of that secret.
+  const refused = page.getByTestId("sv-refused-row");
+  expect(await refused.count()).toBeGreaterThan(0);
+  await refused.first().click();
+  await page.waitForURL(/tab=requests.*outcome=refused/);
+  await expect(page.getByTestId("sv-request").first()).toBeVisible();
+  await expect(page.getByTestId("sv-request").first()).toContainText("Refused");
 });
 
 test("register secret: path, allow list, lease length and value in one dialog", async ({ page }) => {
@@ -166,6 +205,7 @@ test("details card: four panes describe the secret, never its value", async ({ p
   await card.getByRole("link", { name: "Close details" }).click();
   await expect(page).toHaveURL(/id=none/);
   await expect(page.getByTestId("sv-drawer")).toHaveCount(0);
+  await expect(page.getByTestId("sv-drawer-empty")).toBeVisible();
   await open(page, "?id=00000000-0000-4000-8000-000000000000");
   await expect(page.getByRole("status").filter({ hasText: "not in the register you can see" })).toBeVisible();
 });
@@ -243,7 +283,7 @@ test("a locked secret refuses everyone, and a secret with no value issues nothin
 test("tabs, search, filters, rows per page and pager agree with the counts", async ({ page }) => {
   await signIn(page, "admin");
   await open(page);
-  for (const key of ["all", "overdue", "due", "locked", "healthy", "requests", "audit"]) {
+  for (const key of ["all", "overdue", "due", "locked", "emergency", "healthy", "requests", "audit"]) {
     await open(page, key === "all" ? "" : `?tab=${key}`);
     await expect(page.getByTestId(`sv-tab-${key}`)).toHaveAttribute("aria-current", /page|true/);
     expect(await total(page), `tab ${key}`).toBe(await tabCount(page, key));
