@@ -38,6 +38,9 @@ const PANELS = {
 const PLATFORM_CLIENTS = new Set([
   "cmd/healthcheck/main.go",
   "internal/authz/client.go",
+  // esignature-integration-svc reads whether a contract is APPROVED from
+  // contract-lifecycle-svc (CONTRACT_LIFECYCLE_URL): a platform service.
+  "internal/approval/approval.go",
   "internal/envelope/resolver.go",
   "internal/mtls/mtls.go",
   "internal/siem/client.go",

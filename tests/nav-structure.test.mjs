@@ -43,17 +43,26 @@ test("the sidebar lists each page once", () => {
   assert.deepEqual(twice, [], `listed more than once: ${twice.join(", ")}`);
 });
 
-// The whole domain is one sidebar group on purpose (the designs scatter these pages
-// across other groups, which made the domain hard to find and use).
-test("the Evidence & Audit group holds all four of its pages", () => {
-  const group = slice('title: "Evidence & Audit"', 'title: "Finance & Treasury"');
-  assert.deepEqual(hrefsOf(group), ["/admin/evidence", "/admin/audit-events", "/admin/documents", "/admin/retention"]);
+// Document Vault and Retention & Holds moved to "Legal & Records" in c8128a5, to match
+// the Legal / Corporate / Commercial console designs. Evidence & Audit keeps the other two.
+const EVIDENCE_PAGES = ["/admin/evidence", "/admin/audit-events"];
+const RECORDS_PAGES = ["/admin/documents", "/admin/retention"];
+const evidenceGroup = () => slice('title: "Evidence & Audit"', 'title: "Finance & Treasury"');
+const recordsGroup = () => slice('title: "Legal & Records"', "\n  },");
+
+test("the Evidence & Audit group holds Evidence and the Audit Event Store", () => {
+  assert.deepEqual(hrefsOf(evidenceGroup()), EVIDENCE_PAGES);
+});
+
+test("Document Vault and Retention & Holds sit under Legal & Records", () => {
+  const group = hrefsOf(recordsGroup());
+  for (const h of RECORDS_PAGES) assert.ok(group.includes(h), `${h} missing from Legal & Records`);
 });
 
 test("none of those pages is repeated under another group", () => {
-  const others = navText.replace(slice('title: "Evidence & Audit"', 'title: "Finance & Treasury"'), "");
-  for (const h of ["/admin/evidence", "/admin/audit-events", "/admin/documents", "/admin/retention"]) {
-    assert.ok(!hrefsOf(others).includes(h), `${h} also appears outside the Evidence & Audit group`);
+  const others = navText.replace(evidenceGroup(), "").replace(recordsGroup(), "");
+  for (const h of [...EVIDENCE_PAGES, ...RECORDS_PAGES]) {
+    assert.ok(!hrefsOf(others).includes(h), `${h} also appears outside its group`);
   }
 });
 

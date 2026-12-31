@@ -12,7 +12,7 @@
 // DocuSign/Adobe, market data). They fail closed with 503 rather than simulate
 // success; the panels show that refusal as it is.
 
-import { apiGet, apiPost, type ApiResult, type Identity } from "./client";
+import { apiGet, apiPost, type ApiError, type ApiResult, type Identity } from "./client";
 
 function listOf<T>(res: ApiResult<Record<string, unknown>>, key: string, label: string): ApiResult<T[]> {
   if (!res.ok) return res;
@@ -240,21 +240,39 @@ export async function createDataFeedSubscription(identity: Identity, body: { pro
 
 // ── eSignature: envelopes and signature profiles ──────────────────────────────
 
+export type EnvelopeSendResult =
+  | { kind: "sent"; envelope: EsignatureEnvelope; httpStatus: number }
+  | { kind: "draft_failed"; error: ApiError }
+  /** The draft exists (PENDING, nothing sent); the service refused to send it. */
+  | { kind: "send_refused"; envelopeId: string; error: ApiError };
+
 /**
- * POST /v1/esignature/envelopes. No provider adapter exists in this build, so
- * the service answers 503 esignature_provider_not_configured and records
- * nothing; the caller shows that refusal as it is.
+ * Create a draft (POST /v1/esignature/envelopes with draft=true), then send it
+ * (POST /v1/esignature/envelopes/{id}/send). esignature-integration-svc refuses
+ * a create-and-send in one call (409 immediate_send_not_permitted), and refuses
+ * the send until every signer's authority is validated (409), so a draft made
+ * here is expected to stay PENDING until its signers are added and validated.
+ * That refusal is returned with the draft's id, never flattened into a failure.
  */
 export async function createEsignatureEnvelope(
   identity: Identity,
-  body: { document_title: string; signer_email: string; signer_name: string; provider: string },
-) {
-  return apiPost<EsignatureEnvelope>(
+  body: { document_title: string; signer_email: string; signer_name: string; provider: string; document_hash?: string },
+): Promise<EnvelopeSendResult> {
+  const draft = await apiPost<EsignatureEnvelope>(
     "esignatureIntegration",
     "/v1/esignature/envelopes",
-    { ...body, legal_entity_id: identity.legalEntityId },
+    { ...body, draft: true, legal_entity_id: identity.legalEntityId },
     { identity, purposeContext: "integration.esignature.envelope" },
   );
+  if (!draft.ok) return { kind: "draft_failed", error: draft.error };
+  const sent = await apiPost<{ envelope: EsignatureEnvelope }>(
+    "esignatureIntegration",
+    `/v1/esignature/envelopes/${encodeURIComponent(draft.data.envelope_id)}/send`,
+    {},
+    { identity, purposeContext: "integration.esignature.envelope.send" },
+  );
+  if (!sent.ok) return { kind: "send_refused", envelopeId: draft.data.envelope_id, error: sent.error };
+  return { kind: "sent", envelope: sent.data.envelope, httpStatus: sent.status };
 }
 
 export type SignatureAssuranceLevel = "SES" | "AES" | "QES";

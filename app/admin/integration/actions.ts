@@ -6,10 +6,12 @@
 //
 // Registering a connection records it; none of these services has a provider
 // adapter in this build, so nothing connects to a bank, HRIS, signature or
-// market-data provider. An envelope is refused with 503
-// esignature_provider_not_configured, and that refusal is returned as it is.
+// market-data provider. An envelope is created as a draft and then sent through
+// the draft route; the service refuses the send until every signer's authority
+// is validated, and that refusal is returned as it is, with the draft's id.
 
 import { refresh } from "next/cache";
+import { explainDraftSendRefusal } from "@/lib/esignature-send";
 import {
   createBridge,
   requestBankConnection,
@@ -23,8 +25,8 @@ import {
   transitionSignatureProfile,
   type SignatureProfile,
 } from "@/lib/api/integration";
-import type { CreateState } from "@/components/admin/intelligence/create-state";
-import { sessionIdentity, expired, missing, text, checked, toState, show, describeError } from "../intelligence/create-support";
+import type { CreateState, RecordField } from "@/components/admin/intelligence/create-state";
+import { sessionIdentity, expired, missing, text, checked, toState, show, describeError, echo } from "../intelligence/create-support";
 
 const SESSION_EXPIRED = "Your session has expired — sign in again.";
 
@@ -148,13 +150,32 @@ export async function createEnvelopeAction(previous: CreateState, fd: FormData):
     signer_email: text(fd, "signer_email"),
     signer_name: text(fd, "signer_name"),
     provider: text(fd, "provider"),
+    document_hash: text(fd, "document_hash") || undefined,
   });
-  if (res.ok) refresh();
-  return toState(previous, fd, res, "esignature-integration-svc", (e) => [
-    ["Envelope ID", show(e.envelope_id)],
-    ["Status", show(e.status)],
-    ["Document", show(e.document_title)],
-  ]);
+  if (res.kind === "draft_failed") {
+    return { status: "error", seq: previous.seq + 1, httpStatus: res.error.status, message: describeError(res.error), values: echo(fd) };
+  }
+  refresh();
+  if (res.kind === "send_refused") {
+    return {
+      status: "error",
+      seq: previous.seq + 1,
+      httpStatus: res.error.status,
+      message: explainDraftSendRefusal(res.envelopeId, { status: res.error.status, message: describeError(res.error), body: res.error.body }),
+      values: echo(fd),
+    };
+  }
+  return {
+    status: "created",
+    seq: previous.seq + 1,
+    httpStatus: res.httpStatus,
+    message: "esignature-integration-svc created the draft and sent it.",
+    fields: ([
+      ["Envelope ID", show(res.envelope.envelope_id)],
+      ["Status", show(res.envelope.status)],
+      ["Document", show(res.envelope.document_title)],
+    ] as RecordField[]).filter(([, v]) => v !== ""),
+  };
 }
 
 export async function createSignatureProfileAction(previous: CreateState, fd: FormData): Promise<CreateState> {

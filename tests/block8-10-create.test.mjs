@@ -148,8 +148,8 @@ test("refusals are shown with the service's status and message, never as success
   assert.match(form, /role="alert"/);
   assert.match(form, /HTTP \{state\.httpStatus\}/);
   assert.match(form, /disabled=\{pending\}/, "the submit button is not disabled while pending");
-  // The envelope form says up front that the service refuses it.
-  assert.match(read("components/admin/integration/IntegrationCreateForms.tsx"), /refuses the envelope \(503\)/);
+  // The envelope form says up front that a new envelope is usually left as a draft.
+  assert.match(read("components/admin/integration/IntegrationCreateForms.tsx"), /usually left as a PENDING draft/);
   // Key management is labelled as metadata only, not a KMS.
   assert.match(read("components/admin/security-trust/KeyManagementPanel.tsx"), /It is a registry, not a KMS/);
 });

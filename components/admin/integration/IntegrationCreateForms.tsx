@@ -138,16 +138,17 @@ const ENVELOPE_FIELDS: FieldSpec[] = [
   { name: "signer_name", label: "Signer name", kind: "text", required: true },
   { name: "signer_email", label: "Signer email", kind: "email", required: true },
   { name: "provider", label: "Provider", kind: "select", required: true, options: opts("DOCUSIGN", "ADOBE_SIGN") },
+  { name: "document_hash", label: "Document digest", kind: "text", hint: "A SHA-256 digest as 64 hex characters. An envelope with none cannot be sent." },
 ];
 
 export function EnvelopeCreateForm({ onCreated }: OnCreated) {
   return (
     <CreateRecordForm
-      title="Send envelope"
-      description="No e-signature provider adapter is configured in this build: esignature-integration-svc refuses the envelope (503) and records nothing. Its answer is shown as it is."
+      title="Create and send envelope"
+      description="Creates a draft envelope, then sends it. esignature-integration-svc only sends once every signer, including the primary signer, has validated signing authority, so a new envelope is usually left as a PENDING draft: add and validate its signers from the envelope's page, then send it. The service's answer is shown as it is."
       fields={ENVELOPE_FIELDS}
       action={createEnvelopeAction}
-      submitLabel="Send envelope"
+      submitLabel="Create and send"
       onCreated={onCreated}
     />
   );
