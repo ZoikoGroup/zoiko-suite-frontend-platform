@@ -7,7 +7,8 @@ import { STAMP, open, signIn } from "./kit";
 // (e2e.flag_<stamp>) and one setting (e2e.limit_<stamp>) in `local` for the
 // demo tenant; the service keeps history, so they stay.
 
-const PAGE = "/admin/settings";
+// The original forms moved to /admin/settings/tools on 29 Dec 2026 (console v2.0 took /admin/settings).
+const PAGE = "/admin/settings/tools";
 const FLAG = `e2e.flag_${STAMP.toLowerCase()}`;
 const SETTING = `e2e.limit_${STAMP.toLowerCase()}`;
 

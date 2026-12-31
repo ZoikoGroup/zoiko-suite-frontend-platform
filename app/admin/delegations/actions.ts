@@ -24,13 +24,18 @@ import type { ApiError } from "@/lib/api/client";
 import {
   createDelegation,
   delegationErrorCode,
+  explainDelegationChain,
   explainDelegationCode,
   explainDelegationError,
   extendDelegation,
+  listDelegations,
+  requestDelegationApproval,
   transitionDelegation,
   type DelegationTransition,
 } from "@/lib/api/delegations";
-import { actionLabel, toMinorUnits } from "@/lib/delegated-authority";
+import { listPrincipals } from "@/lib/api/identity";
+import { person } from "@/lib/directory";
+import { actionLabel, grantRef, toMinorUnits } from "@/lib/delegated-authority";
 import type { AuthzResult } from "@/app/admin/authorization/state";
 
 const EXPIRED: AuthzResult = { status: "signin", message: "Your session has expired. Sign in again." };
@@ -138,6 +143,41 @@ export async function requestDelegationAction(_prev: AuthzResult, fd: FormData):
   if (result.status === 200) {
     return { status: "done", message: "This request was already recorded, so nothing new was written.", details };
   }
+  // Approval-bound action (30 Dec 2026): the grant is PROPOSED whoever made it,
+  // and its approval is opened in the workflow, addressed to the approver.
+  if (g.status === "PROPOSED" && g.workflow_bound) {
+    const approver = text(fd, "workflow_approver_principal_id");
+    if (!approver) {
+      return {
+        status: "pending",
+        message: "Recorded. This action needs a workflow approval: open the delegation and request one from a person who holds the action.",
+        details,
+      };
+    }
+    const asked = await requestDelegationApproval({
+      identity,
+      delegationId: g.delegation_id,
+      legalEntityId: g.legal_entity_id,
+      expectedVersion: g.version ?? 1,
+      approverPrincipalId: approver,
+      reason,
+    });
+    if (!asked.ok) {
+      const code = delegationErrorCode(asked.error.body);
+      const plain = explainDelegationCode(code) ?? explainDelegationError(asked.error.message);
+      return {
+        status: "pending",
+        message: `Recorded as a proposal, but the approval request was not sent: ${plain} Open the delegation to request it again.`,
+        details,
+      };
+    }
+    const name = await nameOf(identity);
+    return {
+      status: "pending",
+      message: `Recorded and sent to ${name(approver)} for approval in the workflow. It confers nothing until they approve it and the approval is recorded on the delegation.`,
+      details: [...details, { label: "Workflow", value: asked.data.approval_workflow_id ?? "" }],
+    };
+  }
   if (g.status === "PROPOSED") {
     return {
       status: "pending",
@@ -157,6 +197,7 @@ export async function requestDelegationAction(_prev: AuthzResult, fd: FormData):
 
 const TRANSITIONS: Record<string, { t: DelegationTransition; done: string; needsReason: boolean }> = {
   approve: { t: "activate", done: "Approved. The delegation is now in force for its period.", needsReason: false },
+  record: { t: "activate", done: "The workflow approval is recorded. The delegation is now in force for its period.", needsReason: false },
   reject: { t: "revoke", done: "Rejected. The proposal is closed and conferred nothing.", needsReason: true },
   suspend: { t: "suspend", done: "Suspended. It confers nothing until resumed, and the delegate's sessions using it are ended.", needsReason: true },
   resume: { t: "resume", done: "Resumed. The delegation is in force again for the rest of its period.", needsReason: false },
@@ -186,6 +227,32 @@ export async function changeDelegationAction(_prev: AuthzResult, fd: FormData): 
   });
   if (!result.ok) return fail(result.error);
   return { status: "done", message: step.done, details: [{ label: "Version", value: String(result.data.version ?? "") }] };
+}
+
+// ── request a workflow approval (approval-bound grants) ──────────────────────
+
+export async function requestApprovalAction(_prev: AuthzResult, fd: FormData): Promise<AuthzResult> {
+  const identity = await requireIdentity();
+  if (!identity) return EXPIRED;
+
+  const id = text(fd, "delegation_id");
+  const entity = text(fd, "legal_entity_id");
+  const version = Number(text(fd, "version"));
+  const approver = text(fd, "approver_principal_id");
+  const reason = text(fd, "reason");
+  if (!id || !entity) return { status: "error", message: "The request was incomplete. Reload the page and try again." };
+  if (!Number.isInteger(version) || version < 1) return { status: "error", message: "The page did not read this grant's version. Reload the page and try again." };
+  if (!approver) return { status: "error", message: "Choose who approves it." };
+  if (!reason) return { status: "error", message: "Give a reason. It is kept as evidence with the request." };
+
+  const result = await requestDelegationApproval({ identity, delegationId: id, legalEntityId: entity, expectedVersion: version, approverPrincipalId: approver, reason });
+  if (!result.ok) return fail(result.error);
+  const name = await nameOf(identity);
+  return {
+    status: "pending",
+    message: `Sent to ${name(approver)} for approval in the workflow. Once they approve it, record the approval here to bring the delegation into force.`,
+    details: [{ label: "Workflow", value: result.data.approval_workflow_id ?? "" }],
+  };
 }
 
 // ── extend ───────────────────────────────────────────────────────────────────
@@ -218,4 +285,75 @@ export async function extendDelegationAction(_prev: AuthzResult, fd: FormData): 
   });
   if (!result.ok) return fail(result.error);
   return { status: "done", message: `Extended. The authority now ends on ${when(result.data.effective_to)}.` };
+}
+
+// ── explain a chain / who held it on a date ──────────────────────────────────
+
+/** Names for the lookup's answer: the identity directory, else the console's known people. */
+async function nameOf(identity: SessionIdentity): Promise<(id: string) => string> {
+  const r = await listPrincipals(identity, { pageSize: 200 });
+  const m = new Map<string, string>();
+  if (r.ok) for (const p of r.data.items ?? []) m.set(p.principal_id, p.display_name || p.email || p.principal_id);
+  return (id: string) => m.get(id) ?? person(id).name;
+}
+
+/**
+ * Two read-only questions about the register, answered by the service:
+ *  - now:  through which delegations (if any) does one person's authority for
+ *          an action reach another on an entity (ExplainDelegationChain);
+ *  - date: which delegations gave a person authority on an entity at a past
+ *          instant (GetEffectiveDelegations as_of, from the append-only history).
+ * Both need DELEGATION_VIEW on the entity.
+ */
+export async function explainChainAction(_prev: AuthzResult, fd: FormData): Promise<AuthzResult> {
+  const identity = await requireIdentity();
+  if (!identity) return EXPIRED;
+  const mode = text(fd, "mode") === "date" ? "date" : "now";
+  const entity = text(fd, "legal_entity_id") || identity.legalEntityId;
+  const from = text(fd, "from_principal_id");
+  const to = text(fd, "to_principal_id");
+  const action = text(fd, "action_type").toUpperCase().replace(/\s+/g, "_");
+  if (!entity) return { status: "error", message: "Choose the legal entity." };
+  if (!to) return { status: "error", message: "Choose whose authority to look up." };
+  const name = await nameOf(identity);
+
+  if (mode === "now") {
+    if (!from) return { status: "error", message: "Choose whose authority it would come from." };
+    if (!action) return { status: "error", message: "Choose the action." };
+    if (from === to) return { status: "error", message: "Choose two different people." };
+    const r = await explainDelegationChain({ identity, legalEntityId: entity, startPrincipalId: from, targetPrincipalId: to, actionType: action });
+    if (!r.ok) return fail(r.error);
+    if (!r.data.found) {
+      return {
+        status: "done",
+        message: `No delegation in force passes ${actionLabel(action).toLowerCase()} from ${name(from)} to ${name(to)} on this entity right now. ${name(to)} may still hold it through their own role — authorization decides that.`,
+      };
+    }
+    return {
+      status: "done",
+      message: `${name(to)} holds ${actionLabel(action).toLowerCase()} from ${name(from)} through ${r.data.chain.length} delegation${r.data.chain.length === 1 ? "" : "s"} in force now.`,
+      table: {
+        headers: ["Step", "From", "To", "Until", "Grant"],
+        rows: r.data.chain.map((c) => [String(c.step_number), name(c.delegator_principal_id), name(c.delegate_principal_id), when(c.effective_to), grantRef(c.delegation_id)]),
+      },
+    };
+  }
+
+  const at = instant(text(fd, "as_of"));
+  if (!at) return { status: "error", message: "Choose the date and time to look at." };
+  const r = await listDelegations({ identity: { ...identity, legalEntityId: entity }, legalEntityId: entity, delegatePrincipalId: to, asOf: at, limit: 500 });
+  if (!r.ok) return fail(r.error);
+  const rows = r.data.filter((g) => !action || g.action_type === action);
+  const stamp = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(at));
+  if (rows.length === 0) {
+    return { status: "done", message: `No delegation gave ${name(to)} ${action ? actionLabel(action).toLowerCase() : "any authority"} on this entity at ${stamp}.` };
+  }
+  return {
+    status: "done",
+    message: `At ${stamp}, ${name(to)} held ${rows.length} delegation${rows.length === 1 ? "" : "s"} on this entity (as recorded then, even if changed since).`,
+    table: {
+      headers: ["Action", "From", "Period then", "Grant"],
+      rows: rows.map((g) => [actionLabel(g.action_type), name(g.delegator_principal_id), `${when(g.effective_from)} → ${when(g.effective_to)}`, grantRef(g.delegation_id)]),
+    },
+  };
 }

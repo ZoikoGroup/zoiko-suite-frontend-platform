@@ -207,21 +207,47 @@ export function WatchlistPanel({ grants, names, query, now }: { grants: Delegati
 
 // ── guardrails ───────────────────────────────────────────────────────────────
 
-export function GuardrailsPanel({ toReview, query }: { toReview: number; query: Query }) {
-  const rows: { icon: ReactNode; title: string; sub: string; chip: string; tone: "green" | "amber"; link?: string }[] = [
+export function GuardrailsPanel({
+  toReview,
+  refusals30d,
+  approvalBound = [],
+  query,
+}: {
+  toReview: number;
+  refusals30d: number | null;
+  /** Action types whose delegation needs a workflow approval (approval-bound). */
+  approvalBound?: string[];
+  query: Query;
+}) {
+  // The service's own count of refused attempts (self-dealing, a delegator
+  // lacking the authority or its limit, duty conflicts, self-approval…): the
+  // evidence that the bound is enforced, one click from the attempts.
+  const refused = refusals30d ?? 0;
+  const rows: { icon: ReactNode; title: string; sub: string; chip: string; tone: "green" | "amber"; link?: string; testId?: string; hint?: string }[] = [
     {
       icon: <ShieldCheck className="h-[17px] w-[17px]" aria-hidden />,
       title: "Bounded by delegator authority",
-      sub: "Never exceeds the delegator's own authority, limit or entity",
-      chip: "Enforced",
-      tone: "green",
+      sub:
+        refusals30d === null
+          ? "Never exceeds the delegator's own authority, limit or entity"
+          : refused
+            ? `${refused} attempt${refused === 1 ? "" : "s"} to exceed it refused in 30 days`
+            : "No attempt to exceed it in 30 days",
+      chip: refused ? `${refused} refused` : "Enforced",
+      tone: refused ? "amber" : "green",
+      link: refusals30d === null ? undefined : href(query, { tab: "refusals", id: undefined, page: undefined }),
+      testId: "da-guard-refusals",
     },
     {
       icon: <CircleCheck className="h-[17px] w-[17px]" aria-hidden />,
       title: "Independent approval",
-      sub: "Maker-checker and SoD validation",
-      chip: "Required",
+      sub: approvalBound.length
+        ? `Maker-checker and SoD; ${approvalBound.length} action${approvalBound.length === 1 ? "" : "s"} also need a workflow approval`
+        : "Maker-checker and SoD validation",
+      chip: approvalBound.length ? "Workflow-bound" : "Required",
       tone: "green",
+      testId: "da-guard-workflow",
+      hint: approvalBound.length ? `Approval-bound: ${approvalBound.join(", ")}` : undefined,
     },
     {
       icon: <TriangleAlert className="h-[17px] w-[17px]" aria-hidden />,
@@ -268,13 +294,15 @@ export function GuardrailsPanel({ toReview, query }: { toReview: number; query: 
             </>
           );
           return (
-            <li key={r.title}>
+            <li key={r.title} title={r.hint}>
               {r.link ? (
-                <Link href={r.link} scroll={false} className="flex h-[52px] items-center gap-[10px] rounded-[6px] hover:bg-[#f7f9fc] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1b4b7a]/40 dark:hover:bg-slate-800/50">
+                <Link href={r.link} scroll={false} data-testid={r.testId} className="flex h-[52px] items-center gap-[10px] rounded-[6px] hover:bg-[#f7f9fc] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1b4b7a]/40 dark:hover:bg-slate-800/50">
                   {body}
                 </Link>
               ) : (
-                <div className="flex h-[52px] items-center gap-[10px]">{body}</div>
+                <div className="flex h-[52px] items-center gap-[10px]" data-testid={r.testId}>
+                  {body}
+                </div>
               )}
             </li>
           );

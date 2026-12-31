@@ -1,7 +1,8 @@
 // The "Secret details" card of the mock (415px, beside the register): the
-// secret's name and health, four sub-tabs (Details, Access, Rotation, Audit),
-// the "values are never shown" callout, and two commands: Request access and
-// Rotate now. Everything shown is metadata; the vault never returns a value.
+// secret's name and health, sub-tabs (Details, Access, Rotation, Audit,
+// Emergency), the "values are never shown" callout, and two commands: Request
+// access and Rotate now. Everything shown is metadata; the one exception is a
+// governed emergency retrieval, which shows the value once in its own dialog.
 
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -9,9 +10,9 @@ import { Check, Diamond, KeyRound, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { principalLabel } from "@/lib/directory";
 import type { SecretAuditEntry } from "@/lib/api/secret-vault";
-import { PANES, SCOPE_LABEL, STATUS_LABEL, STATUS_TONE, WINDOW_DAYS, duration, envLabel, href, type PaneKey, type Query, type Request, type Secret } from "@/lib/secret-vault-console";
+import { PANES, SCOPE_LABEL, STATUS_LABEL, STATUS_TONE, WINDOW_DAYS, duration, envLabel, href, openException, type PaneKey, type Query, type Request, type Secret } from "@/lib/secret-vault-console";
 import { CARD, CHIP, INK, MUTED } from "@/components/admin/delegations/console/palette";
-import { EndLeaseButton, RequestAccessButton, RotateButton } from "./actions-client";
+import { EmergencyRetrievalButton, EndLeaseButton, OpenExceptionButton, RequestAccessButton, RevokeExceptionButton, RotateButton } from "./actions-client";
 import { fmtDate, fmtTime } from "./register";
 
 function Fact({ k, children, tone }: { k: string; children: ReactNode; tone?: "red" | "green" }) {
@@ -73,6 +74,7 @@ export function DetailCard({
   requests,
   now,
   keys,
+  me,
 }: {
   s: Secret;
   query: Query;
@@ -86,7 +88,10 @@ export function DetailCard({
   requests: Request[] | null;
   now: number;
   keys: { access: string; rotate: string };
+  /** The reader: the person who opened a break-glass window may not use it. */
+  me: string;
 }) {
+  const open = openException(s.exceptions, now);
   const granted = requests?.filter((r) => r.outcome === "granted").length ?? 0;
   const refused = requests?.filter((r) => r.outcome === "refused").length ?? 0;
   return (
@@ -211,18 +216,69 @@ export function DetailCard({
         {pane === "rotation" && (
           <div className="py-2">
             <dl>
-              <Fact k="Rotation target">Every {s.targetDays} days</Fact>
+              <Fact k={s.scheduled ? "Rotates automatically" : "Rotation target"}>Every {s.targetDays} days</Fact>
               <Fact k="Last rotation">{s.lastRotated ? fmtDate(s.lastRotated) : "None recorded"}</Fact>
               <Fact k="Next rotation due" tone={s.status === "overdue" ? "red" : undefined}>
                 {fmtDate(s.nextDue)}
               </Fact>
             </dl>
             <p className={cn("mt-3 text-[11.5px] leading-[17px]", MUTED)}>
-              The target is this console&apos;s rule for a {s.type.toLowerCase()}. {s.lastRotated ? "" : `With no rotation recorded, it counts from when the current rule took effect (${fmtDate(s.activeSince)}). `}
+              {s.scheduled
+                ? "The vault rotates this secret on its own schedule; the date above is when it will. "
+                : `No automatic rotation is set, so the target is this console's rule for a ${s.type.toLowerCase()}. ${s.lastRotated ? "" : `With no rotation recorded, it counts from when the current rule took effect (${fmtDate(s.activeSince)}). `}`}
               Rotating makes the vault generate a new value and end every live lease.
             </p>
             <p className={cn("mt-4 text-[11px] font-semibold uppercase tracking-[0.05em]", MUTED)}>Rotation history</p>
             {rotations === null ? <p className={cn("py-4 text-[12px]", MUTED)}>Rotation history could not be read.</p> : <EventList rows={rotations.slice(0, 6)} empty="No rotation recorded yet." />}
+          </div>
+        )}
+
+        {pane === "emergency" && (
+          <div className="space-y-3 py-2" data-testid="sv-emergency">
+            {s.exceptions === null ? (
+              <p className={cn("py-4 text-[12px]", MUTED)}>Your role cannot see emergency access windows.</p>
+            ) : (
+              <>
+                <p className={cn("text-[12px] leading-[17px]", MUTED)}>
+                  Break-glass: one person opens a time-boxed window with a reason and an incident; a different person may then retrieve the value once. Every step is recorded.
+                </p>
+                {open ? (
+                  open.approved_by_principal_id === me ? (
+                    <p className="rounded-[8px] bg-amber-50 px-3 py-2 text-[12px] text-amber-800 dark:bg-amber-500/10 dark:text-amber-200" data-testid="sv-own-exception">
+                      You opened the window that is open now, so someone else retrieves the value.
+                    </p>
+                  ) : (
+                    <EmergencyRetrievalButton id={s.id} path={s.path} />
+                  )
+                ) : (
+                  <OpenExceptionButton path={s.path} />
+                )}
+                <p className={cn("text-[11px] font-semibold uppercase tracking-[0.05em]", MUTED)}>Windows ({s.exceptions.length})</p>
+                {s.exceptions.length === 0 ? (
+                  <p className={cn("text-[12px]", MUTED)}>No emergency access has been opened for this secret.</p>
+                ) : (
+                  <ul className="divide-y divide-[#eef1f5] dark:divide-slate-800">
+                    {s.exceptions.map((e) => {
+                      const live = e.status === "ACTIVE" && Date.parse(e.expires_at) > now;
+                      return (
+                        <li key={e.exception_id} className="flex items-start justify-between gap-3 py-[8px]" data-testid="sv-exception-row">
+                          <span className="min-w-0">
+                            <span className={cn("block truncate text-[12px] font-medium", INK)} title={e.reason}>
+                              {e.reason}
+                            </span>
+                            <span className={cn("block text-[11px]", MUTED)}>
+                              {live ? "Open" : e.status === "ACTIVE" ? "Expired" : e.status === "REVOKED" ? "Closed" : e.status.toLowerCase()} · {e.evidence_reference} · by {principalLabel(e.approved_by_principal_id)} ·{" "}
+                              {live ? `until ${fmtTime(e.expires_at)}` : fmtDate(e.revoked_at ?? e.expires_at)}
+                            </span>
+                          </span>
+                          {live && <RevokeExceptionButton id={e.exception_id} version={e.record_version} path={s.path} />}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </>
+            )}
           </div>
         )}
 

@@ -78,11 +78,20 @@ export type DelegationGrant = {
   reason?: string;
   approved_by_principal_id?: string | null;
   approved_at?: string | null;
-  approval_method?: "DELEGATOR_SELF" | "DELEGATOR_APPROVAL" | "ADMINISTRATOR_APPROVAL" | "LEGACY_UNRECORDED" | null;
+  approval_method?: "DELEGATOR_SELF" | "DELEGATOR_APPROVAL" | "ADMINISTRATOR_APPROVAL" | "WORKFLOW_APPROVAL" | "LEGACY_UNRECORDED" | null;
   suspended_by_principal_id?: string | null;
   suspended_at?: string | null;
   suspension_reason?: string | null;
   revocation_reason?: string | null;
+  /**
+   * Approval-bound (30 Dec 2026): the action type was in the deployment's
+   * APPROVAL_BOUND_ACTIONS at creation, so the grant becomes ACTIVE only
+   * through an APPROVED workflow-svc approval.
+   */
+  workflow_bound?: boolean;
+  /** The workflow-svc approval opened for it, and who it was sent to. */
+  approval_workflow_id?: string | null;
+  approval_workflow_approver_id?: string | null;
 };
 
 /**
@@ -117,6 +126,12 @@ export async function listDelegations(params: {
   status?: DelegationStatus;
   limit?: number;
   offset?: number;
+  /** A next cursor this read returned (X-Next-Cursor); cannot be combined with offset or asOf. */
+  cursor?: string;
+  /** RFC 3339: the grants that were in force at that instant, from the append-only history. */
+  asOf?: string;
+  /** Receives the next page's cursor, or null when this was the last page. */
+  onNextCursor?: (cursor: string | null) => void;
 }): Promise<ApiResult<DelegationGrant[]>> {
   return apiGet<DelegationGrant[]>("delegatedAuthority", "/v1/delegations/", {
     identity: params.identity,
@@ -127,6 +142,208 @@ export async function listDelegations(params: {
       status: params.status,
       limit: params.limit,
       offset: params.offset,
+      cursor: params.cursor,
+      as_of: params.asOf,
+    },
+    onHeaders: params.onNextCursor ? (h) => params.onNextCursor!(h.get("X-Next-Cursor")) : undefined,
+  });
+}
+
+/**
+ * Read a whole register by following the keyset cursor (API-4), up to
+ * `maxPages` pages of `limit` rows. `truncated` says rows were left unread,
+ * so a caller can name that instead of showing a short register as complete.
+ */
+export async function listAllDelegations(params: {
+  identity: Identity;
+  legalEntityId?: string;
+  limit?: number;
+  maxPages?: number;
+}): Promise<ApiResult<DelegationGrant[]> & { truncated?: boolean }> {
+  const limit = params.limit ?? 500;
+  const maxPages = params.maxPages ?? 5;
+  const rows: DelegationGrant[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < maxPages; page++) {
+    const box: { next: string | null } = { next: null };
+    const r = await listDelegations({
+      identity: params.identity,
+      legalEntityId: params.legalEntityId,
+      limit,
+      cursor,
+      onNextCursor: (c) => (box.next = c),
+    });
+    if (!r.ok) return page === 0 ? r : { ok: true, data: rows, truncated: true };
+    rows.push(...r.data);
+    if (!box.next || r.data.length < limit) return { ok: true, data: rows, truncated: false };
+    cursor = box.next;
+  }
+  return { ok: true, data: rows, truncated: true };
+}
+
+// ── evidence reads (29 Dec 2026) ──────────────────────────────────────────────
+//
+// Three facts the service always recorded and, until 29 Dec, never served:
+// every transition of a grant, every refused attempt, and the register in
+// figures. Scoped like the register: with legalEntityId the reader needs
+// DELEGATION_VIEW there; without it the answer is their own.
+
+export type HistoryTransition = "PROPOSED" | "APPROVAL_REQUESTED" | "ACTIVATED" | "SUSPENDED" | "RESUMED" | "EXTENDED" | "REVOKED" | "EXPIRED";
+
+/** One row of the append-only delegation_history, with the grant's scope. */
+export type HistoryEntry = {
+  history_id: number;
+  delegation_id: string;
+  version: number;
+  transition: HistoryTransition;
+  status: DelegationStatus;
+  effective_from: string;
+  effective_to: string;
+  /** Who made the change; `system:expiry` for the expiry sweeper. */
+  actor_principal_id: string;
+  reason?: string | null;
+  recorded_at: string;
+  legal_entity_id: string;
+  delegator_principal_id: string;
+  delegate_principal_id: string;
+  action_type: string;
+};
+
+/** One refused attempt to grant or widen authority. */
+export type RefusedEscalation = {
+  refused_id: string;
+  legal_entity_id: string;
+  caller_principal_id: string;
+  delegator_principal_id: string;
+  delegate_principal_id: string;
+  action_type: string;
+  effective_from: string;
+  effective_to: string;
+  refusal_reason: string;
+  correlation_id?: string;
+  request_id?: string;
+  source_channel?: string;
+  refused_at: string;
+};
+
+export type DelegationSummary = {
+  scope: "entity" | "self";
+  legal_entity_id?: string;
+  as_at: string;
+  total: number;
+  by_status: Record<string, number>;
+  in_force: number;
+  scheduled: number;
+  expiring_soon: number;
+  expiring_within_days: number;
+  awaiting_approval: number;
+  on_behalf_live: number;
+  capped_live: number;
+  refusals_30d: number;
+  by_action: { action_type: string; in_force: number; live: number }[];
+};
+
+/** Every transition of one grant, oldest first (a party, or DELEGATION_VIEW on its entity). */
+export async function getDelegationHistory(params: { identity: Identity; delegationId: string }): Promise<ApiResult<HistoryEntry[]>> {
+  return apiGet<HistoryEntry[]>("delegatedAuthority", `/v1/delegations/${encodeURIComponent(params.delegationId)}/history`, {
+    identity: params.identity,
+  });
+}
+
+/** Follow a cursor-paged evidence read up to maxPages. */
+async function followPages<T>(
+  path: string,
+  identity: Identity,
+  query: Record<string, string | number | undefined>,
+  maxPages: number,
+): Promise<ApiResult<T[]> & { truncated?: boolean }> {
+  const out: T[] = [];
+  let cursor: string | undefined;
+  const limit = Number(query.limit ?? 500);
+  for (let page = 0; page < maxPages; page++) {
+    const box: { next: string | null } = { next: null };
+    const r = await apiGet<T[]>("delegatedAuthority", path, {
+      identity,
+      query: { ...query, limit, cursor },
+      onHeaders: (h) => (box.next = h.get("X-Next-Cursor")),
+    });
+    if (!r.ok) return page === 0 ? r : { ok: true, data: out, truncated: true };
+    out.push(...r.data);
+    if (!box.next || r.data.length < limit) return { ok: true, data: out, truncated: false };
+    cursor = box.next;
+  }
+  return { ok: true, data: out, truncated: true };
+}
+
+/** The register's lifecycle event log, newest first. */
+export async function listDelegationHistory(params: {
+  identity: Identity;
+  legalEntityId?: string;
+  transition?: HistoryTransition;
+  limit?: number;
+  maxPages?: number;
+}): Promise<ApiResult<HistoryEntry[]> & { truncated?: boolean }> {
+  return followPages<HistoryEntry>(
+    "/v1/delegations/history",
+    params.identity,
+    { legal_entity_id: params.legalEntityId, transition: params.transition, limit: params.limit ?? 500 },
+    params.maxPages ?? 2,
+  );
+}
+
+/** Refused attempts, newest first: the entity's (DELEGATION_VIEW), or the reader's own and those naming them as delegator. */
+export async function listDelegationRefusals(params: {
+  identity: Identity;
+  legalEntityId?: string;
+  refusalReason?: string;
+  limit?: number;
+  maxPages?: number;
+}): Promise<ApiResult<RefusedEscalation[]> & { truncated?: boolean }> {
+  return followPages<RefusedEscalation>(
+    "/v1/delegations/refusals",
+    params.identity,
+    { legal_entity_id: params.legalEntityId, refusal_reason: params.refusalReason, limit: params.limit ?? 500 },
+    params.maxPages ?? 2,
+  );
+}
+
+export async function getDelegationSummary(params: {
+  identity: Identity;
+  legalEntityId?: string;
+  expiringWithinDays?: number;
+}): Promise<ApiResult<DelegationSummary>> {
+  return apiGet<DelegationSummary>("delegatedAuthority", "/v1/delegations/summary", {
+    identity: params.identity,
+    query: { legal_entity_id: params.legalEntityId, expiring_within_days: params.expiringWithinDays },
+  });
+}
+
+export type DelegationChainStep = {
+  step_number: number;
+  delegation_id: string;
+  delegator_principal_id: string;
+  delegate_principal_id: string;
+  action_type: string;
+  effective_from: string;
+  effective_to: string;
+  status: DelegationStatus;
+};
+
+/** ExplainDelegationChain: every link by which authority flows from one person to another now (DELEGATION_VIEW). */
+export async function explainDelegationChain(params: {
+  identity: Identity;
+  legalEntityId: string;
+  startPrincipalId: string;
+  targetPrincipalId: string;
+  actionType: string;
+}): Promise<ApiResult<{ found: boolean; chain: DelegationChainStep[] }>> {
+  return apiGet<{ found: boolean; chain: DelegationChainStep[] }>("delegatedAuthority", "/v1/delegations/explain", {
+    identity: { ...params.identity, legalEntityId: params.legalEntityId },
+    query: {
+      legal_entity_id: params.legalEntityId,
+      start_principal_id: params.startPrincipalId,
+      target_principal_id: params.targetPrincipalId,
+      action_type: params.actionType,
     },
   });
 }
@@ -226,6 +443,40 @@ export async function transitionDelegation(params: {
   );
 }
 
+/** GET /v1/delegations/approval-policy: the action types that need a workflow approval. */
+export type ApprovalPolicy = {
+  approval_bound_actions: string[];
+  approver_rule: string;
+  workflow_type: string;
+  workflow_available: boolean;
+};
+
+export async function getApprovalPolicy(params: { identity: Identity }): Promise<ApiResult<ApprovalPolicy>> {
+  return apiGet<ApprovalPolicy>("delegatedAuthority", "/v1/delegations/approval-policy", { identity: params.identity });
+}
+
+/**
+ * Open the workflow-svc approval of an approval-bound PROPOSED grant, addressed
+ * to a person who is not its maker, delegator or delegate and who holds the
+ * action in their own right. The grant stays PROPOSED; activate records the
+ * approval once it is APPROVED.
+ */
+export async function requestDelegationApproval(params: {
+  identity: Identity;
+  delegationId: string;
+  legalEntityId: string;
+  expectedVersion: number;
+  approverPrincipalId: string;
+  reason: string;
+}): Promise<ApiWriteResult<DelegationGrant>> {
+  return apiPost<DelegationGrant>(
+    "delegatedAuthority",
+    `/v1/delegations/${encodeURIComponent(params.delegationId)}/request-approval?expected_version=${params.expectedVersion}`,
+    { approver_principal_id: params.approverPrincipalId, reason: params.reason },
+    { identity: { ...params.identity, legalEntityId: params.legalEntityId } },
+  );
+}
+
 /** Revoke a delegation. Terminal; a revoked grant cannot be reinstated. */
 export async function revokeDelegation(params: {
   identity: Identity;
@@ -301,6 +552,26 @@ const CODE_TEXT: Record<string, string> = {
   delegate_is_delegator: "The delegator and the delegate are the same person. A delegation to yourself grants nothing.",
   invalid_time_window: "The end must be after the start.",
   missing_fields: "Some required details are missing.",
+  idempotency_mismatch: "This form was already sent with different details. Close it and open it again.",
+  invalid_cursor: "The page position was not one the register gave out. Reload the page.",
+  invalid_as_of: "The date is not valid.",
+  invalid_filter: "A date look-up cannot be combined with a status filter.",
+  unknown_transition: "That is not a lifecycle event the register records.",
+  unknown_reason: "That is not a refusal reason the register records.",
+  invalid_horizon: "The expiry horizon must be between 1 and 90 days.",
+  workflow_approval_required:
+    "This action needs a workflow approval by a second person before the delegation is in force. Request the approval, then record it once it is approved.",
+  approval_not_valid:
+    "The workflow approval is not a valid approval of this delegation yet: it must be approved, for this delegation, by someone who is not its maker, delegator or delegate and who holds the action.",
+  approver_not_independent: "The approver cannot be the person who made, gives or receives this delegation.",
+  approver_lacks_authority: "The approver does not hold this action in their own right on this entity, so they cannot approve delegating it.",
+  not_approval_bound: "This delegation does not need a workflow approval; its delegator or an administrator approves it.",
+  approval_already_requested: "An approval of this delegation is already open in the workflow. Wait for the approver's decision.",
+  approval_already_given: "The approval was already given. Record it to bring the delegation into force.",
+  workflow_refused: "The workflow service refused the approval request (for example the approver may not approve on this entity).",
+  approval_service_unavailable: "The workflow service could not be reached, so nothing was checked and nothing changed. Try again in a minute.",
+  identity_mismatch: "Your sign-in does not match the request. Sign in again.",
+  tenant_scope_mismatch: "Your sign-in belongs to a different organisation. Sign in again.",
   not_found: "This delegation is not in your organisation, or you may not read it.",
   forbidden: "Your role is not granted this on this legal entity, so nothing was changed.",
   authz_unavailable: "authorization-svc could not be reached, so nothing was checked and nothing was written. Try again in a minute.",

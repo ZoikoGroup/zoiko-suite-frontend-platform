@@ -60,7 +60,15 @@ export function TrendChart({ data }: { data: TrendPoint[] }) {
             stroke={GREEN}
             strokeWidth={2}
             fill="url(#wf-trend-fill)"
-            dot={false}
+            // A dot on each day that had approvals, so a single day's peak
+            // reads as a count rather than a spike.
+            dot={(props: { cx?: number; cy?: number; index?: number; payload?: TrendPoint }) =>
+              props.payload && props.payload.approved > 0 && props.cx !== undefined && props.cy !== undefined ? (
+                <circle key={props.index} cx={props.cx} cy={props.cy} r={3} fill={GREEN} stroke="white" strokeWidth={1.5} />
+              ) : (
+                <g key={props.index} />
+              )
+            }
             activeDot={{ r: 4 }}
             isAnimationActive={false}
           />

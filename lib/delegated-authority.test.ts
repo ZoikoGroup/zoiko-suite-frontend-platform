@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { DelegationGrant } from "@/lib/api/delegations";
+import type { DelegationGrant, HistoryEntry, RefusedEscalation } from "@/lib/api/delegations";
 import type { SoDException } from "@/lib/api/authorization";
 import {
   actionLabel,
@@ -7,13 +7,20 @@ import {
   canApprove,
   chainGrant,
   decisionOf,
+  eventOfHistory,
+  eventsFromHistory,
   eventsOf,
+  filterEvents,
   formatAmount,
   grantRef,
   href,
+  isApprovalBound,
   kpisOf,
   limitText,
   matrixOf,
+  recentRefusals,
+  refusalLabel,
+  refusalRows,
   rowsFor,
   stateOf,
   tabCounts,
@@ -21,6 +28,7 @@ import {
   toMinorUnits,
   toReview,
   watchlist,
+  workflowStage,
   type Names,
 } from "./delegated-authority";
 
@@ -247,5 +255,134 @@ describe("href and csv", () => {
     expect(head.split(",")[0]).toBe("Grant ID");
     expect(row).toContain("'=HYPERLINK(1)");
     expect(row).toContain("Bob Brown");
+  });
+});
+
+describe("service history as audit events (29 Dec 2026)", () => {
+  let hid = 0;
+  const h = (p: Partial<HistoryEntry>): HistoryEntry => ({
+    history_id: ++hid,
+    delegation_id: "aaaa1111-0000-0000-0000-000000000001",
+    version: 1,
+    transition: "ACTIVATED",
+    status: "ACTIVE",
+    effective_from: iso(-5),
+    effective_to: iso(5),
+    actor_principal_id: "alice",
+    reason: null,
+    recorded_at: iso(-5),
+    legal_entity_id: "e1",
+    delegator_principal_id: "alice",
+    delegate_principal_id: "bob",
+    action_type: "INVOICE_APPROVE",
+    ...p,
+  });
+
+  it("reads ACTIVATED at v1 as a grant, later as an approval, and names resumes and extensions", () => {
+    expect(eventOfHistory(h({ version: 1 })).kind).toBe("granted");
+    expect(eventOfHistory(h({ version: 2 })).kind).toBe("approved");
+    expect(eventOfHistory(h({ transition: "RESUMED", version: 4 })).label).toBe("Resumed");
+    const ext = eventOfHistory(h({ transition: "EXTENDED", version: 5, effective_to: "2027-01-15T12:00:00Z", reason: "leave extended" }));
+    expect(ext.kind).toBe("extended");
+    expect(ext.detail).toBe("Now ends 15 Jan 2027 · leave extended");
+    expect(ext.version).toBe(5);
+    expect(ext.entityId).toBe("e1");
+  });
+
+  it("shows the sweeper as System and the migration seed in words", () => {
+    const exp = eventOfHistory(h({ transition: "EXPIRED", actor_principal_id: "system:expiry", reason: "window ended" }));
+    expect(exp.actor).toBeNull();
+    expect(exp.detail).toBe("Its period ended");
+    expect(eventOfHistory(h({ reason: "seeded by migration 000010" })).detail).toBe("Recorded before the history was kept");
+  });
+
+  it("orders the log newest first and filters it", () => {
+    const rows = [
+      h({ version: 1, recorded_at: iso(-3) }),
+      h({ version: 2, transition: "SUSPENDED", recorded_at: iso(-2), reason: "audit hold" }),
+      h({ version: 1, recorded_at: iso(-1), delegation_id: "bbbb2222-0000-0000-0000-000000000002", legal_entity_id: "e2", action_type: "PO_ISSUE" }),
+    ];
+    const ev = eventsFromHistory(rows);
+    expect(ev.map((e) => e.at)).toEqual([iso(-1), iso(-2), iso(-3)]);
+    expect(filterEvents(ev, { entity: "e2" }, names)).toHaveLength(1);
+    expect(filterEvents(ev, { action: "INVOICE_APPROVE" }, names)).toHaveLength(2);
+    expect(filterEvents(ev, { q: "audit hold" }, names).map((e) => e.kind)).toEqual(["suspended"]);
+  });
+});
+
+describe("refused attempts (29 Dec 2026)", () => {
+  const r = (p: Partial<RefusedEscalation>): RefusedEscalation => ({
+    refused_id: Math.random().toString(16).slice(2),
+    legal_entity_id: "e1",
+    caller_principal_id: "mallory",
+    delegator_principal_id: "alice",
+    delegate_principal_id: "mallory",
+    action_type: "PAYMENT_APPROVE",
+    effective_from: iso(0),
+    effective_to: iso(2),
+    refusal_reason: "self_dealing",
+    refused_at: iso(-1),
+    ...p,
+  });
+
+  it("names every reason in words and falls back for an unknown one", () => {
+    expect(refusalLabel("self_dealing").label).toBe("Self-dealing");
+    expect(refusalLabel("delegator_authority_delegated").label).toBe("Onward delegation");
+    expect(refusalLabel("brand_new_reason").label).toBe("brand new reason");
+  });
+
+  it("filters by entity, reason, action and search, newest first", () => {
+    const all = [
+      r({ refused_at: iso(-3) }),
+      r({ refused_at: iso(-1), refusal_reason: "sod_conflict", legal_entity_id: "e2" }),
+      r({ refused_at: iso(-2), action_type: "PO_ISSUE" }),
+    ];
+    expect(refusalRows(all, {}, names).map((x) => x.refused_at)).toEqual([iso(-1), iso(-2), iso(-3)]);
+    expect(refusalRows(all, { entity: "e2" }, names)).toHaveLength(1);
+    expect(refusalRows(all, { reason: "self_dealing" }, names)).toHaveLength(2);
+    expect(refusalRows(all, { action: "PO_ISSUE" }, names)).toHaveLength(1);
+    expect(refusalRows(all, { q: "duty conflict" }, names)).toHaveLength(1);
+  });
+
+  it("counts the last 30 days only", () => {
+    expect(recentRefusals([r({ refused_at: iso(-1) }), r({ refused_at: iso(-29) }), r({ refused_at: iso(-31) })], NOW)).toBe(2);
+  });
+});
+
+describe("approval-bound delegations (30 Dec 2026)", () => {
+  it("reads the workflow approval and the two waiting stages", () => {
+    expect(decisionOf(grant({ approval_method: "WORKFLOW_APPROVAL" })).label).toBe("Workflow approved");
+    const waiting = grant({ status: "PROPOSED", approval_method: null, workflow_bound: true });
+    expect(decisionOf(waiting).label).toBe("Needs workflow approval");
+    expect(decisionOf({ ...waiting, approval_workflow_id: "wf-1" }).label).toBe("Awaiting workflow");
+    expect(decisionOf(grant({ status: "PROPOSED", approval_method: null })).label).toBe("Awaiting approval");
+  });
+
+  it("knows where an approval-bound grant stands", () => {
+    expect(workflowStage({ status: "PROPOSED", workflow_bound: true, approval_workflow_id: null })).toBe("request");
+    expect(workflowStage({ status: "PROPOSED", workflow_bound: true, approval_workflow_id: "wf-1" })).toBe("awaiting");
+    expect(workflowStage({ status: "ACTIVE", workflow_bound: true, approval_workflow_id: "wf-1" })).toBeNull();
+    expect(workflowStage({ status: "PROPOSED", workflow_bound: false, approval_workflow_id: null })).toBeNull();
+  });
+
+  it("matches the policy whatever the reader types", () => {
+    const bound = ["CONTRACT_ACTIVATE", "PAYMENT_RELEASE"];
+    expect(isApprovalBound("contract activate", bound)).toBe(true);
+    expect(isApprovalBound(" PAYMENT_RELEASE ", bound)).toBe(true);
+    expect(isApprovalBound("CONTRACT_UPDATE", bound)).toBe(false);
+    expect(isApprovalBound("", bound)).toBe(false);
+  });
+
+  it("names the approval request in the history and the new refusals", () => {
+    const e = eventOfHistory({
+      history_id: 9, delegation_id: "d1", version: 2, transition: "APPROVAL_REQUESTED", status: "PROPOSED",
+      effective_from: iso(-1), effective_to: iso(5), actor_principal_id: "alice", reason: "needs a second approver",
+      recorded_at: iso(-1), legal_entity_id: "e1", delegator_principal_id: "alice", delegate_principal_id: "bob", action_type: "CONTRACT_ACTIVATE",
+    });
+    expect(e.kind).toBe("approval_requested");
+    expect(e.label).toBe("Approval requested");
+    expect(e.detail).toBe("needs a second approver");
+    expect(refusalLabel("workflow_approval_required").label).toBe("No workflow approval");
+    expect(refusalLabel("approval_not_valid").label).toBe("Approval not valid");
   });
 });

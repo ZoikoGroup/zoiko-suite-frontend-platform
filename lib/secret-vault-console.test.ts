@@ -9,6 +9,7 @@ import {
   envOf,
   href,
   kpisOf,
+  openException,
   pathwayOf,
   postureOf,
   refOf,
@@ -142,6 +143,50 @@ describe("rotation status", () => {
     expect(m.byPath.get("finance/prod/db")!.status).toBe("due");
     expect(m.byPath.get("legal/prod/doc-key")!.status).toBe("healthy"); // 365-day target
     expect(m.byPath.get("legal/prod/doc-key")!.targetDays).toBe(365);
+  });
+
+  // 28 Dec 2026: the vault's own schedule, when the rule has one, beats the console's target.
+  it("uses the vault's rotation schedule when the rule has one", () => {
+    const sched = version("billing/prod/webhook", "WEBHOOK_SIGNING", { effective_from: iso(-400), rotation_interval_seconds: 30 * 86_400, next_rotation_at: iso(5) });
+    const late = version("billing/prod/old", "WEBHOOK_SIGNING", { rotation_interval_seconds: 7 * 86_400, next_rotation_at: iso(-2) });
+    const plain = version("billing/prod/plain", "WEBHOOK_SIGNING", { effective_from: iso(-10) });
+    const m = buildModel(input({ versions: [sched, late, plain] }));
+    const a = m.byPath.get("billing/prod/webhook")!;
+    expect(a.scheduled).toBe(true);
+    expect(a.targetDays).toBe(30);
+    expect(a.nextDue).toBe(iso(5));
+    expect(a.status).toBe("due"); // 5 days out, inside 14 — not overdue from its 400-day-old rule
+    expect(m.byPath.get("billing/prod/old")!.status).toBe("overdue");
+    expect(m.byPath.get("billing/prod/plain")!.scheduled).toBe(false);
+  });
+
+  it("gives each secret its own break-glass windows and finds the open one", () => {
+    const ex = (path: string, status: string, expires: string, created: string): SharedSecretException => ({
+      exception_id: `${path}-${status}-${created}`,
+      secret_path: path,
+      reason: "incident",
+      evidence_reference: "INC-1",
+      approved_by_principal_id: "ops-a",
+      tenant_id: T,
+      expires_at: expires,
+      status,
+      created_at: created,
+      revoked_at: null,
+      revoked_by: null,
+      record_version: 1,
+    });
+    const v = version("payments/prod/key", "PRIVATE_KEY");
+    const m = buildModel(
+      input({
+        versions: [v],
+        exceptions: [ex("payments/prod/key", "REVOKED", iso(1), iso(-3)), ex("payments/prod/key", "ACTIVE", iso(1), iso(-1)), ex("other/prod/x", "ACTIVE", iso(1), iso(-1))],
+      }),
+    );
+    const s = m.byPath.get("payments/prod/key")!;
+    expect(s.exceptions!.map((e) => e.status)).toEqual(["ACTIVE", "REVOKED"]);
+    expect(openException(s.exceptions, NOW)!.status).toBe("ACTIVE");
+    expect(openException([ex("p", "ACTIVE", iso(-1), iso(-2))], NOW)).toBeNull(); // expired
+    expect(buildModel(input({ versions: [v], exceptions: null })).secrets[0].exceptions).toBeNull();
   });
 
   it("calls a secret with an empty allow list locked, whatever its rotation", () => {

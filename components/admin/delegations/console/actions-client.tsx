@@ -7,12 +7,12 @@
 
 import Link from "next/link";
 import { useId, useState, type ReactNode } from "react";
-import { CalendarPlus, CheckCircle2, LockKeyhole, Pause, Play, Plus, XCircle } from "lucide-react";
+import { CalendarPlus, CheckCircle2, GitBranch, LockKeyhole, Pause, Play, Plus, Send, XCircle } from "lucide-react";
 import { ActionDialog } from "@/components/admin/authorization/kit/ActionDialog";
 import { FIELD, HINT, LABEL } from "@/components/admin/shared/form";
 import { cn } from "@/lib/utils";
-import { changeDelegationAction, extendDelegationAction, requestDelegationAction } from "@/app/admin/delegations/actions";
-import { actionLabel, COMMON_ACTIONS, type State } from "@/lib/delegated-authority";
+import { changeDelegationAction, explainChainAction, extendDelegationAction, requestApprovalAction, requestDelegationAction } from "@/app/admin/delegations/actions";
+import { actionLabel, COMMON_ACTIONS, isApprovalBound, type State } from "@/lib/delegated-authority";
 import { DateTimeField } from "./client";
 import { GOLD, OUTLINE } from "./palette";
 
@@ -40,13 +40,17 @@ function RequestFields({
   entities,
   defaultEntity,
   actions,
+  approvalBound,
 }: {
   me: string;
   people: [string, string][];
   entities: [string, string][];
   defaultEntity?: string;
   actions: string[];
+  approvalBound: string[];
 }) {
+  const [action, setAction] = useState("");
+  const bound = isApprovalBound(action, approvalBound);
   const [start] = useState(() => {
     const d = new Date();
     d.setSeconds(0, 0);
@@ -81,7 +85,17 @@ function RequestFields({
         <label htmlFor="da-action" className={LABEL}>
           What they may do <span className="text-rose-500">*</span>
         </label>
-        <input id="da-action" name="action_type" list={listId} required placeholder="e.g. INVOICE_APPROVE" autoComplete="off" className={cn(FIELD, "font-mono")} />
+        <input
+          id="da-action"
+          name="action_type"
+          list={listId}
+          required
+          placeholder="e.g. INVOICE_APPROVE"
+          autoComplete="off"
+          value={action}
+          onChange={(e) => setAction(e.target.value)}
+          className={cn(FIELD, "font-mono")}
+        />
         <datalist id={listId}>
           {actions.map((a) => (
             <option key={a} value={a}>
@@ -91,6 +105,33 @@ function RequestFields({
         </datalist>
         <p className={HINT}>One action per delegation. You can only delegate an action you hold yourself.</p>
       </div>
+
+      {bound && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-500/30 dark:bg-amber-500/10" data-testid="da-bound-note">
+          <p className="text-[12.5px] font-semibold text-amber-900 dark:text-amber-200">This action needs a workflow approval</p>
+          <p className="mt-1 text-[11.5px] leading-[16px] text-amber-900/80 dark:text-amber-200/80">
+            The delegation stays a proposal until a second person approves it in the workflow. Choose someone who holds this action and is not you, the
+            delegator or the delegate.
+          </p>
+          <label htmlFor="da-approver" className={cn(LABEL, "mt-3")}>
+            Approver <span className="text-rose-500">*</span>
+          </label>
+          {others.length > 0 ? (
+            <select id="da-approver" name="workflow_approver_principal_id" required defaultValue="" className={FIELD}>
+              <option value="" disabled>
+                Choose a person
+              </option>
+              {others.map(([id, name]) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input id="da-approver" name="workflow_approver_principal_id" required placeholder="Principal ID" autoComplete="off" className={FIELD} />
+          )}
+        </div>
+      )}
 
       <div>
         <label htmlFor="da-entity" className={LABEL}>
@@ -169,6 +210,8 @@ export function RequestDelegation(props: {
   entities: [string, string][];
   defaultEntity?: string;
   actions: string[];
+  /** Action types whose delegation needs a workflow approval. */
+  approvalBound?: string[];
   /** Minted per page render; a resubmitted form replays instead of granting twice. */
   correlationId: string;
 }) {
@@ -196,14 +239,158 @@ export function RequestDelegation(props: {
         </button>
       )}
     >
-      <RequestFields me={props.me} people={props.people} entities={props.entities} defaultEntity={props.defaultEntity} actions={actions} />
+      <RequestFields
+        me={props.me}
+        people={props.people}
+        entities={props.entities}
+        defaultEntity={props.defaultEntity}
+        actions={actions}
+        approvalBound={props.approvalBound ?? []}
+      />
+    </ActionDialog>
+  );
+}
+
+// ── Explain a chain (header) ─────────────────────────────────────────────────
+
+function ExplainFields({ people, entities, defaultEntity, actions }: { people: [string, string][]; entities: [string, string][]; defaultEntity?: string; actions: string[] }) {
+  const [mode, setMode] = useState<"now" | "date">("now");
+  const [at] = useState(() => {
+    const d = new Date(Date.now() - 86_400_000);
+    d.setSeconds(0, 0);
+    return d.toISOString();
+  });
+  const listId = useId();
+  const personSelect = (id: string, name: string, label: string, required: boolean) => (
+    <div>
+      <label htmlFor={id} className={LABEL}>
+        {label} {required && <span className="text-rose-500">*</span>}
+      </label>
+      {people.length > 0 ? (
+        <select id={id} name={name} required={required} defaultValue="" className={FIELD}>
+          <option value="" disabled>
+            Choose a person
+          </option>
+          {people.map(([pid, pname]) => (
+            <option key={pid} value={pid}>
+              {pname}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <input id={id} name={name} required={required} placeholder="Principal ID" autoComplete="off" className={FIELD} />
+      )}
+    </div>
+  );
+  return (
+    <>
+      <fieldset>
+        <legend className={LABEL}>Question</legend>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {(
+            [
+              ["now", "Does authority pass now?", "Through which delegations one person's authority reaches another today."],
+              ["date", "Who held it on a date?", "The delegations a person held at a past moment, as recorded then."],
+            ] as const
+          ).map(([v, title, hint]) => (
+            <label
+              key={v}
+              className={cn(
+                "cursor-pointer rounded-xl border p-3 text-[12.5px]",
+                mode === v ? "border-[#1b4b7a] bg-[#eef4fb] dark:border-blue-400 dark:bg-blue-500/10" : "border-slate-200 dark:border-slate-700",
+              )}
+            >
+              <input type="radio" name="mode" value={v} checked={mode === v} onChange={() => setMode(v)} className="sr-only" />
+              <span className="block font-semibold text-slate-800 dark:text-slate-100">{title}</span>
+              <span className="mt-0.5 block text-[11.5px] text-slate-500 dark:text-slate-400">{hint}</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <div>
+        <label htmlFor="da-x-entity" className={LABEL}>
+          Legal entity <span className="text-rose-500">*</span>
+        </label>
+        {entities.length > 0 ? (
+          <select id="da-x-entity" name="legal_entity_id" required defaultValue={defaultEntity ?? ""} className={FIELD}>
+            <option value="" disabled>
+              Choose an entity
+            </option>
+            {entities.map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input id="da-x-entity" name="legal_entity_id" required defaultValue={defaultEntity} placeholder="Legal entity ID" className={FIELD} />
+        )}
+      </div>
+      {mode === "now" && personSelect("da-x-from", "from_principal_id", "Whose authority (delegator)", true)}
+      {personSelect("da-x-to", "to_principal_id", mode === "now" ? "Who may be acting on it (delegate)" : "Whose delegations", true)}
+      <div>
+        <label htmlFor="da-x-action" className={LABEL}>
+          Action {mode === "now" && <span className="text-rose-500">*</span>}
+        </label>
+        <input id="da-x-action" name="action_type" list={listId} required={mode === "now"} placeholder={mode === "now" ? "e.g. INVOICE_APPROVE" : "Any action"} autoComplete="off" className={cn(FIELD, "font-mono")} />
+        <datalist id={listId}>
+          {actions.map((a) => (
+            <option key={a} value={a}>
+              {actionLabel(a)}
+            </option>
+          ))}
+        </datalist>
+      </div>
+      {mode === "date" && <DateTimeField id="da-x-at" name="as_of" label="At" defaultValue={at} required />}
+      <p className={HINT}>Read-only. Needs the delegation viewer right (DELEGATION_VIEW) on the entity.</p>
+    </>
+  );
+}
+
+export function ExplainChain(props: { people: [string, string][]; entities: [string, string][]; defaultEntity?: string; actions: string[] }) {
+  const actions = [...new Set([...COMMON_ACTIONS, ...props.actions])].sort();
+  return (
+    <ActionDialog
+      label="Explain a chain"
+      title="Explain a chain"
+      description="Ask the register how a person comes to hold delegated authority — now, or at a moment in the past."
+      action={explainChainAction}
+      submitLabel="Look up"
+      tone="primary"
+      variant="drawer"
+      renderTrigger={(open) => (
+        <button
+          type="button"
+          onClick={open}
+          data-testid="da-explain"
+          className={cn("inline-flex h-[38px] items-center gap-[9px] rounded-[8px] px-[16px] text-[12.5px] font-semibold", OUTLINE)}
+        >
+          <GitBranch className="h-[15px] w-[15px]" aria-hidden /> Explain a chain
+        </button>
+      )}
+    >
+      <ExplainFields people={props.people} entities={props.entities} defaultEntity={props.defaultEntity} actions={actions} />
     </ActionDialog>
   );
 }
 
 // ── Drawer actions ───────────────────────────────────────────────────────────
 
-type Grant = { id: string; entity: string; version: number; ref: string; to: string; state: State; extendKey: string };
+type Grant = {
+  id: string;
+  entity: string;
+  version: number;
+  ref: string;
+  to: string;
+  state: State;
+  extendKey: string;
+  /** Approval-bound and awaiting approval: "request" (none asked for) or "awaiting" (open in the workflow). */
+  workflow?: "request" | "awaiting" | null;
+  /** The grant's three parties, who may not approve it. */
+  parties?: string[];
+  /** Approval-bound: not extended (a longer window is a new delegation, approved again). */
+  bound?: boolean;
+};
 
 function Change({
   g,
@@ -217,7 +404,7 @@ function Change({
   trigger,
 }: {
   g: Grant;
-  step: "approve" | "reject" | "suspend" | "resume" | "revoke";
+  step: "approve" | "record" | "reject" | "suspend" | "resume" | "revoke";
   label: string;
   title: string;
   description: string;
@@ -246,8 +433,58 @@ function Change({
 const FOOT = "inline-flex h-[32px] flex-1 items-center justify-center gap-[8px] rounded-[7px] text-[11.5px] font-semibold";
 const SMALL = "inline-flex h-[26px] items-center gap-1.5 rounded-[6px] px-2 text-[11.5px] font-medium text-[#1b4b7a] hover:bg-[#eef3f9] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1b4b7a]/40 dark:text-blue-300 dark:hover:bg-slate-800";
 
+/** Send an approval-bound grant to an approver in the workflow. */
+function RequestApproval({ g, people, again, trigger }: { g: Grant; people: [string, string][]; again: boolean; trigger: (open: () => void) => ReactNode }) {
+  const eligible = people.filter(([id]) => !(g.parties ?? []).includes(id));
+  return (
+    <ActionDialog
+      label={again ? "Ask again" : "Request approval"}
+      title={`${again ? "Ask again for" : "Request"} approval of ${g.ref}`}
+      description="This action is approval-bound: a second person approves the delegation in the workflow. They must hold the action themselves and not be its maker, delegator or delegate. A request that is still open cannot be replaced."
+      action={requestApprovalAction}
+      hidden={{ delegation_id: g.id, legal_entity_id: g.entity, version: g.version }}
+      submitLabel="Send for approval"
+      tone="accent"
+      refreshOnClose
+      renderTrigger={trigger}
+    >
+      <div>
+        <label htmlFor={`da-ra-${g.id}`} className={LABEL}>
+          Approver <span className="text-rose-500">*</span>
+        </label>
+        {eligible.length > 0 ? (
+          <select id={`da-ra-${g.id}`} name="approver_principal_id" required defaultValue="" className={FIELD}>
+            <option value="" disabled>
+              Choose a person
+            </option>
+            {eligible.map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input id={`da-ra-${g.id}`} name="approver_principal_id" required placeholder="Principal ID" autoComplete="off" className={FIELD} />
+        )}
+      </div>
+      <Reason placeholder="e.g. Contract activation cover while Priya is on leave" />
+    </ActionDialog>
+  );
+}
+
 /** The primary command for the grant's state (gold, in the footer), with its secondary ones. */
-export function GrantActions({ g, auditHref, canApprove }: { g: Grant; auditHref: string; canApprove: boolean }) {
+export function GrantActions({
+  g,
+  auditHref,
+  canApprove,
+  people = [],
+}: {
+  g: Grant;
+  auditHref: string;
+  canApprove: boolean;
+  /** People who may be asked to approve an approval-bound grant. */
+  people?: [string, string][];
+}) {
   const s = g.state;
   const live = s === "active" || s === "expiring" || s === "scheduled";
 
@@ -259,7 +496,70 @@ export function GrantActions({ g, auditHref, canApprove }: { g: Grant; auditHref
 
   let primary: ReactNode = null;
   const secondary: ReactNode[] = [];
-  if (s === "pending") {
+  const reject = (
+    <Change
+      key="reject"
+      g={g}
+      step="reject"
+      label="Reject"
+      title={`Reject ${g.ref}`}
+      description="The proposal is closed and never confers anything. This is final."
+      submit="Reject proposal"
+      tone="danger"
+      reason="e.g. Not needed — the approver is back"
+      trigger={(open) => (
+        <button type="button" onClick={open} className={SMALL}>
+          <XCircle className="h-3.5 w-3.5" aria-hidden /> Reject
+        </button>
+      )}
+    />
+  );
+  if (s === "pending" && g.workflow === "request") {
+    primary = (
+      <RequestApproval
+        g={g}
+        people={people}
+        again={false}
+        trigger={(open) => (
+          <button type="button" onClick={open} className={cn(FOOT, GOLD)} data-testid="da-request-approval">
+            <Send className="h-[14px] w-[14px]" aria-hidden /> Request approval
+          </button>
+        )}
+      />
+    );
+    secondary.push(reject);
+  } else if (s === "pending" && g.workflow === "awaiting") {
+    primary = (
+      <Change
+        g={g}
+        step="record"
+        label="Record approval"
+        title={`Record the approval of ${g.ref}`}
+        description="Brings the delegation into force once its workflow approval is given. The service checks that the workflow approved this delegation, by a person independent of it who holds the action, and re-checks the delegator's authority."
+        submit="Record approval"
+        tone="approve"
+        trigger={(open) => (
+          <button type="button" onClick={open} className={cn(FOOT, GOLD)} data-testid="da-record-approval">
+            <CheckCircle2 className="h-[14px] w-[14px]" aria-hidden /> Record approval
+          </button>
+        )}
+      />
+    );
+    secondary.push(
+      <RequestApproval
+        key="again"
+        g={g}
+        people={people}
+        again
+        trigger={(open) => (
+          <button type="button" onClick={open} className={SMALL} data-testid="da-ask-again">
+            <Send className="h-3.5 w-3.5" aria-hidden /> Ask again
+          </button>
+        )}
+      />,
+      reject,
+    );
+  } else if (s === "pending") {
     primary = (
       <Change
         g={g}
@@ -280,24 +580,7 @@ export function GrantActions({ g, auditHref, canApprove }: { g: Grant; auditHref
         )}
       />
     );
-    secondary.push(
-      <Change
-        key="reject"
-        g={g}
-        step="reject"
-        label="Reject"
-        title={`Reject ${g.ref}`}
-        description="The proposal is closed and never confers anything. This is final."
-        submit="Reject proposal"
-        tone="danger"
-        reason="e.g. Not needed — the approver is back"
-        trigger={(open) => (
-          <button type="button" onClick={open} className={SMALL}>
-            <XCircle className="h-3.5 w-3.5" aria-hidden /> Reject
-          </button>
-        )}
-      />,
-    );
+    secondary.push(reject);
   } else if (live) {
     primary = (
       <Change
@@ -333,6 +616,8 @@ export function GrantActions({ g, auditHref, canApprove }: { g: Grant; auditHref
           </button>
         )}
       />,
+    );
+    if (!g.bound) secondary.push(
       <ActionDialog
         key="extend"
         label="Extend"

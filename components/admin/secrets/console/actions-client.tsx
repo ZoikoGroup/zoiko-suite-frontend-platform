@@ -5,13 +5,24 @@
 // sends the change through app/admin/secrets/console-actions.ts. The page
 // refreshes when the reader closes the result.
 
-import { ArrowUpRight, Plus, RefreshCw } from "lucide-react";
+import { useActionState, useState } from "react";
+import { useRouter } from "next/navigation";
+import { ArrowUpRight, Eye, EyeOff, Plus, RefreshCw, ShieldAlert, X } from "lucide-react";
 import { ActionDialog } from "@/components/admin/authorization/kit/ActionDialog";
 import { FIELD, HINT, LABEL } from "@/components/admin/shared/form";
 import { cn } from "@/lib/utils";
 import { DATA_CLASSIFICATIONS, SECRET_CLASSES } from "@/lib/api/secret-vault";
 import { typeLabel } from "@/lib/secret-vault-console";
-import { endLeaseAction, registerSecretAction, requestAccessAction, rotateSecretAction } from "@/app/admin/secrets/console-actions";
+import {
+  emergencyRetrievalAction,
+  endLeaseAction,
+  openExceptionAction,
+  registerSecretAction,
+  requestAccessAction,
+  revokeExceptionAction,
+  rotateSecretAction,
+} from "@/app/admin/secrets/console-actions";
+import { EMERGENCY_IDLE, type EmergencyResult } from "@/app/admin/secrets/state";
 import { GOLD, OUTLINE } from "@/components/admin/delegations/console/palette";
 
 const REQ = <span className="text-rose-500">*</span>;
@@ -100,6 +111,20 @@ export function RegisterSecretButton() {
         </div>
       </div>
       <div>
+        <label htmlFor="sv-rotate" className={LABEL}>
+          Rotate automatically
+        </label>
+        <select id="sv-rotate" name="rotate_days" defaultValue="0" className={FIELD}>
+          <option value="0">Off (rotate by hand)</option>
+          <option value="30">Every 30 days</option>
+          <option value="60">Every 60 days</option>
+          <option value="90">Every 90 days</option>
+          <option value="180">Every 180 days</option>
+          <option value="365">Every 365 days</option>
+        </select>
+        <p className={HINT}>The vault then replaces the value on schedule and ends live leases, and the register shows the real due date.</p>
+      </div>
+      <div>
         <label htmlFor="sv-value" className={LABEL}>
           Secret value (optional)
         </label>
@@ -175,5 +200,193 @@ export function EndLeaseButton({ leaseId, path, version }: { leaseId: string; pa
         </button>
       )}
     />
+  );
+}
+
+// ── Emergency access (Emergency pane) ────────────────────────────────────────
+
+export function OpenExceptionButton({ path }: { path: string }) {
+  return (
+    <ActionDialog
+      label="Open emergency access"
+      title="Open emergency access"
+      description={`Records a time-boxed exception for ${path}, with the reason and the incident behind it. While it is open, one person other than you may retrieve the value once.`}
+      action={openExceptionAction}
+      hidden={{ secret_path: path }}
+      submitLabel="Open emergency access"
+      refreshOnClose
+      footnote="You are recorded as the approver. The vault refuses the retrieval to you."
+      renderTrigger={(open) => (
+        <button type="button" onClick={open} data-testid="sv-open-exception" className={cn("inline-flex h-[34px] items-center justify-center gap-[6px] rounded-[8px] px-[12px] text-[12px] font-semibold", OUTLINE)}>
+          <ShieldAlert className="h-[13px] w-[13px]" aria-hidden /> Open emergency access
+        </button>
+      )}
+    >
+      <div>
+        <label htmlFor="sv-ex-reason" className={LABEL}>
+          Why it is needed {REQ}
+        </label>
+        <textarea id="sv-ex-reason" name="reason" rows={3} required minLength={10} placeholder="Payments outage: the processor credential must be re-entered by hand at the provider." className={cn(FIELD, "h-auto py-2")} />
+      </div>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div>
+          <label htmlFor="sv-ex-evidence" className={LABEL}>
+            Incident or ticket {REQ}
+          </label>
+          <input id="sv-ex-evidence" name="evidence_reference" required placeholder="INC-2041" className={FIELD} />
+        </div>
+        <div>
+          <label htmlFor="sv-ex-hours" className={LABEL}>
+            Open for {REQ}
+          </label>
+          <select id="sv-ex-hours" name="hours" required defaultValue="4" className={FIELD}>
+            <option value="1">1 hour</option>
+            <option value="4">4 hours</option>
+            <option value="24">24 hours</option>
+            <option value="72">3 days</option>
+          </select>
+        </div>
+      </div>
+      <div>
+        <label htmlFor="sv-ex-scope" className={LABEL}>
+          Applies to
+        </label>
+        <select id="sv-ex-scope" name="scope" defaultValue="tenant" className={FIELD}>
+          <option value="tenant">Your tenant</option>
+          <option value="global">All tenants</option>
+        </select>
+      </div>
+    </ActionDialog>
+  );
+}
+
+export function RevokeExceptionButton({ id, version, path }: { id: string; version?: number; path: string }) {
+  return (
+    <ActionDialog
+      label="Close"
+      title="Close emergency access now?"
+      description={`Nobody can retrieve the value of ${path} under this window any more. It stays on record as closed.`}
+      action={revokeExceptionAction}
+      hidden={{ exception_id: id, record_version: version ? String(version) : "" }}
+      submitLabel="Close it"
+      refreshOnClose
+      renderTrigger={(open) => (
+        <button
+          type="button"
+          onClick={open}
+          data-testid="sv-revoke-exception"
+          className="inline-flex h-[24px] items-center rounded-[6px] border border-rose-200 bg-white px-[8px] text-[11px] font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-500/30 dark:bg-slate-900 dark:text-rose-300"
+        >
+          Close
+        </button>
+      )}
+    />
+  );
+}
+
+/** The retrieval form and its one-time answer. Unmounted on close, which drops the value. */
+function RetrievalBody({ id, path, requestId, onClose }: { id: string; path: string; requestId: string; onClose: (retrieved: boolean) => void }) {
+  const [state, act, pending] = useActionState<EmergencyResult, FormData>(emergencyRetrievalAction, EMERGENCY_IDLE);
+  const [shown, setShown] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const done = state.status === "done" && state.material !== undefined;
+  return (
+    <div className="space-y-4">
+      {!done ? (
+        <form action={act} className="space-y-3">
+          <input type="hidden" name="secret_policy_id" value={id} />
+          <input type="hidden" name="request_id" value={requestId} />
+          <p className="text-[12.5px] leading-[18px] text-slate-600 dark:text-slate-300">
+            The vault checks that an emergency window is open for <span className="font-mono">{path}</span> and that you did not open it, records the retrieval with your name and
+            reason, and only then releases the value. It is shown here once and is gone when you close this.
+          </p>
+          <div>
+            <label htmlFor="sv-er-reason" className={LABEL}>
+              Why you need the value {REQ}
+            </label>
+            <textarea id="sv-er-reason" name="reason" rows={3} required minLength={10} className={cn(FIELD, "h-auto py-2")} />
+          </div>
+          {state.status !== "idle" && (
+            <p role="alert" className={cn("text-[12.5px]", state.status === "error" ? "text-rose-700 dark:text-rose-300" : "text-amber-700 dark:text-amber-300")}>
+              {state.message}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => onClose(false)} className={cn("h-[38px] rounded-[8px] px-[14px] text-[12.5px] font-semibold", OUTLINE)}>
+              Cancel
+            </button>
+            <button type="submit" disabled={pending} data-testid="sv-er-submit" className={cn("h-[38px] rounded-[8px] px-[14px] text-[12.5px] font-semibold", GOLD)}>
+              {pending ? "Asking the vault…" : "Retrieve once"}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className="space-y-3" data-testid="sv-er-result">
+          <p className="text-[12.5px] text-emerald-700 dark:text-emerald-300">{state.message}</p>
+          <div className="rounded-[8px] border border-amber-300 bg-amber-50 p-3 dark:border-amber-500/40 dark:bg-amber-500/10">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.05em] text-amber-800 dark:text-amber-200">Value of {state.path}</p>
+            <p data-testid="sv-er-value" className="mt-1 break-all font-mono text-[13px] text-slate-900 dark:text-slate-100">
+              {shown ? state.material : "•".repeat(Math.min(24, Math.max(8, state.material?.length ?? 8)))}
+            </p>
+            <div className="mt-2 flex gap-2">
+              <button type="button" onClick={() => setShown((v) => !v)} data-testid="sv-er-reveal" className={cn("inline-flex h-[30px] items-center gap-1 rounded-[6px] px-[10px] text-[12px] font-semibold", OUTLINE)}>
+                {shown ? <EyeOff className="h-[13px] w-[13px]" aria-hidden /> : <Eye className="h-[13px] w-[13px]" aria-hidden />} {shown ? "Hide" : "Reveal"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(state.material ?? "").then(() => setCopied(true));
+                }}
+                className={cn("inline-flex h-[30px] items-center rounded-[6px] px-[10px] text-[12px] font-semibold", OUTLINE)}
+              >
+                {copied ? "Copied" : "Copy"}
+              </button>
+            </div>
+          </div>
+          <p className="text-[11.5px] text-slate-500 dark:text-slate-400">Use it for the emergency only. Rotate the secret afterwards so this value stops working.</p>
+          <div className="flex justify-end">
+            <button type="button" onClick={() => onClose(true)} data-testid="sv-er-close" className={cn("h-[38px] rounded-[8px] px-[14px] text-[12.5px] font-semibold", GOLD)}>
+              Done — clear the value
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Break-glass retrieval. The value lives only inside the open dialog. */
+export function EmergencyRetrievalButton({ id, path }: { id: string; path: string }) {
+  const router = useRouter();
+  const [open, setOpen] = useState<string | null>(null);
+  const close = (retrieved: boolean) => {
+    setOpen(null);
+    if (retrieved) router.refresh();
+  };
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(crypto.randomUUID())}
+        data-testid="sv-emergency-retrieve"
+        className="inline-flex h-[34px] items-center justify-center gap-[6px] rounded-[8px] border border-rose-300 bg-white px-[12px] text-[12px] font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-500/40 dark:bg-slate-900 dark:text-rose-300"
+      >
+        <ShieldAlert className="h-[13px] w-[13px]" aria-hidden /> Emergency retrieval
+      </button>
+      {open && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4" role="dialog" aria-modal="true" aria-label="Emergency retrieval">
+          <div className="w-full max-w-[520px] rounded-xl bg-white p-5 shadow-2xl dark:bg-slate-900">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-[15px] font-bold text-slate-900 dark:text-white">Emergency retrieval</h2>
+              <button type="button" onClick={() => close(true)} aria-label="Close" className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800">
+                <X className="h-4 w-4" aria-hidden />
+              </button>
+            </div>
+            {/* Keyed per opening: a new request id each time, and closing unmounts the value. */}
+            <RetrievalBody key={open} id={id} path={path} requestId={open} onClose={close} />
+          </div>
+        </div>
+      )}
+    </>
   );
 }

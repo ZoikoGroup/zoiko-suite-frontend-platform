@@ -11,15 +11,21 @@ import {
   BASE,
   DETAIL_CAP,
   TABS,
+  WORKFLOW_TABS,
   href,
   isFiltered,
   loadConsole,
   loadDetail,
+  loadOps,
+  loadQueue,
   pageOf,
+  repairCandidates,
   rowsFor,
   tabOf,
   type Query,
 } from "@/components/admin/workflow/console/data";
+import { TaskNoLongerOpen, WorkItemCard, WorkQueueTable } from "@/components/admin/workflow/console/queue";
+import { OperationsCard, OperationsTable } from "@/components/admin/workflow/console/operations";
 import { ApprovalTrendPanel, WorkflowKpis } from "@/components/admin/workflow/console/overview";
 import { WorkflowTable, WorkflowToolbar, registerFilters } from "@/components/admin/workflow/console/register";
 import { ApprovalDrawer } from "@/components/admin/workflow/console/drawer";
@@ -64,7 +70,8 @@ export default async function WorkflowsPage({
 
   const identity = current.identity;
   const me = identity.principalId;
-  const data = await loadConsole(identity);
+  const [data, queue, ops] = await Promise.all([loadConsole(identity), loadQueue(identity), loadOps(identity)]);
+  const workflowTab = WORKFLOW_TABS.has(tab);
   const readable = !data.all.error || !data.pending.error;
   const listError = data.all.error ?? data.pending.error;
 
@@ -76,23 +83,37 @@ export default async function WorkflowsPage({
 
   // The v2.0 mock opens with the first row in the drawer; a reader who closed
   // it (?drawer=closed) keeps it closed until they pick a row.
-  const selectedId = query.id ?? (query.drawer !== "closed" ? visible[0]?.wf.workflow_instance_id : undefined);
+  const selectedId = workflowTab ? (query.id ?? (query.drawer !== "closed" ? visible[0]?.wf.workflow_instance_id : undefined)) : undefined;
   const detail = selectedId && UUID.test(selectedId) ? await loadDetail(selectedId, identity) : null;
+  const queueRows = queue.open.data ?? [];
+  const selectedItem = tab === "queue" ? (queueRows.find((w) => w.work_item_id === query.item) ?? (query.item ? undefined : queueRows[0])) : undefined;
+  const pendingOps = (ops.actions.data ?? []).filter((a) => a.status === "PENDING").length;
 
   const counts: Record<string, number | null> = {
     mine: readable ? data.rows.filter((r) => r.mine).length : null,
     requests: readable ? data.rows.filter((r) => r.wf.initiated_by === me).length : null,
     all: readable ? data.rows.length : null,
     history: readable ? data.rows.filter((r) => !r.open).length : null,
+    queue: queue.open.data ? queue.open.data.length : null,
+    ops: ops.actions.data ? pendingOps + (ops.parked.data?.length ?? 0) : null,
   };
 
   const exportParams = new URLSearchParams();
   for (const k of ["tab", "q", "type", "entity", "status", "deadline"]) if (query[k]) exportParams.set(k, query[k]!);
 
   const needle = (query.q ?? "").trim();
-  const drawer = detail ? (
-    <ApprovalDrawer detail={detail} query={query} dir={data.dir} me={me} idempotencyKey={crypto.randomUUID()} />
-  ) : null;
+  const drawer =
+    tab === "ops" ? (
+      <OperationsCard data={ops} rows={repairCandidates(data.rows)} dir={data.dir} me={me} query={query} idempotencyKey={crypto.randomUUID()} />
+    ) : tab === "queue" ? (
+      selectedItem ? (
+        <WorkItemCard item={selectedItem} dir={data.dir} me={me} query={query} idempotencyKey={crypto.randomUUID()} />
+      ) : query.item && UUID.test(query.item) && queue.open.data ? (
+        <TaskNoLongerOpen id={query.item} query={query} />
+      ) : null
+    ) : detail ? (
+      <ApprovalDrawer detail={detail} query={query} dir={data.dir} me={me} idempotencyKey={crypto.randomUUID()} />
+    ) : null;
 
   return (
     <div className="space-y-5">
@@ -149,8 +170,10 @@ export default async function WorkflowsPage({
               href: href({ size: query.size }, { tab: t.key === "mine" ? undefined : t.key }),
             }))}
           >
-            <WorkflowToolbar filters={registerFilters(data.rows, data.dir, query)} query={query} />
-            {listError && readable && (
+            {tab === "queue" && <WorkQueueTable data={queue} dir={data.dir} me={me} query={query} selectedId={selectedItem?.work_item_id} />}
+            {tab === "ops" && <OperationsTable data={ops} dir={data.dir} me={me} query={query} selectedId={query.op} />}
+            {workflowTab && <WorkflowToolbar filters={registerFilters(data.rows, data.dir, query)} query={query} />}
+            {workflowTab && listError && readable && (
               <div className="px-5 pt-3">
                 <Unavailable
                   what={data.all.error ? "The full workflow list" : "The pending list"}
@@ -158,13 +181,13 @@ export default async function WorkflowsPage({
                 />
               </div>
             )}
-            {data.unread > 0 && (
+            {workflowTab && data.unread > 0 && (
               <p className="px-5 pt-3 text-[12px] text-slate-500 dark:text-slate-400">
                 {data.unread} open workflow{data.unread === 1 ? "" : "s"} beyond the first {DETAIL_CAP} were listed without their stages, so whether
                 they wait on you is not shown here. Open one to see it.
               </p>
             )}
-            {!readable ? (
+            {!workflowTab ? null : !readable ? (
               <div className="px-5 py-12 text-center text-[13px] text-slate-500 dark:text-slate-400">
                 Listing workflows needs WORKFLOW_READ at platform scope. You can still open a workflow you started or are due to decide by its ID:
                 <form action={BASE} className="mx-auto mt-3 flex max-w-md gap-2">

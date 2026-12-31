@@ -535,6 +535,24 @@ export function DefinitionBuilder({
             <label htmlFor="wb-desc" className={LABEL}>Description <span className={OPTIONAL}>(optional)</span></label>
             <textarea id="wb-desc" rows={3} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={1000} className={FIELD} />
           </div>
+          <fieldset className="rounded-lg border border-slate-200 px-3 py-2.5 dark:border-slate-700">
+            <legend className="px-1 text-[12.5px] font-semibold text-navy-950 dark:text-slate-100">Emergency approval</legend>
+            <label className="flex items-start gap-2 text-[12.5px] text-navy-950 dark:text-slate-200">
+              <input type="checkbox" name="emergency_allowed" value="true" className="mt-0.5" />
+              <span>
+                Allow a stage to be approved under a break-glass session
+                <span className="block text-[11.5px] text-slate-500 dark:text-slate-400">Off by default. It never widens anyone&rsquo;s authority, and each use files a review task.</span>
+              </span>
+            </label>
+            <div className="mt-2 flex flex-wrap gap-3 pl-6 text-[12px] text-slate-700 dark:text-slate-300">
+              <label className="inline-flex items-center gap-1.5">
+                <input type="checkbox" name="emergency_conditions" value="TIMING" defaultChecked /> when a stage is overdue
+              </label>
+              <label className="inline-flex items-center gap-1.5">
+                <input type="checkbox" name="emergency_conditions" value="QUORUM" /> in place of a quorum
+              </label>
+            </div>
+          </fieldset>
           <div className="rounded-lg bg-slate-50 px-3 py-2.5 text-[12px] leading-relaxed text-slate-600 dark:bg-slate-800/50 dark:text-slate-300">
             <p className="font-semibold text-navy-950 dark:text-slate-100">Publishing</p>
             Saved routes start as drafts. Validation is approved by someone other than the author (maker–checker), then the route is submitted and

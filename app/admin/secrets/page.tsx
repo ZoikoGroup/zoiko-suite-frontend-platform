@@ -51,7 +51,7 @@ const SAFE = [
   {
     icon: Lock,
     title: "Values hidden by design",
-    body: "Only names, dates and lease records are shown. Secret values never reach this page, the browser, logs or the audit report.",
+    body: "Only names, dates and lease records are shown. A value leaves the vault only through one governed emergency retrieval, shown once to the person who asked, never in logs or the audit report.",
   },
   {
     icon: Timer,
@@ -156,6 +156,7 @@ export default async function SecretVaultPage({ searchParams }: { searchParams: 
       requests={input.audit ? model.requests.filter((r) => r.path === picked.path) : null}
       now={input.now}
       keys={{ access: crypto.randomUUID(), rotate: crypto.randomUUID() }}
+      me={identity.principalId}
     />
   ) : null;
 

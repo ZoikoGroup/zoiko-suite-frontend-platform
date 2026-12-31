@@ -4,7 +4,7 @@
 // register into what each part of the page shows. No invented figures: every
 // count is counted from the grants delegated-authority-svc returned.
 
-import type { DelegationGrant, DelegationStatus } from "@/lib/api/delegations";
+import type { DelegationGrant, DelegationStatus, HistoryEntry, RefusedEscalation } from "@/lib/api/delegations";
 import type { SoDException } from "@/lib/api/authorization";
 
 export const BASE = "/admin/delegations";
@@ -15,7 +15,7 @@ export const EXPIRY_WINDOW_DAYS = 7;
 // ── URL state ────────────────────────────────────────────────────────────────
 
 export type Query = Partial<
-  Record<"tab" | "q" | "entity" | "status" | "action" | "party" | "page" | "rows" | "id" | "pane", string>
+  Record<"tab" | "q" | "entity" | "status" | "action" | "party" | "reason" | "page" | "rows" | "id" | "pane", string>
 >;
 
 export const TABS = [
@@ -25,6 +25,7 @@ export const TABS = [
   { key: "matrix", label: "Authority matrix" },
   { key: "exceptions", label: "Control exceptions" },
   { key: "audit", label: "Audit events" },
+  { key: "refusals", label: "Refused attempts" },
 ] as const;
 export type TabKey = (typeof TABS)[number]["key"];
 
@@ -234,9 +235,20 @@ export function decisionOf(g: DelegationGrant): { label: string; tone: "blue" | 
       return { label: "Delegator approved", tone: "green", hint: "Proposed by an administrator, approved by the delegator." };
     case "ADMINISTRATOR_APPROVAL":
       return { label: "Admin approved", tone: "green", hint: "Approved by a second administrator who is neither the maker nor the delegate." };
+    case "WORKFLOW_APPROVAL":
+      return {
+        label: "Workflow approved",
+        tone: "green",
+        hint: "Approval-bound action: approved in the workflow by a person who is not its maker, delegator or delegate and who holds the action.",
+      };
     case "LEGACY_UNRECORDED":
       return { label: "Legacy", tone: "slate", hint: "Granted before approvals were recorded." };
     default:
+      if (g.status === "PROPOSED" && g.workflow_bound) {
+        return g.approval_workflow_id
+          ? { label: "Awaiting workflow", tone: "amber", hint: "Sent for approval in the workflow; record the approval once it is given." }
+          : { label: "Needs workflow approval", tone: "amber", hint: "Approval-bound action: request an approval from an independent person who holds it." };
+      }
       return g.status === "PROPOSED"
         ? { label: "Awaiting approval", tone: "amber", hint: "No one has approved it yet." }
         : { label: "Not recorded", tone: "slate", hint: "The service holds no approval record for this grant." };
@@ -263,11 +275,11 @@ export const PARTY_FILTERS: [string, string][] = [
 ];
 
 export function isFiltered(q: Query): boolean {
-  return !!(q.q || q.entity || q.status || q.action || q.party);
+  return !!(q.q || q.entity || q.status || q.action || q.party || q.reason);
 }
 
 export function filterCount(q: Query): number {
-  return [q.entity, q.status, q.action, q.party].filter(Boolean).length;
+  return [q.entity, q.status, q.action, q.party, q.reason].filter(Boolean).length;
 }
 
 /** The grants a register tab lists, newest first (soonest end first when expiring, soonest start first in the queue). */
@@ -438,34 +450,87 @@ export function matrixOf(grants: DelegationGrant[], now: number): MatrixRow[] {
 
 // ── audit events ─────────────────────────────────────────────────────────────
 
+export type AuditKind = "granted" | "proposed" | "approval_requested" | "approved" | "suspended" | "resumed" | "extended" | "revoked" | "expired";
+
 export type AuditEvent = {
   key: string;
   at: string;
-  kind: "granted" | "proposed" | "approved" | "suspended" | "revoked" | "expired";
+  kind: AuditKind;
   label: string;
   actor: string | null;
   detail: string;
-  grant: DelegationGrant;
+  delegationId: string;
+  actionType: string;
+  delegateId: string;
+  entityId: string;
+  /** The grant's version after this event (history rows only). */
+  version?: number;
 };
 
-const EVENT_LABEL: Record<AuditEvent["kind"], string> = {
+const EVENT_LABEL: Record<AuditKind, string> = {
   granted: "Delegation granted",
   proposed: "Delegation proposed",
+  approval_requested: "Approval requested",
   approved: "Approved",
   suspended: "Suspended",
+  resumed: "Resumed",
+  extended: "Extended",
   revoked: "Revoked",
   expired: "Expired",
 };
 
+const fmtDay = (v: string) => new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric" }).format(new Date(v));
+
 /**
- * The lifecycle facts recorded on one grant, oldest first. Each grant keeps the
- * latest time of each step (approved, suspended, revoked, expired); resumes and
- * extensions are kept in the service's own history table, which has no read
- * route, so they do not appear here.
+ * One row of the service's append-only history as an audit event. ACTIVATED
+ * at version 1 is a grant made of the delegator's own authority (the act is
+ * its approval); later it is the approval of a proposal.
+ */
+export function eventOfHistory(e: HistoryEntry): AuditEvent {
+  const kind: AuditKind =
+    e.transition === "PROPOSED"
+      ? "proposed"
+      : e.transition === "ACTIVATED"
+        ? e.version === 1
+          ? "granted"
+          : "approved"
+        : (e.transition.toLowerCase() as AuditKind);
+  const system = e.actor_principal_id.startsWith("system:");
+  let detail = e.reason ?? "";
+  if (e.transition === "EXTENDED") detail = `Now ends ${fmtDay(e.effective_to)}${detail ? ` · ${detail}` : ""}`;
+  if (e.transition === "EXPIRED") detail = "Its period ended";
+  return {
+    key: `h${e.history_id}`,
+    at: e.recorded_at,
+    kind,
+    label: EVENT_LABEL[kind],
+    actor: system ? null : e.actor_principal_id,
+    detail: detail === "seeded by migration 000010" ? "Recorded before the history was kept" : detail,
+    delegationId: e.delegation_id,
+    actionType: e.action_type,
+    delegateId: e.delegate_principal_id,
+    entityId: e.legal_entity_id,
+    version: e.version,
+  };
+}
+
+/** The service's history as audit events, newest first (the order the event log is read in). */
+export function eventsFromHistory(entries: HistoryEntry[]): AuditEvent[] {
+  return entries.map(eventOfHistory).sort((a, b) => ms(b.at) - ms(a.at) || (b.version ?? 0) - (a.version ?? 0));
+}
+
+/**
+ * The lifecycle facts kept on one grant row, oldest first — the fallback when
+ * the history could not be read. A grant row keeps only the latest time of
+ * each step (approved, suspended, revoked, expired), so resumes and extensions
+ * are missing here; the history route has them.
  */
 export function eventsOf(g: DelegationGrant): AuditEvent[] {
-  const ev = (kind: AuditEvent["kind"], at: string | null | undefined, actor: string | null | undefined, detail: string): AuditEvent[] =>
-    at ? [{ key: `${g.delegation_id}:${kind}`, at, kind, label: EVENT_LABEL[kind], actor: actor ?? null, detail, grant: g }] : [];
+  const ev = (kind: AuditKind, at: string | null | undefined, actor: string | null | undefined, detail: string): AuditEvent[] =>
+    at
+      ? [{ key: `${g.delegation_id}:${kind}`, at, kind, label: EVENT_LABEL[kind], actor: actor ?? null, detail,
+           delegationId: g.delegation_id, actionType: g.action_type, delegateId: g.delegate_principal_id, entityId: g.legal_entity_id }]
+      : [];
   const own = g.approval_method === "DELEGATOR_SELF";
   return [
     ...ev(own ? "granted" : "proposed", g.created_at, g.created_by_principal_id, g.reason || ""),
@@ -476,9 +541,100 @@ export function eventsOf(g: DelegationGrant): AuditEvent[] {
   ].sort((a, b) => ms(a.at) - ms(b.at));
 }
 
-/** Every recorded lifecycle fact across the register, newest first. */
+/** Every recorded lifecycle fact across the register, newest first (fallback). */
 export function auditEvents(grants: DelegationGrant[]): AuditEvent[] {
   return grants.flatMap(eventsOf).sort((a, b) => ms(b.at) - ms(a.at));
+}
+
+/** The audit tab's rows: search, entity and action filters over the event log. */
+export function filterEvents(events: AuditEvent[], q: Query, names: Names): AuditEvent[] {
+  let out = events;
+  if (q.entity) out = out.filter((e) => e.entityId === q.entity);
+  if (q.action) out = out.filter((e) => e.actionType === q.action);
+  const term = q.q?.trim().toLowerCase();
+  if (term) {
+    out = out.filter((e) =>
+      [e.delegationId, grantRef(e.delegationId), e.label, e.actionType, actionLabel(e.actionType), names.person(e.delegateId), e.actor ? names.person(e.actor) : "system", e.detail]
+        .join(" ")
+        .toLowerCase()
+        .includes(term),
+    );
+  }
+  return out;
+}
+
+// ── refused attempts ─────────────────────────────────────────────────────────
+
+/** Each refusal reason in words: what was attempted and why it was stopped. */
+export const REFUSAL_LABEL: Record<string, { label: string; hint: string }> = {
+  self_dealing: { label: "Self-dealing", hint: "Tried to route someone else's authority to themselves." },
+  delegator_mismatch: { label: "Not their authority", hint: "Named another person as delegator without DELEGATION_ADMINISTER." },
+  delegator_lacks_authority: { label: "Delegator lacks it", hint: "The delegator does not hold the action being delegated." },
+  delegator_authority_delegated: { label: "Onward delegation", hint: "The delegator holds the action only by delegation, so cannot pass it on." },
+  delegator_exceeds_limit: { label: "Above own limit", hint: "The ceiling asked for is above the delegator's own authority limit." },
+  sod_conflict: { label: "Duty conflict", hint: "The delegate would then hold conflicting duties (SoD)." },
+  overlap_conflict: { label: "Overlapping grant", hint: "The delegate already holds this action on this entity for an overlapping period." },
+  approval_not_segregated: { label: "Self-approval", hint: "The maker or the delegate tried to approve, resume or extend the grant." },
+  no_create_grant: { label: "No delegation right", hint: "The person does not hold DELEGATION_CREATE on this entity." },
+  delegate_is_delegator: { label: "Delegation to self", hint: "Delegator and delegate were the same person." },
+  invalid_window: { label: "Invalid period", hint: "The period had no positive length or had already ended." },
+  invalid_limit: { label: "Invalid limit", hint: "The ceiling was malformed (amount, currency or count)." },
+  workflow_approval_required: {
+    label: "No workflow approval",
+    hint: "Tried to activate or extend an approval-bound delegation without a workflow approval.",
+  },
+  approval_not_valid: {
+    label: "Approval not valid",
+    hint: "The workflow approval was not approved, not for this grant, or decided by one of its parties.",
+  },
+};
+
+/**
+ * Where an approval-bound grant stands: null when it is not approval-bound or
+ * no longer awaiting approval; "request" when no approval has been asked for;
+ * "awaiting" when one is open in the workflow (or was refused and may be
+ * replaced — the service tells which).
+ */
+export function workflowStage(g: Pick<DelegationGrant, "status" | "workflow_bound" | "approval_workflow_id">): "request" | "awaiting" | null {
+  if (!g.workflow_bound || g.status !== "PROPOSED") return null;
+  return g.approval_workflow_id ? "awaiting" : "request";
+}
+
+/** Whether delegating `action` needs a workflow approval under the service's policy. */
+export function isApprovalBound(action: string, bound: readonly string[]): boolean {
+  const a = action.trim().toUpperCase().replace(/\s+/g, "_");
+  return a !== "" && bound.includes(a);
+}
+
+export function refusalLabel(reason: string): { label: string; hint: string } {
+  return REFUSAL_LABEL[reason] ?? { label: reason.replace(/_/g, " "), hint: "" };
+}
+
+/** Refusal reasons for the filter, in a stable order. */
+export const REFUSAL_FILTERS: [string, string][] = [["", "All reasons"], ...Object.entries(REFUSAL_LABEL).map(([k, v]) => [k, v.label] as [string, string])];
+
+/** The refusals tab's rows, newest first. */
+export function refusalRows(all: RefusedEscalation[], q: Query, names: Names): RefusedEscalation[] {
+  let out = all;
+  if (q.entity) out = out.filter((r) => r.legal_entity_id === q.entity);
+  if (q.reason) out = out.filter((r) => r.refusal_reason === q.reason);
+  if (q.action) out = out.filter((r) => r.action_type === q.action);
+  const term = q.q?.trim().toLowerCase();
+  if (term) {
+    out = out.filter((r) =>
+      [r.refused_id, r.action_type, actionLabel(r.action_type), refusalLabel(r.refusal_reason).label, names.person(r.caller_principal_id),
+        names.person(r.delegator_principal_id), names.person(r.delegate_principal_id), r.caller_principal_id]
+        .join(" ")
+        .toLowerCase()
+        .includes(term),
+    );
+  }
+  return [...out].sort((a, b) => ms(b.refused_at) - ms(a.refused_at));
+}
+
+/** Refusals within the last `days` days (the guardrail panel's figure). */
+export function recentRefusals(all: RefusedEscalation[], now: number, days = 30): number {
+  return all.filter((r) => now - ms(r.refused_at) <= days * DAY).length;
 }
 
 // ── export ───────────────────────────────────────────────────────────────────

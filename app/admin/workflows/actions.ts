@@ -35,6 +35,17 @@ import {
   type StageInput,
   type WorkflowDefinition,
 } from "@/lib/api/workflow";
+import {
+  OPERATOR_KINDS,
+  decideOperatorAction,
+  emergencyApprove,
+  explainOpsError,
+  requestOperatorAction,
+  runWorkItemCommand,
+  type EmergencyCondition,
+  type OperatorActionKind,
+  type WorkItemCommand,
+} from "@/lib/api/workflow-ops";
 import type {
   DecideWorkflowState,
   DefineWorkflowState,
@@ -443,6 +454,9 @@ export async function defineWorkflowAction(
   const parsed = parseStages(text(formData, "stages"), "");
   if ("error" in parsed) return { status: "error", message: parsed.error };
   if (parsed.stages.length === 0) return { status: "error", message: "A definition needs at least one stage." };
+  if (formData.get("emergency_allowed") === "true" && formData.getAll("emergency_conditions").length === 0) {
+    return { status: "error", message: "To allow emergency approval, tick what it may bypass: an overdue stage, a quorum, or both." };
+  }
 
   const result = await createWorkflowDefinition({
     identity,
@@ -451,6 +465,11 @@ export async function defineWorkflowAction(
     name: name || undefined,
     description: description || undefined,
     stages: parsed.stages,
+    emergencyAllowed: formData.get("emergency_allowed") === "true",
+    emergencyConditions: formData
+      .getAll("emergency_conditions")
+      .map(String)
+      .filter((c): c is "QUORUM" | "TIMING" => c === "QUORUM" || c === "TIMING"),
   });
   if (!result.ok) return refusedOrError(result.error.status, result.error.message);
 
@@ -555,4 +574,158 @@ export async function definitionCommandAction(
 
   refresh();
   return { status: "done", message: DEFINITION_DONE[command] };
+}
+
+// ─── Work queue, operator repair, emergency approval (28 Dec 2026) ───────────
+
+function opsRefusedOrError(status: number | undefined, message: string): LifecycleState {
+  const text = explainOpsError(message);
+  const explained = text === message ? explainWorkflowError(message) : text;
+  return status === 403 || status === 401 ? { status: "refused", message: explained } : { status: "error", message: explained };
+}
+
+const WORK_ITEM_DONE: Record<WorkItemCommand, string> = {
+  claim: "Claimed. The task is yours until you complete or release it.",
+  release: "Released. The task is back in its queue for anyone to claim.",
+  complete: "Completed. The task is closed and its outcome recorded.",
+};
+
+export async function workItemAction(_prev: LifecycleState, formData: FormData): Promise<LifecycleState> {
+  let identity: SessionIdentity;
+  try {
+    identity = await requireIdentity();
+  } catch {
+    return { status: "error", message: EXPIRED };
+  }
+  const id = text(formData, "work_item_id");
+  const command = text(formData, "command") as WorkItemCommand;
+  if (!UUID.test(id)) return { status: "error", message: "The task ID is missing. Reload the page." };
+  if (!(command in WORK_ITEM_DONE)) return { status: "error", message: "Choose what to do with the task." };
+
+  let completionData: Record<string, unknown> | undefined;
+  if (command === "complete") {
+    const outcome = text(formData, "review_outcome");
+    const notes = text(formData, "notes");
+    if (!notes) return { status: "error", message: "Write what you found. It is recorded with the task." };
+    if (notes.length > 2000) return { status: "error", message: "Keep the notes to 2,000 characters." };
+    completionData = { notes, ...(outcome ? { review_outcome: outcome } : {}) };
+  }
+  const result = await runWorkItemCommand({
+    identity,
+    workItemId: id,
+    command,
+    completionData,
+    rowVersion: text(formData, "row_version") || undefined,
+    idempotencyKey: text(formData, "idempotency_key") || crypto.randomUUID(),
+  });
+  if (!result.ok) return opsRefusedOrError(result.error.status, result.error.message);
+  refresh();
+  return { status: "done", message: WORK_ITEM_DONE[command] };
+}
+
+export async function requestOperatorActionAction(_prev: LifecycleState, formData: FormData): Promise<LifecycleState> {
+  let identity: SessionIdentity;
+  try {
+    identity = await requireIdentity();
+  } catch {
+    return { status: "error", message: EXPIRED };
+  }
+  const kind = text(formData, "kind") as OperatorActionKind;
+  const meta = OPERATOR_KINDS.find((k) => k.kind === kind);
+  if (!meta) return { status: "error", message: "Choose a repair from the list." };
+  const target = text(formData, "target");
+  const reason = text(formData, "reason");
+  if (!UUID.test(target)) {
+    return { status: "error", message: meta.target === "event" ? "Choose the parked event to re-send." : "Enter the workflow ID (a UUID)." };
+  }
+  if (!reason) return { status: "error", message: "Give a reason. It is recorded with the repair." };
+  if (reason.length > 2000) return { status: "error", message: "Keep the reason to 2,000 characters." };
+
+  const result = await requestOperatorAction({
+    identity,
+    kind,
+    reason,
+    ...(meta.target === "event" ? { outboxEventId: target } : { workflowInstanceId: target }),
+    idempotencyKey: text(formData, "idempotency_key") || crypto.randomUUID(),
+  });
+  if (!result.ok) return opsRefusedOrError(result.error.status, result.error.message);
+  refresh();
+  const oa = result.data;
+  if (result.status === 200) return { status: "done", message: "This repair was already asked for, so nothing new was written." };
+  return {
+    status: "done",
+    message:
+      oa.status === "PENDING"
+        ? `${meta.label}: asked for. It runs once a second person approves it on this tab.`
+        : `${meta.label}: done. ${oa.execution_result ?? ""}`.trim(),
+  };
+}
+
+export async function decideOperatorActionAction(_prev: LifecycleState, formData: FormData): Promise<LifecycleState> {
+  let identity: SessionIdentity;
+  try {
+    identity = await requireIdentity();
+  } catch {
+    return { status: "error", message: EXPIRED };
+  }
+  const id = text(formData, "operator_action_id");
+  const decision = text(formData, "decision");
+  const reason = text(formData, "reason");
+  if (!UUID.test(id)) return { status: "error", message: "The repair ID is missing. Reload the page." };
+  if (decision !== "approve" && decision !== "reject") return { status: "error", message: "Choose approve or reject." };
+  if (decision === "reject" && !reason) return { status: "error", message: "Say why you turn it down. It is recorded." };
+
+  const result = await decideOperatorAction({
+    identity,
+    operatorActionId: id,
+    decision,
+    reason: reason || undefined,
+    rowVersion: text(formData, "row_version") || undefined,
+    idempotencyKey: text(formData, "idempotency_key") || crypto.randomUUID(),
+  });
+  if (!result.ok) return opsRefusedOrError(result.error.status, result.error.message);
+  refresh();
+  return decision === "approve"
+    ? { status: "done", message: `Approved and run. ${result.data.execution_result ?? ""}`.trim() }
+    : { status: "done", message: "Turned down. Nothing was changed." };
+}
+
+export async function emergencyApproveAction(_prev: LifecycleState, formData: FormData): Promise<LifecycleState> {
+  let identity: SessionIdentity;
+  try {
+    identity = await requireIdentity();
+  } catch {
+    return { status: "error", message: EXPIRED };
+  }
+  const id = text(formData, "workflow_instance_id");
+  const session = text(formData, "break_glass_session_id");
+  const reasonCode = text(formData, "reason_code");
+  const rationale = text(formData, "rationale");
+  const conditions = formData.getAll("conditions").map(String).filter((c): c is EmergencyCondition => c === "QUORUM" || c === "TIMING");
+  if (!UUID.test(id)) return { status: "error", message: "The workflow ID is missing. Reload the page." };
+  if (!UUID.test(session)) return { status: "error", message: "Paste the ID of your live break-glass session (a UUID)." };
+  if (!reasonCode) return { status: "error", message: "Choose why this is an emergency." };
+  if (!rationale) return { status: "error", message: "Explain the emergency. It is recorded and reviewed afterwards." };
+  if (conditions.length === 0) return { status: "error", message: "Tick what the emergency bypasses." };
+
+  const result = await emergencyApprove({
+    identity,
+    workflowInstanceId: id,
+    breakGlassSessionId: session,
+    reasonCode,
+    rationale,
+    conditions,
+    incidentRef: text(formData, "incident_ref") || undefined,
+    rowVersion: text(formData, "row_version") || undefined,
+    idempotencyKey: text(formData, "idempotency_key") || crypto.randomUUID(),
+  });
+  if (!result.ok) return opsRefusedOrError(result.error.status, result.error.message);
+  refresh();
+  const now = describeWorkflowStatus(String(result.data.workflow_instance?.workflow_status ?? "")).label;
+  return {
+    status: "done",
+    message: result.data.decision_id
+      ? `Emergency approval recorded. The workflow is now: ${now}. A review task was filed on the Work Queue tab; someone other than you must complete it.`
+      : "This emergency approval was already recorded, so nothing new was written.",
+  };
 }
