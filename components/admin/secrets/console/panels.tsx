@@ -143,9 +143,8 @@ function AttentionAction({ i }: { i: AttentionItem }) {
   return <RotateButton id={s.id} path={s.path} live={s.liveLeases.length} requestId={crypto.randomUUID()} compact />;
 }
 
-export function AttentionPanel({ attention, readable, query }: { attention: Attention | null; readable: boolean; query: Query }) {
+export function AttentionPanel({ attention, readable }: { attention: Attention | null; readable: boolean }) {
   const shown = attention?.items.slice(0, ATTENTION_SHOWN) ?? [];
-  const pane: Record<AttentionKind, string> = { emergency: "emergency", overdue: "rotation", due: "rotation", locked: "access" };
   return (
     <Panel testId="sv-panel-attention" title="Needs attention" sub="The most urgent first. Fix each one from here, or open it for the details.">
       {!readable || !attention ? (
@@ -180,9 +179,10 @@ export function AttentionPanel({ attention, readable, query }: { attention: Atte
                 <li key={i.key} className="flex h-[50px] items-center gap-[10px]" data-testid="sv-attn-row" data-kind={i.kind}>
                   <span className={cn("inline-flex h-[20px] w-[74px] shrink-0 items-center justify-center rounded-[5px] text-[10.5px] font-semibold", CHIP[KIND[i.kind].tone])}>{KIND[i.kind].label}</span>
                   <span className="min-w-0 flex-1">
-                    <FocusLink href={href(query, { id: i.secret.id, pane: pane[i.kind] })} target="details" className={cn("block truncate text-[12.5px] font-semibold leading-[17px] hover:underline", INK)} title={i.secret.path}>
+                    {/* Plain text: a secret's details open only from its "…" menu in the register. */}
+                    <span className={cn("block truncate text-[12.5px] font-semibold leading-[17px]", INK)} title={i.secret.path} data-testid="sv-attn-path">
                       {i.secret.path}
-                    </FocusLink>
+                    </span>
                     <span className={cn("block truncate text-[11px] leading-[15px]", MUTED)}>{noteOf(i)}</span>
                   </span>
                   <AttentionAction i={i} />
@@ -222,10 +222,11 @@ export function RefusedPanel({ groups, total }: { groups: RefusalGroup[] | null;
         <>
           <ul className="mt-[10px] divide-y divide-[#eef1f5] dark:divide-slate-800">
             {shown.map((g) => {
-              const link = href({}, { tab: "requests", outcome: "refused", q: g.path, id: g.secretId ?? undefined, pane: g.secretId ? "access" : undefined });
+              // Opens that secret's refused requests in the register; its details open only from the row's "…" menu.
+              const link = href({}, { tab: "requests", outcome: "refused", q: g.path });
               return (
                 <li key={g.key}>
-                  <FocusLink href={link} target={g.secretId ? "details" : "register"} className="group flex h-[44px] items-center gap-[10px]" data-testid="sv-refused-row">
+                  <FocusLink href={link} target="register" className="group flex h-[44px] items-center gap-[10px]" data-testid="sv-refused-row">
                     <span className={cn("inline-flex h-[22px] min-w-[36px] shrink-0 items-center justify-center rounded-[5px] px-[6px] text-[11px] font-bold tabular-nums", CHIP.red)}>{g.count}×</span>
                     <span className="min-w-0 flex-1">
                       <span className={cn("block truncate text-[12.5px] leading-[17px]", INK)} title={`${g.who} → ${g.path}`}>

@@ -835,8 +835,13 @@ export function explainSecretVaultError(message: string, subject?: VaultErrorSub
   if (message.includes("access_denied")) {
     return "A policy was found and it does not list this principal in allowed_workload_ids. This is a genuine denial, and it is recorded in the audit log as one.";
   }
+  // A rotate of a path that never had a value stored. The service used to answer
+  // 503 store_unavailable here, which read as "the database is down".
+  if (message.includes("secret_material_not_found")) {
+    return "This secret has no stored value yet, so there is nothing to rotate. Store a value first (Details → Store a value). Nothing was changed.";
+  }
   if (message.includes("vault_backend_unavailable")) {
-    return "The vault backend could not be reached, so no material was stored and no token could be minted.";
+    return "The vault backend could not be reached, so nothing was stored, rotated or issued. Try again in a minute.";
   }
   if (message.includes("secret_policy_version_conflict")) {
     return "A version with this scope and effective date already exists with different allowed workloads. Create a new version rather than restating this one.";

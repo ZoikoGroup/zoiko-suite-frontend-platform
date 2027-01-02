@@ -80,10 +80,18 @@ async function register(page: Page, o: { path: string; workloads: string; value?
   await d.getByRole("button", { name: "Register secret" }).last().click();
 }
 
-async function openSecret(page: Page, path: string, pane = "") {
-  await open(page, `?q=${encodeURIComponent(path)}${pane ? `&pane=${pane}` : ""}`);
+/** Finds a secret in the register and opens its details the only way there is: the row's "…" menu. */
+async function openSecret(page: Page, path: string, pane = "", tab = "") {
+  await open(page, `?${tab ? `tab=${tab}&` : ""}q=${encodeURIComponent(path)}`);
   await expect(page.getByTestId("sv-row")).toHaveCount(1);
+  await expect(page.getByTestId("sv-drawer")).toHaveCount(0);
+  await page.getByRole("button", { name: `Actions for ${path}` }).click();
+  await page.getByRole("menuitem", { name: "View details" }).click();
   await expect(page.getByTestId("sv-drawer-path")).toHaveText(path);
+  if (pane) {
+    await page.getByTestId(`sv-pane-${pane}`).click();
+    await expect(page).toHaveURL(new RegExp(`pane=${pane}`));
+  }
 }
 
 test("admin: the page reads live, with every figure and no partial data", async ({ page }) => {
@@ -96,7 +104,10 @@ test("admin: the page reads live, with every figure and no partial data", async 
     expect(t, `KPI ${k}`).not.toContain("—");
   }
   await expect(page.getByTestId("sv-kpi-health")).toContainText(/ms|ready/i);
-  for (const name of ["Secrets register", "Secret details"]) await expect(page.getByLabel(name).first()).toBeVisible();
+  await expect(page.getByLabel("Secrets register")).toBeVisible();
+  // No secret opens by itself: the register has the full width until a row's "…" menu asks.
+  await expect(page.getByTestId("sv-drawer")).toHaveCount(0);
+  await expect(page.getByTestId("sv-drawer-empty")).toHaveCount(0);
   expect(await total(page)).toBeGreaterThan(0);
   // Header links: the old "Access policies" page is gone; its tools are on this page.
   await expect(page.getByTestId("sv-policies")).toHaveCount(0);
@@ -135,13 +146,17 @@ test("panels: needs attention lists what to fix with its button; refused request
     await dialog(page).getByRole("button", { name: "Cancel" }).click();
     await expect(dialog(page)).toHaveCount(0);
   }
-  // A refused row opens the refused requests of that secret.
+  // A listed secret's path is plain text: details open only from the register's "…" menu.
+  if (shown) await expect(attn.getByTestId("sv-attn-path").first().locator("xpath=ancestor-or-self::a")).toHaveCount(0);
+  // A refused row opens the refused requests of that secret, without opening its details.
   const refused = page.getByTestId("sv-refused-row");
   expect(await refused.count()).toBeGreaterThan(0);
   await refused.first().click();
   await page.waitForURL(/tab=requests.*outcome=refused/);
+  expect(page.url()).not.toMatch(/[?&]id=/);
   await expect(page.getByTestId("sv-request").first()).toBeVisible();
   await expect(page.getByTestId("sv-request").first()).toContainText("Refused");
+  await expect(page.getByTestId("sv-drawer")).toHaveCount(0);
 });
 
 test("register secret: path, allow list, lease length and value in one dialog", async ({ page }) => {
@@ -203,9 +218,9 @@ test("details card: four panes describe the secret, never its value", async ({ p
   await expect(card.getByRole("link", { name: /full audit report/i })).toHaveAttribute("href", "/admin/secrets/export");
   // Close and the unknown-id notice.
   await card.getByRole("link", { name: "Close details" }).click();
-  await expect(page).toHaveURL(/id=none/);
+  await expect(page).not.toHaveURL(/[?&]id=/);
   await expect(page.getByTestId("sv-drawer")).toHaveCount(0);
-  await expect(page.getByTestId("sv-drawer-empty")).toBeVisible();
+  await expect(page.getByTestId("sv-drawer-empty")).toHaveCount(0);
   await open(page, "?id=00000000-0000-4000-8000-000000000000");
   await expect(page.getByRole("status").filter({ hasText: "not in the register you can see" })).toBeVisible();
 });
@@ -261,8 +276,7 @@ test("a locked secret refuses everyone, and a secret with no value issues nothin
   await expect(dialog(page)).toContainText("registered but locked");
   await expect(dialog(page)).toContainText("Nobody yet (locked)");
   await closeResult(page);
-  await open(page, `?tab=locked&q=${encodeURIComponent(LOCKED)}`);
-  await expect(page.getByTestId("sv-row")).toHaveCount(1);
+  await openSecret(page, LOCKED, "", "locked");
   await page.getByTestId("sv-request-access").click();
   await dialog(page).getByRole("button", { name: "Ask the vault" }).click();
   await expect(dialog(page).getByRole("alert")).toContainText("not on this secret's allow list");
@@ -278,6 +292,12 @@ test("a locked secret refuses everyone, and a secret with no value issues nothin
   await page.getByTestId("sv-request-access").click();
   await dialog(page).getByRole("button", { name: "Ask the vault" }).click();
   await expect(dialog(page).getByRole("alert")).toContainText("holds no value");
+  await page.keyboard.press("Escape");
+  // Rotating a secret with no value says so; it used to report the vault's database as down.
+  await page.getByTestId("sv-rotate").click();
+  await dialog(page).getByRole("button", { name: "Rotate now" }).click();
+  await expect(dialog(page).getByRole("alert")).toContainText("no stored value");
+  await expect(dialog(page).getByRole("alert")).not.toContainText("database");
 });
 
 test("tabs, search, filters, rows per page and pager agree with the counts", async ({ page }) => {
@@ -324,7 +344,11 @@ test("tabs, search, filters, rows per page and pager agree with the counts", asy
 
 test("row menu: details, audit history, copy path", async ({ page }) => {
   await signIn(page, "admin");
-  await open(page, `?q=${encodeURIComponent(OPEN)}&id=none`);
+  await open(page, `?q=${encodeURIComponent(OPEN)}`);
+  // Clicking the row itself opens nothing.
+  await page.getByTestId("sv-row").first().click({ position: { x: 300, y: 20 } });
+  await expect(page.getByTestId("sv-drawer")).toHaveCount(0);
+  expect(page.url()).not.toMatch(/[?&]id=/);
   await page.getByRole("button", { name: `Actions for ${OPEN}` }).click();
   await page.getByRole("menuitem", { name: "View details" }).click();
   await expect(page.getByTestId("sv-drawer-path")).toHaveText(OPEN);
@@ -411,7 +435,7 @@ test("moved from the old tools page: change who can use it, rule history, store 
   await expect(page.getByTestId("sv-audit-row").filter({ hasText: "Granted" })).toHaveCount(1);
 });
 
-test("audit log tab: every event type, event and period filters, rows open the secret", async ({ page }) => {
+test("audit log tab: every event type, event and period filters, a row's menu opens the secret", async ({ page }) => {
   await signIn(page, "admin");
   await open(page, `?tab=audit&q=${encodeURIComponent(NO_VALUE)}`);
   await expect(page.getByTestId("sv-audit-row").first()).toBeVisible();
@@ -434,9 +458,12 @@ test("audit log tab: every event type, event and period filters, rows open the s
   expect(await total(page)).toBeGreaterThanOrEqual(d30);
   await open(page, "?tab=audit&days=7");
   expect(await total(page)).toBeLessThanOrEqual(d30);
-  // A row opens its secret on the Audit pane.
-  await open(page, `?tab=audit&q=${encodeURIComponent(OPEN)}&id=none`);
-  await page.getByTestId("sv-audit-row").first().click();
+  // A row's "…" menu opens its secret on the Audit pane; the row itself opens nothing.
+  await open(page, `?tab=audit&q=${encodeURIComponent(OPEN)}`);
+  await page.getByTestId("sv-audit-row").first().click({ position: { x: 200, y: 20 } });
+  await expect(page.getByTestId("sv-drawer")).toHaveCount(0);
+  await page.getByRole("button", { name: `Actions for ${OPEN}` }).first().click();
+  await page.getByRole("menuitem", { name: "Audit history" }).click();
   await expect(page).toHaveURL(/pane=audit/);
   await expect(page.getByTestId("sv-drawer-path")).toHaveText(OPEN);
 });

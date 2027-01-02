@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SECRET_CLASSES, type ApplicableSecretPolicyVersion, type SecretAuditEntry, type SecretLease, type SecretPolicyVersion, type SharedSecretException } from "@/lib/api/secret-vault";
+import { SECRET_CLASSES, explainSecretVaultError, type ApplicableSecretPolicyVersion, type SecretAuditEntry, type SecretLease, type SecretPolicyVersion, type SharedSecretException } from "@/lib/api/secret-vault";
 import {
   DAY,
   attentionOf,
@@ -502,5 +502,17 @@ describe("moved from the tools page", () => {
       ["v1", "Replaced", 0],
       ["v0", "Draft", 1],
     ]);
+  });
+});
+
+describe("explainSecretVaultError", () => {
+  it("says a rotate of a secret with no value needs a value first, not that the database is down", () => {
+    const m = explainSecretVaultError("409 secret_material_not_found: store a value for this path before rotating it");
+    expect(m).toContain("no stored value");
+    expect(m).toContain("Store a value");
+    expect(m).not.toMatch(/database/i);
+  });
+  it("names a vault backend failure as the backend, for any operation", () => {
+    expect(explainSecretVaultError("503 vault_backend_unavailable")).toContain("vault backend could not be reached");
   });
 });

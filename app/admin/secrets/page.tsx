@@ -1,8 +1,8 @@
 // Identity, Scope & Foundation → Secret Vault, laid out on the user's mock
 // (2048×1751 = a 1536 window at the 0.75 ui-zoom, built 1:1 CSS px): header
 // with three commands, five 144px KPI cards, three 325px panels (516/550/568fr),
-// the register card (55px tabs, 72px toolbar, 44px head, 54px rows, pager)
-// beside the 415px details card.
+// the register card (55px tabs, 72px toolbar, 44px head, 54px rows, pager),
+// full width until a row's "…" menu opens the 415px details card beside it.
 //
 // Everything is live with the reader's own session
 // (components/admin/secrets/console/data.ts) and computed in
@@ -19,7 +19,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
-import { ChevronRight, CircleAlert, Download, KeyRound } from "lucide-react";
+import { ChevronRight, CircleAlert, Download } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { currentSession } from "@/lib/authz-inbox";
 import {
@@ -85,16 +85,12 @@ export default async function SecretVaultPage({ searchParams }: { searchParams: 
   const page = Math.min(pageOf(query), pages);
   const from = (page - 1) * size;
 
-  // The open secret: ?id=<policy id>; else the first row of the view; ?id=none closes it.
-  const firstId =
-    tab === "requests"
-      ? (requests.slice(from).find((r) => r.secretId)?.secretId ?? undefined)
-      : tab === "audit"
-        ? (events.slice(from).find((r) => r.secretId)?.secretId ?? undefined)
-        : secrets[from]?.id;
-  const picked = query.id === "none" ? null : (model.byId.get(query.id ?? firstId ?? "") ?? null);
+  // The open secret: ?id=<policy id>, set only by a row's "…" menu (View details /
+  // Audit history). Nothing opens by itself, so the register has the full width
+  // until the reader asks for a secret's details.
+  const picked = query.id && query.id !== "none" ? (model.byId.get(query.id) ?? null) : null;
   const pane = paneOf(query);
-  const closeHref = href(query, { id: "none", pane: undefined });
+  const closeHref = href(query, { id: undefined, pane: undefined });
 
   const at = (p: number) => href(query, { page: String(p) });
   const pager: PagerModel | null =
@@ -160,7 +156,7 @@ export default async function SecretVaultPage({ searchParams }: { searchParams: 
   const drawer = picked ? (
     <DetailCard
       s={picked}
-      query={{ ...query, id: query.id ?? firstId }}
+      query={query}
       pane={pane}
       closeHref={closeHref}
       events={input.audit ? input.audit.filter((e) => e.secret_path === picked.path) : null}
@@ -236,37 +232,28 @@ export default async function SecretVaultPage({ searchParams }: { searchParams: 
       {/* Panels */}
       <div className="mt-[18px] grid grid-cols-1 gap-[16px] @min-[64rem]:grid-cols-2 @min-[90rem]:grid-cols-[minmax(0,516fr)_minmax(0,550fr)_minmax(0,568fr)]">
         <EventsPanel days={chartOf(input)} />
-        <AttentionPanel attention={input.versions === null ? null : attentionOf(input, model)} readable={input.versions !== null} query={query} />
+        <AttentionPanel attention={input.versions === null ? null : attentionOf(input, model)} readable={input.versions !== null} />
         <RefusedPanel groups={input.audit ? refusalGroups(model) : null} total={model.requests.filter((r) => r.outcome === "refused").length} />
       </div>
 
       {/* Register + details */}
-      {/* Both cards keep one size whatever the view holds: the register scrolls inside, and the
-          details slot stays (with a placeholder when no secret is open) so nothing jumps. */}
-      <div className="mt-[18px] grid grid-cols-1 gap-[17px] @min-[90rem]:grid-cols-[minmax(0,1fr)_415px]">
+      {/* The register has the full width until a row's "…" menu opens a secret; then the
+          details card sits beside it at the register's fixed height, and closing it gives
+          the width back. The register scrolls inside, so its height never changes. */}
+      <div className={cn("mt-[18px] grid grid-cols-1 gap-[17px]", drawer && "@min-[90rem]:grid-cols-[minmax(0,1fr)_415px]")}>
         <section aria-label="Secrets register" data-sv-focus="register" tabIndex={-1} className={cn(CARD, "flex min-w-0 scroll-mt-[16px] flex-col overflow-hidden outline-none @min-[90rem]:h-[780px]")}>
           <RegisterTabs query={query} tab={tab} counts={counts} />
           <Toolbar query={query} tab={tab} />
           {view}
           {pager && <Pager m={pager} />}
         </section>
-        <div className={cn("relative", drawer ? "min-h-[640px]" : "hidden @min-[90rem]:block")}>
-          <div data-sv-focus="details" tabIndex={-1} className="scroll-mt-[16px] rounded-[10px] outline-none @min-[90rem]:absolute @min-[90rem]:inset-0">
-            {drawer ?? (
-              <aside aria-label="Secret details" data-testid="sv-drawer-empty" className={cn(CARD, "flex h-full flex-col")}>
-                <div className="flex h-[56px] shrink-0 items-center border-b border-[#eef1f5] px-[20px] dark:border-slate-800">
-                  <h2 className={cn("text-[15px] font-semibold", INK)}>Secret details</h2>
-                </div>
-                <div className={cn("m-auto flex max-w-[260px] flex-col items-center gap-[10px] px-[20px] text-center text-[12.5px] leading-[19px]", MUTED)}>
-                  <span className="flex h-[46px] w-[46px] items-center justify-center rounded-[10px] bg-[#f3f6fb] text-[#8a93a0] dark:bg-slate-800 dark:text-slate-400">
-                    <KeyRound className="h-[20px] w-[20px]" aria-hidden />
-                  </span>
-                  No secret is open. Click a secret in the register to see its details, access and rotation here.
-                </div>
-              </aside>
-            )}
+        {drawer && (
+          <div className="relative min-h-[640px]">
+            <div data-sv-focus="details" tabIndex={-1} className="scroll-mt-[16px] rounded-[10px] outline-none @min-[90rem]:absolute @min-[90rem]:inset-0">
+              {drawer}
+            </div>
           </div>
-        </div>
+        )}
       </div>
       {query.id && query.id !== "none" && !picked && (
         <p role="status" className={cn("mt-3 text-[12px]", MUTED)}>

@@ -10,7 +10,7 @@ import { ChevronLeft, ChevronRight, KeyRound, Search, SlidersHorizontal } from "
 import { cn } from "@/lib/utils";
 import { person, principalLabel } from "@/lib/directory";
 import { FilterSelect } from "@/components/admin/console/FilterSelect";
-import { ClickRow, RowMenu, RowsPerPage } from "@/components/admin/delegations/console/client";
+import { RowMenu, RowsPerPage } from "@/components/admin/delegations/console/client";
 import { CHIP, INK, LINK, MUTED } from "@/components/admin/delegations/console/palette";
 import { SECRET_CLASSES } from "@/lib/api/secret-vault";
 import {
@@ -193,6 +193,20 @@ function Head({ cols, widths, min }: { cols: string[]; widths: number[]; min: nu
   );
 }
 
+/** A register row. It opens nothing itself: a secret's details open only from the
+ *  row's "…" menu, so clicking around the table never changes the layout. */
+function Row({ selected, testId, children }: { selected?: boolean; testId: string; children: ReactNode }) {
+  return (
+    <tr
+      data-testid={testId}
+      aria-selected={selected || undefined}
+      className={cn("h-[54px] border-b border-[#edf0f4] dark:border-slate-800", selected ? "bg-[#eef5fc] dark:bg-blue-500/10" : "hover:bg-[#f7f9fc] dark:hover:bg-slate-800/50")}
+    >
+      {children}
+    </tr>
+  );
+}
+
 // ── secrets ──────────────────────────────────────────────────────────────────
 
 export function SecretTable({ rows, query, selected, empty }: { rows: Secret[]; query: Query; selected?: string; empty: ReactNode }) {
@@ -204,11 +218,11 @@ export function SecretTable({ rows, query, selected, empty }: { rows: Secret[]; 
           {rows.map((s) => {
             const owner = person(s.owner);
             return (
-              <ClickRow key={s.id} href={href(query, { id: s.id, pane: undefined })} selected={s.id === selected} testId="sv-row" className="h-[54px]">
+              <Row key={s.id} selected={s.id === selected} testId="sv-row">
                 <td className={cn(TD, "pl-[10px]")}>
-                  <Link href={href(query, { id: s.id, pane: undefined })} scroll={false} className={cn("block truncate text-[12.5px] font-semibold", LINK)} title={s.path}>
+                  <span className={cn("block truncate text-[12.5px] font-semibold", INK)} title={s.path}>
                     {s.path}
-                  </Link>
+                  </span>
                   <span className={cn("block truncate text-[11px]", MUTED)}>{s.ref} · value never shown</span>
                 </td>
                 <td className={cn(TD, "truncate text-[#2b3445] dark:text-slate-200")} title={s.cls}>
@@ -247,7 +261,7 @@ export function SecretTable({ rows, query, selected, empty }: { rows: Secret[]; 
                 <td className={cn(TD, "text-right")}>
                   <RowMenu label={s.path} detailHref={href(query, { id: s.id, pane: undefined })} historyHref={href(query, { id: s.id, pane: "audit" })} copyValue={s.path} />
                 </td>
-              </ClickRow>
+              </Row>
             );
           })}
         </tbody>
@@ -263,19 +277,18 @@ export function RequestTable({ rows, query, selected, now, empty }: { rows: Requ
   return (
     <div className="min-h-0 flex-1 overflow-auto px-[14px]">
       <table className="w-full min-w-[1000px] table-fixed border-collapse">
-        <Head cols={["When", "Secret", "Requested by", "Outcome", "Lease", "What the vault said"]} widths={[13, 27, 14, 10, 15, 21]} min={1000} />
+        <Head cols={["When", "Secret", "Requested by", "Outcome", "Lease", "What the vault said", ""]} widths={[13, 26, 14, 10, 15, 17.5, 4.5]} min={1000} />
         <tbody>
           {rows.map((r) => {
             const who = principalLabel(r.who);
             const env = envOf(r.path);
-            const open = r.secretId ? href(query, { id: r.secretId, pane: "access" }) : null;
             const lease = r.lease;
             const live = lease ? isLive(lease, now) : false;
             const cells = (
               <>
                 <td className={cn(TD, "whitespace-nowrap pl-[10px] text-[#2b3445] dark:text-slate-200")}>{fmtTime(r.at)}</td>
                 <td className={TD}>
-                  <span className={cn("flex items-center gap-[6px] truncate text-[12.5px] font-semibold", open ? "text-[#1b4b7a] dark:text-blue-300" : INK)} title={r.path}>
+                  <span className={cn("flex items-center gap-[6px] truncate text-[12.5px] font-semibold", INK)} title={r.path}>
                     <KeyRound className="h-[13px] w-[13px] shrink-0 opacity-70" aria-hidden />
                     <span className="truncate">{r.path}</span>
                   </span>
@@ -306,16 +319,15 @@ export function RequestTable({ rows, query, selected, now, empty }: { rows: Requ
                 <td className={cn(TD, "truncate", MUTED)} title={r.detail}>
                   {r.detail || "—"}
                 </td>
+                <td className={cn(TD, "text-right")}>
+                  {r.secretId && <RowMenu label={r.path} detailHref={href(query, { id: r.secretId, pane: "access" })} historyHref={href(query, { id: r.secretId, pane: "audit" })} copyValue={r.path} />}
+                </td>
               </>
             );
-            return open ? (
-              <ClickRow key={r.key} href={open} selected={r.secretId === selected} testId="sv-request" className="h-[54px]">
+            return (
+              <Row key={r.key} selected={!!r.secretId && r.secretId === selected} testId="sv-request">
                 {cells}
-              </ClickRow>
-            ) : (
-              <tr key={r.key} data-testid="sv-request" className="h-[54px] border-b border-[#edf0f4] dark:border-slate-800">
-                {cells}
-              </tr>
+              </Row>
             );
           })}
         </tbody>
@@ -331,10 +343,9 @@ export function AuditTable({ rows, query, selected, empty }: { rows: AuditRow[];
   return (
     <div className="min-h-0 flex-1 overflow-auto px-[14px]">
       <table className="w-full min-w-[1000px] table-fixed border-collapse">
-        <Head cols={["When", "What happened", "Secret", "Who", "Lease", "Detail"]} widths={[13, 12, 27, 17, 11, 20]} min={1000} />
+        <Head cols={["When", "What happened", "Secret", "Who", "Lease", "Detail", ""]} widths={[13, 12, 26, 16, 11, 17.5, 4.5]} min={1000} />
         <tbody>
           {rows.map((r) => {
-            const open = r.secretId ? href(query, { id: r.secretId, pane: "audit" }) : null;
             const cells = (
               <>
                 <td className={cn(TD, "whitespace-nowrap pl-[10px] text-[#2b3445] dark:text-slate-200")}>{fmtTime(r.at)}</td>
@@ -342,7 +353,7 @@ export function AuditTable({ rows, query, selected, empty }: { rows: AuditRow[];
                   <Chip tone={r.tone}>{r.label}</Chip>
                 </td>
                 <td className={TD}>
-                  <span className={cn("flex items-center gap-[6px] truncate text-[12.5px] font-semibold", open ? "text-[#1b4b7a] dark:text-blue-300" : INK)} title={r.path}>
+                  <span className={cn("flex items-center gap-[6px] truncate text-[12.5px] font-semibold", INK)} title={r.path}>
                     <KeyRound className="h-[13px] w-[13px] shrink-0 opacity-70" aria-hidden />
                     <span className="truncate">{r.path}</span>
                   </span>
@@ -361,16 +372,15 @@ export function AuditTable({ rows, query, selected, empty }: { rows: AuditRow[];
                 <td className={cn(TD, "truncate", MUTED)} title={r.detail}>
                   {r.detail || "—"}
                 </td>
+                <td className={cn(TD, "text-right")}>
+                  {r.secretId && <RowMenu label={r.path} detailHref={href(query, { id: r.secretId, pane: undefined })} historyHref={href(query, { id: r.secretId, pane: "audit" })} copyValue={r.path} />}
+                </td>
               </>
             );
-            return open ? (
-              <ClickRow key={r.key} href={open} selected={r.secretId === selected} testId="sv-audit-row" className="h-[54px]">
+            return (
+              <Row key={r.key} selected={!!r.secretId && r.secretId === selected} testId="sv-audit-row">
                 {cells}
-              </ClickRow>
-            ) : (
-              <tr key={r.key} data-testid="sv-audit-row" className="h-[54px] border-b border-[#edf0f4] dark:border-slate-800">
-                {cells}
-              </tr>
+              </Row>
             );
           })}
         </tbody>
